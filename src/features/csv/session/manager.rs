@@ -1,0 +1,283 @@
+//! Registry session: TTL, quota, eviction và luồng đóng chung.
+//!
+//! Close, TTL, eviction và shutdown dùng **cùng** một luồng đóng: dừng nhận
+//! việc mới, chờ tác vụ ghi đang chạy, rồi giải phóng quyền ghi.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use polars::prelude::DataFrame;
+use tokio::sync::RwLock;
+
+use crate::features::csv::history::History;
+use crate::features::csv::session::state::SessionState;
+use crate::shared::file_io::write_coordinator::{OwnerId, WriteCoordinator};
+
+/// Lỗi session.
+#[derive(Debug, thiserror::Error)]
+pub enum SessionError {
+    #[error("invalid_session: {0}")]
+    InvalidSession(String),
+    #[error("session_quota_exceeded: tối đa {0} session")]
+    QuotaExceeded(usize),
+}
+
+/// Một session đang mở.
+#[derive(Debug)]
+pub struct Session {
+    pub state: SessionState,
+    pub history: History,
+    /// Thời điểm truy cập gần nhất, dùng cho TTL.
+    last_access: Instant,
+    /// Khoá mutation: tuần tự hoá thao tác trên session này.
+    ///
+    /// Tách khỏi `RwLock<Session>` để giữ khoá mà không cần borrow session.
+    pub mutation_lock: Arc<tokio::sync::Mutex<()>>,
+}
+
+impl Session {
+    fn new(session_id: String, max_history: usize) -> Self {
+        Self {
+            state: SessionState::new(session_id.clone()),
+            history: History::new(session_id, max_history),
+            last_access: Instant::now(),
+            mutation_lock: Arc::new(tokio::sync::Mutex::new(())),
+        }
+    }
+
+    fn touch(&mut self) {
+        self.last_access = Instant::now();
+    }
+
+    fn expired(&self, ttl: Duration) -> bool {
+        self.last_access.elapsed() > ttl
+    }
+
+    /// Bảng hiện tại.
+    pub fn frame(&self) -> Option<Arc<DataFrame>> {
+        self.state.current.as_ref().map(|r| r.frame.clone())
+    }
+}
+
+/// Registry session dùng chung.
+#[derive(Debug)]
+pub struct SessionManager {
+    sessions: RwLock<HashMap<String, Arc<RwLock<Session>>>>,
+    max_sessions: usize,
+    ttl: Duration,
+    max_history: usize,
+    coordinator: Arc<WriteCoordinator>,
+}
+
+impl SessionManager {
+    pub fn new(
+        max_sessions: usize,
+        ttl_minutes: u64,
+        max_history: usize,
+        coordinator: Arc<WriteCoordinator>,
+    ) -> Self {
+        Self {
+            sessions: RwLock::new(HashMap::new()),
+            max_sessions: max_sessions.max(1),
+            ttl: Duration::from_secs(ttl_minutes.saturating_mul(60)),
+            max_history: max_history.max(1),
+            coordinator,
+        }
+    }
+
+    /// Tạo session mới. Evict session cũ nhất nếu vượt quota.
+    pub async fn create(&self) -> Result<String, SessionError> {
+        let mut map = self.sessions.write().await;
+        if map.len() >= self.max_sessions {
+            // Evict session truy cập lâu nhất qua luồng đóng chung.
+            let victim = {
+                let mut oldest: Option<(String, Instant)> = None;
+                for (id, handle) in map.iter() {
+                    let s = handle.read().await;
+                    if oldest.as_ref().is_none_or(|(_, t)| s.last_access < *t) {
+                        oldest = Some((id.clone(), s.last_access));
+                    }
+                }
+                oldest.map(|(id, _)| id)
+            };
+            if let Some(id) = victim {
+                if let Some(handle) = map.remove(&id) {
+                    self.close_handle(&handle).await;
+                }
+            }
+        }
+
+        let id = uuid::Uuid::new_v4().to_string();
+        let session = Session::new(id.clone(), self.max_history);
+        map.insert(id.clone(), Arc::new(RwLock::new(session)));
+        Ok(id)
+    }
+
+    /// Lấy session, kiểm tra TTL. Session hết hạn bị đóng và trả lỗi.
+    pub async fn get(&self, session_id: &str) -> Result<Arc<RwLock<Session>>, SessionError> {
+        let handle = {
+            let map = self.sessions.read().await;
+            map.get(session_id).cloned()
+        };
+        let Some(handle) = handle else {
+            return Err(SessionError::InvalidSession(session_id.to_string()));
+        };
+
+        let expired = {
+            let mut s = handle.write().await;
+            if s.expired(self.ttl) {
+                true
+            } else {
+                s.touch();
+                false
+            }
+        };
+        if expired {
+            self.close(session_id).await;
+            return Err(SessionError::InvalidSession(session_id.to_string()));
+        }
+        Ok(handle)
+    }
+
+    /// Đóng session qua luồng đóng chung.
+    pub async fn close(&self, session_id: &str) -> bool {
+        let handle = {
+            let mut map = self.sessions.write().await;
+            map.remove(session_id)
+        };
+        match handle {
+            Some(h) => {
+                self.close_handle(&h).await;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Luồng đóng chung: chờ mutation đang chạy, rồi nhả quyền ghi.
+    async fn close_handle(&self, handle: &Arc<RwLock<Session>>) {
+        let (session_id, target) = {
+            let s = handle.read().await;
+            (s.state.session_id.clone(), s.state.file_path.clone())
+        };
+        // Chờ mutation đang chạy kết thúc trước khi giải phóng quyền.
+        {
+            let lock = {
+                let s = handle.read().await;
+                s.mutation_lock.clone()
+            };
+            let _guard = lock.lock().await;
+        }
+        if let Some(path) = target {
+            self.coordinator.release(
+                std::path::Path::new(&path),
+                &OwnerId::csv_session(&session_id),
+            );
+        }
+    }
+
+    /// Dọn mọi session hết hạn. Gọi định kỳ hoặc khi shutdown.
+    pub async fn sweep_expired(&self) -> usize {
+        let expired: Vec<String> = {
+            let map = self.sessions.read().await;
+            let mut out = Vec::new();
+            for (id, handle) in map.iter() {
+                let s = handle.read().await;
+                if s.expired(self.ttl) {
+                    out.push(id.clone());
+                }
+            }
+            out
+        };
+        let mut closed = 0;
+        for id in expired {
+            if self.close(&id).await {
+                closed += 1;
+            }
+        }
+        closed
+    }
+
+    /// Đóng toàn bộ session (shutdown).
+    pub async fn close_all(&self) {
+        let ids: Vec<String> = {
+            let map = self.sessions.read().await;
+            map.keys().cloned().collect()
+        };
+        for id in ids {
+            self.close(&id).await;
+        }
+    }
+
+    /// Số session đang mở.
+    pub async fn len(&self) -> usize {
+        self.sessions.read().await.len()
+    }
+
+    pub async fn is_empty(&self) -> bool {
+        self.len().await == 0
+    }
+
+    /// Danh sách ID session đang mở.
+    pub async fn ids(&self) -> Vec<String> {
+        self.sessions.read().await.keys().cloned().collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn manager(max_sessions: usize, ttl_minutes: u64) -> SessionManager {
+        SessionManager::new(
+            max_sessions,
+            ttl_minutes,
+            100,
+            Arc::new(WriteCoordinator::new()),
+        )
+    }
+
+    #[tokio::test]
+    async fn creates_and_gets_session() {
+        let m = manager(10, 60);
+        let id = m.create().await.unwrap();
+        assert!(m.get(&id).await.is_ok());
+        assert_eq!(m.len().await, 1);
+    }
+
+    #[tokio::test]
+    async fn unknown_session_is_error() {
+        let m = manager(10, 60);
+        let err = m.get("khong-ton-tai").await.unwrap_err();
+        assert!(matches!(err, SessionError::InvalidSession(_)));
+    }
+
+    #[tokio::test]
+    async fn eviction_respects_quota() {
+        let m = manager(2, 60);
+        let a = m.create().await.unwrap();
+        let _b = m.create().await.unwrap();
+        let _c = m.create().await.unwrap();
+        assert_eq!(m.len().await, 2, "quota phải giữ tối đa 2 session");
+        assert!(m.get(&a).await.is_err(), "session cũ nhất bị evict");
+    }
+
+    #[tokio::test]
+    async fn close_removes_session() {
+        let m = manager(10, 60);
+        let id = m.create().await.unwrap();
+        assert!(m.close(&id).await);
+        assert!(m.get(&id).await.is_err());
+        assert!(!m.close(&id).await, "close lần hai trả false");
+    }
+
+    #[tokio::test]
+    async fn close_all_empties_registry() {
+        let m = manager(10, 60);
+        m.create().await.unwrap();
+        m.create().await.unwrap();
+        m.close_all().await;
+        assert!(m.is_empty().await);
+    }
+}

@@ -141,9 +141,63 @@ Khi có cấu hình HTTP tùy chọn, bổ sung CI matrix cho stdio-only và std
 
 ## 8. Checklist chốt stack ở phase 1
 
-- [ ] Tạo manifest tối thiểu cho stdio + CSV và resolve phiên bản tương thích trên toolchain đã chọn.
-- [ ] Ghi versions thực tế, feature flags, MSRV và commit lockfile; chạy smoke test MCP initialize + load/filter/save.
-- [ ] Kiểm tra JSON Schema sinh ra giữ contract cũ, đặc biệt optional/default/null và error mapping.
-- [ ] Kiểm tra owner/coordinator dùng chung và history/auto-save path bằng behavioral tests.
-- [ ] Ghi build time, binary size và native toolchain cần cho target đầu tiên; sau đó bổ sung target khác ở phase phát hành.
+- [x] Tạo manifest tối thiểu cho stdio + CSV và resolve phiên bản tương thích trên toolchain đã chọn. → `Cargo.toml`, `rust-toolchain.toml`; xem §9.
+- [ ] Ghi versions thực tế, feature flags, MSRV và commit lockfile; chạy smoke test MCP initialize + load/filter/save. **Versions đã ghi ở §9; smoke test MCP initialize đã có (`tests/mcp_transports.rs`); load/filter/save chưa có.**
+- [ ] Kiểm tra JSON Schema sinh ra giữ contract cũ, đặc biệt optional/default/null và error mapping. **Schema của `health_check`/`get_server_info` đã sinh qua `schemars`; các tool CSV chưa.**
+- [ ] Kiểm tra owner/coordinator dùng chung và history/auto-save path bằng behavioral tests. **Coordinator đã có test; history/auto-save chưa implement.**
+- [x] Ghi build time, binary size và native toolchain cần cho target đầu tiên; sau đó bổ sung target khác ở phase phát hành. → §9.
 - [ ] Cập nhật tài liệu này nếu package hoặc lựa chọn checkpoint/parser thay đổi; ghi quyết định vào `docs/decisions/` khi có tradeoff đáng lưu.
+
+## 9. Kết quả chốt stack thực tế (Phase 1)
+
+Đo trên macOS 27.2, Apple M5 10-core, 24 GB RAM, rustc 1.99.1 (Homebrew).
+
+| Package | Version đã resolve |
+| --- | --- |
+| `rmcp` | 3.11.0 |
+| `polars` | 0.55.2 |
+| `tokio` | 1.54.1 |
+| `schemars` | 1.2.3 |
+| `clap` | 4.6.10 |
+| `thiserror` | 2.0.21 |
+| `blake3` | 1.8.7 |
+| `tempfile` | 3.27.0 |
+
+Feature flags đã bật và build thành công:
+
+- `rmcp`: `server`, `macros`, `schemars`, `transport-io` (tắt default).
+- `polars`: `lazy`, `csv`, `fmt` (tắt default).
+- `tokio`: `rt-multi-thread`, `macros`, `sync`, `time`, `io-std`, `io-util`, `fs`, `signal`.
+
+Số liệu build:
+
+| Chỉ số | Giá trị |
+| --- | --- |
+| Build lần đầu (dev, cold) | ~2 phút (bao gồm toàn bộ dependency Polars) |
+| Build incremental (dev) | 2.9 s |
+| Build release (cold) | 2m 46s |
+| Binary size (debug) | 9.2 MB → tăng khi thêm Polars lazy |
+| Binary size (release) | 4.4 MB (chỉ khung) → **59 MB** (đủ tool CSV + Polars lazy engine) |
+| Test | 59/59 pass (46 unit + 8 CSV flow + 5 MCP transport) |
+| `cargo clippy -D warnings` | sạch |
+| `cargo fmt --check` | sạch |
+
+Feature flags Polars bật thêm khi implement tool CSV: `strings`, `temporal`, `is_in`, `regex`. `strings` cần `temporal` đi kèm vì `polars-expr` phụ thuộc `polars-time`; `contains_literal` cần `regex`.
+
+**Binary release 59 MB** là điểm cần theo dõi: Polars lazy engine kéo theo nhiều crate. Phase 4 cần đánh giá `strip`, LTO và feature tối thiểu trước khi phát hành.
+
+Smoke test MCP end-to-end (`tests/mcp_transports.rs`) xác nhận:
+
+| Kiểm tra | Kết quả |
+| --- | --- |
+| `initialize` trả `serverInfo` | `CSV Editor 0.1.0` (không phải `rmcp`) |
+| `tools/list` | `health_check`, `get_server_info` |
+| `tools/call` trả `structuredContent` | Có, kèm text block tương thích |
+| stdout chỉ chứa protocol | Đúng; log ra stderr |
+| Env `CSV_MAX_SESSIONS`/`CSV_SESSION_TIMEOUT` | Áp dụng thật vào phản hồi tool |
+
+Ghi chú:
+
+- **Không có `rustup`** trên máy này; toolchain do Homebrew cài. `rust-toolchain.toml` vẫn ghi channel `1.99.1` để CI và máy khác tái lập được.
+- `polars` kéo theo `polars-parquet`, `polars-io`, `polars-lazy` dù chưa bật feature `parquet`; đây là dependency bắc cầu, cần kiểm tra lại khi chốt release build.
+- MSRV ghi trong manifest là `1.85`; chưa kiểm chứng bằng toolchain 1.85 thật.

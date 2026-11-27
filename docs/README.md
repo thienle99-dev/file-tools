@@ -9,19 +9,34 @@ Kế hoạch port CSV Editor từ Python sang Rust + Polars. Hiện tại projec
 - [Cấu trúc project](project-structure.md): tổ chức theo `features/`, trách nhiệm module, hướng phụ thuộc và cách thêm tool/nhóm mới.
 - [Changelog](../CHANGELOG.md): các thay đổi đã thực hiện trong project.
 
+## Artifact Phase 0
+
+- [Kiểm kê source](contracts/source-inventory.md): source commit, môi trường baseline, bản đồ module, 39 tools, resources/prompts, cấu hình, CLI.
+- [Compatibility matrix](contracts/compatibility-matrix.md): input/output/session/history/file cho từng tool, phân loại D/A/U/F, khác biệt có chủ đích, contract cấu hình runtime.
+- [Known bugs](contracts/known-bugs.md): 81 bug đã xác minh, kèm cách xác minh và bug liên quan.
+- [Behavior contract](contracts/behavior-contract.md): auto-save, undo/redo, file conflict, công thức, HTTP, JSON, preview, tên cột, retention, timer, và 58 fixture bắt buộc.
+- [Grammar công thức](contracts/formula-grammar.md): kiểm kê cú pháp đang dùng, grammar đóng, hàm hỗ trợ, quy tắc null/dtype, mã lỗi và fixture F-19…F-21.
+- [Báo cáo baseline](benchmarks/phase-0-baseline-report.md): baseline nguyên trạng, baseline tương đương chức năng, provenance, ngưỡng cổng quyết định.
+- [Quyết định Phase 0](decisions/phase-0-decisions.md): 10 quyết định kỹ thuật kèm tradeoff và việc còn mở.
+- [Review độc lập baseline patch](reviews/phase-0-baseline-patch-review.md): 8 finding Major + 2 Minor, kết luận chưa chấp nhận patch.
+- [Xử lý review](reviews/phase-0-patch-fixes.md): cách sửa từng finding và fixture hồi quy R-01…R-10.
+- [Self-review](reviews/phase-0-self-review.md): 6 lỗi trong đợt sửa trước, fixture hồi quy S-01…S-06. Không thay thế review độc lập.
+- [Review patch baseline](reviews/phase-0-baseline-patch-review.md): kết luận review tĩnh, findings và điều kiện nghiệm thu lại.
+- Patch, verify và generator: `benchmarks/python/baseline_patch.py`, `benchmarks/python/verify_patch.py`, `benchmarks/generate_fixtures.py`.
+
 ## Các phase
 
-| Phase | Tài liệu | Phụ thuộc |
-| --- | --- | --- |
-| 0 | [Contract và baseline](phases/phase-0-contract-baseline.md) | Source Python và commit tham chiếu |
-| 1 | [Prototype một luồng hoàn chỉnh](phases/phase-1-prototype.md) | Phase 0 nghiệm thu |
-| 2 | [Hoàn thiện engine và persistence](phases/phase-2-engine-persistence.md) | Phase 1 quyết định tiếp tục |
-| 3 | [Analytics, validation và MCP parity](phases/phase-3-mcp-parity.md) | Phase 2 nghiệm thu |
-| 4 | [Kiểm chứng và phát hành](phases/phase-4-release.md) | Phase 3 nghiệm thu |
+| Phase | Tài liệu | Phụ thuộc | Trạng thái |
+| --- | --- | --- | --- |
+| 0 | [Contract và baseline](phases/phase-0-contract-baseline.md) | Source Python và commit tham chiếu | Review tĩnh phát hiện blockers; cần sửa patch và hoàn tất fixture MCP/restart |
+| 1 | [Prototype một luồng hoàn chỉnh](phases/phase-1-prototype.md) | Phase 0 nghiệm thu | Chưa bắt đầu |
+| 2 | [Hoàn thiện engine và persistence](phases/phase-2-engine-persistence.md) | Phase 1 quyết định tiếp tục | Chưa bắt đầu |
+| 3 | [Analytics, validation và MCP parity](phases/phase-3-mcp-parity.md) | Phase 2 nghiệm thu | Chưa bắt đầu |
+| 4 | [Kiểm chứng và phát hành](phases/phase-4-release.md) | Phase 3 nghiệm thu | Chưa bắt đầu |
 
 ## Cách cập nhật
 
 - Mỗi phase giữ checklist công việc và nghiệm thu của chính nó. Khi hoàn tất, ghi bằng chứng như lệnh chạy, commit, đường dẫn báo cáo và kết quả trước khi đổi trạng thái.
 - Plan tổng thể giữ quyết định và quy tắc chung; cập nhật bảng trạng thái ở plan khi trạng thái phase thay đổi.
 - Changelog ghi thay đổi đã làm. Các việc dự kiến tiếp tục nằm trong checklist phase.
-- Lưu artifact contract, benchmark và quyết định phát sinh vào `docs/contracts/`, `docs/benchmarks/`, `docs/decisions/` khi thực sự có nội dung; hiện chưa tạo các thư mục này.
+- Lưu artifact contract, benchmark và quyết định phát sinh vào `docs/contracts/`, `docs/benchmarks/`, `docs/decisions/`. Cả ba đã có nội dung từ Phase 0.

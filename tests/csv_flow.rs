@@ -1,0 +1,290 @@
+//! Integration test cho luồng CSV qua MCP stdio.
+//!
+//! Chạy binary thật, giao tiếp JSON-RPC, và xác nhận các hành vi then chốt
+//! của Phase 1: load, filter, sort, group, undo/redo, save, close, cùng các
+//! trường hợp lỗi.
+
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+
+use serde_json::{json, Value};
+
+struct Server {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
+    next_id: u64,
+}
+
+fn bin_path() -> std::path::PathBuf {
+    let mut p = std::env::current_exe().expect("current_exe");
+    p.pop();
+    if p.ends_with("deps") {
+        p.pop();
+    }
+    p.join("file-tools")
+}
+
+impl Server {
+    fn start() -> Self {
+        let mut child = Command::new(bin_path())
+            .args(["--transport", "stdio", "--log-level", "error"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn server");
+        let stdin = child.stdin.take().expect("stdin");
+        let stdout = BufReader::new(child.stdout.take().expect("stdout"));
+        let mut s = Self {
+            child,
+            stdin,
+            stdout,
+            next_id: 1,
+        };
+        s.initialize();
+        s
+    }
+
+    fn send(&mut self, msg: Value) {
+        writeln!(self.stdin, "{msg}").expect("write");
+        self.stdin.flush().expect("flush");
+    }
+
+    fn recv(&mut self) -> Value {
+        let mut line = String::new();
+        self.stdout.read_line(&mut line).expect("read");
+        serde_json::from_str(&line).unwrap_or_else(|e| panic!("JSON lỗi: {e}\n{line}"))
+    }
+
+    fn initialize(&mut self) {
+        self.send(json!({
+            "jsonrpc": "2.0", "id": 0, "method": "initialize",
+            "params": {"protocolVersion": "2026-07-28", "capabilities": {},
+                       "clientInfo": {"name": "test", "version": "1.0"}}
+        }));
+        self.recv();
+        self.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}}));
+    }
+
+    /// Gọi tool, trả `structuredContent`.
+    fn call(&mut self, name: &str, args: Value) -> Value {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.send(json!({
+            "jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": {"name": name, "arguments": args}
+        }));
+        let res = self.recv();
+        res["result"]["structuredContent"].clone()
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn write_csv(dir: &std::path::Path, name: &str, content: &str) -> std::path::PathBuf {
+    let p = dir.join(name);
+    std::fs::write(&p, content).expect("write csv");
+    p
+}
+
+const SAMPLE: &str = "name,dept,salary\nAn,Eng,100\nBinh,Eng,200\nChi,Sales,150\nDung,Sales,300\n";
+
+#[test]
+fn load_filter_undo_redo_roundtrip() {
+    let dir = tempfile::tempdir().unwrap();
+    let csv = write_csv(dir.path(), "d.csv", SAMPLE);
+    let mut s = Server::start();
+
+    let load = s.call("load_csv", json!({"file_path": csv.to_string_lossy()}));
+    assert_eq!(load["success"], true, "load={load}");
+    assert_eq!(load["rows"], 4);
+    assert_eq!(load["columns"], 3);
+    let sid = load["session_id"].as_str().unwrap().to_string();
+
+    let f = s.call(
+        "filter_rows",
+        json!({"session_id": sid, "conditions": [{"column": "salary", "operator": ">", "value": 150}]}),
+    );
+    assert_eq!(f["rows_after"], 2, "filter={f}");
+
+    let u = s.call("undo", json!({"session_id": sid}));
+    assert_eq!(u["rows"], 4, "undo phải về 4 dòng: {u}");
+
+    let r = s.call("redo", json!({"session_id": sid}));
+    assert_eq!(r["rows"], 2, "redo phải về 2 dòng: {r}");
+}
+
+#[test]
+fn preview_is_limited_to_five_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut content = String::from("a,b\n");
+    for i in 0..100 {
+        content.push_str(&format!("{i},{}\n", i * 2));
+    }
+    let csv = write_csv(dir.path(), "big.csv", &content);
+    let mut s = Server::start();
+
+    let load = s.call("load_csv", json!({"file_path": csv.to_string_lossy()}));
+    assert_eq!(load["rows"], 100);
+    assert_eq!(
+        load["preview"].as_array().unwrap().len(),
+        5,
+        "preview phải tối đa 5 dòng"
+    );
+}
+
+#[test]
+fn filter_or_returns_subset_not_everything() {
+    let dir = tempfile::tempdir().unwrap();
+    let csv = write_csv(dir.path(), "d.csv", SAMPLE);
+    let mut s = Server::start();
+    let sid = s.call("load_csv", json!({"file_path": csv.to_string_lossy()}))["session_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let f = s.call(
+        "filter_rows",
+        json!({"session_id": sid, "mode": "or", "conditions": [
+            {"column": "salary", "operator": "==", "value": 100},
+            {"column": "salary", "operator": "==", "value": 200}
+        ]}),
+    );
+    assert_eq!(f["rows_after"], 2, "or phải trả đúng tập con: {f}");
+}
+
+#[test]
+fn sort_and_group_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let csv = write_csv(dir.path(), "d.csv", SAMPLE);
+    let mut s = Server::start();
+    let sid = s.call("load_csv", json!({"file_path": csv.to_string_lossy()}))["session_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let sorted = s.call(
+        "sort_data",
+        json!({"session_id": sid, "columns": [{"column": "salary", "ascending": false}]}),
+    );
+    assert_eq!(sorted["success"], true, "sort={sorted}");
+
+    let g = s.call(
+        "group_by_aggregate",
+        json!({"session_id": sid, "group_by": ["dept"], "aggregations": {"salary": "sum"}}),
+    );
+    assert_eq!(g["success"], true, "group={g}");
+    assert_eq!(g["rows"], 2, "hai nhóm dept");
+    let cols: Vec<String> = g["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap().to_string())
+        .collect();
+    assert!(cols.contains(&"salary_sum".to_string()), "cols={cols:?}");
+}
+
+#[test]
+fn save_writes_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let csv = write_csv(dir.path(), "d.csv", SAMPLE);
+    let mut s = Server::start();
+    let sid = s.call("load_csv", json!({"file_path": csv.to_string_lossy()}))["session_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let out = dir.path().join("out.csv");
+    let r = s.call(
+        "save_csv",
+        json!({"session_id": sid, "file_path": out.to_string_lossy()}),
+    );
+    assert_eq!(r["success"], true, "save={r}");
+    let text = std::fs::read_to_string(&out).unwrap();
+    assert!(text.contains("name"), "phải có header: {text}");
+    assert!(text.contains("Dung"), "phải có dữ liệu: {text}");
+}
+
+#[test]
+fn errors_have_stable_codes() {
+    let dir = tempfile::tempdir().unwrap();
+    let csv = write_csv(dir.path(), "d.csv", SAMPLE);
+    let mut s = Server::start();
+
+    // Session không tồn tại.
+    let e = s.call(
+        "load_csv",
+        json!({"file_path": csv.to_string_lossy(), "session_id": "khong-ton-tai"}),
+    );
+    assert_eq!(e["code"], "invalid_session", "e={e}");
+
+    // File không tồn tại.
+    let e = s.call("load_csv", json!({"file_path": "/nope/x.csv"}));
+    assert_eq!(e["success"], false, "e={e}");
+
+    let sid = s.call("load_csv", json!({"file_path": csv.to_string_lossy()}))["session_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Cột không tồn tại.
+    let e = s.call(
+        "filter_rows",
+        json!({"session_id": sid, "conditions": [{"column": "zzz", "operator": ">", "value": 1}]}),
+    );
+    assert_eq!(e["code"], "column_not_found", "e={e}");
+
+    // Mode không hợp lệ.
+    let e = s.call(
+        "filter_rows",
+        json!({"session_id": sid, "mode": "xor",
+               "conditions": [{"column": "salary", "operator": ">", "value": 1}]}),
+    );
+    assert_eq!(e["success"], false, "e={e}");
+
+    // Rename tạo tên trùng.
+    let e = s.call(
+        "rename_columns",
+        json!({"session_id": sid, "mapping": {"name": "dept"}}),
+    );
+    assert_eq!(e["code"], "duplicate_column_names", "e={e}");
+
+    // Undo khi không còn gì.
+    let e = s.call("undo", json!({"session_id": sid}));
+    assert_eq!(e["code"], "no_operations_to_undo", "e={e}");
+}
+
+#[test]
+fn close_session_removes_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let csv = write_csv(dir.path(), "d.csv", SAMPLE);
+    let mut s = Server::start();
+    let sid = s.call("load_csv", json!({"file_path": csv.to_string_lossy()}))["session_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let c = s.call("close_session", json!({"session_id": sid}));
+    assert_eq!(c["success"], true, "close={c}");
+
+    let e = s.call("get_session_info", json!({"session_id": sid}));
+    assert_eq!(e["code"], "invalid_session", "sau close: {e}");
+}
+
+#[test]
+fn load_from_content_works() {
+    let mut s = Server::start();
+    let r = s.call(
+        "load_csv_from_content",
+        json!({"content": "a,b\n1,2\n3,4\n"}),
+    );
+    assert_eq!(r["success"], true, "load content={r}");
+    assert_eq!(r["rows"], 2);
+    assert_eq!(r["columns"], 2);
+}

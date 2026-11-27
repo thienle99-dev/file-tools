@@ -1,0 +1,17 @@
+# Dependency cục bộ của benchmark Python (blake3 cho fingerprint).
+# Cài bằng: uv pip install --target benchmarks/.deps --python <python> blake3
+benchmarks/.deps/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+
+# Rust (khi bắt đầu Phase 1)
+/target/
+
+# Dữ liệu và artifact runtime của benchmark
+benchmarks/data/
+benchmarks/results/
+*.tmp

@@ -1,0 +1,124 @@
+//! CLI, runtime, cấu hình và khởi tạo dependency.
+
+use std::process::ExitCode;
+use std::sync::Arc;
+
+use clap::{Parser, ValueEnum};
+
+use file_tools::config::Config;
+use file_tools::features::csv::tools::CsvServer;
+use file_tools::server::{check_unique, ServerInfo};
+use file_tools::shared::file_io::write_coordinator::WriteCoordinator;
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum Transport {
+    Stdio,
+    Http,
+}
+
+#[derive(Debug, Parser)]
+#[command(name = "file-tools", version, about = "MCP server cho thao tác CSV")]
+struct Cli {
+    /// Transport: stdio cho client cục bộ, http cho Streamable HTTP.
+    #[arg(long, value_enum, default_value = "stdio")]
+    transport: Transport,
+
+    /// Host cho HTTP. Chỉ chấp nhận loopback.
+    #[arg(long, default_value = "127.0.0.1")]
+    host: String,
+
+    /// Port cho HTTP.
+    #[arg(long, default_value_t = 8000)]
+    port: u16,
+
+    /// Mức log.
+    #[arg(long, default_value = "info")]
+    log_level: String,
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+
+    // Log ra stderr để stdout của stdio chỉ chứa dữ liệu protocol.
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(&cli.log_level));
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .init();
+
+    // Đọc và validate cấu hình trước khi mở transport.
+    let config = match Config::from_env() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("cấu hình không hợp lệ: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    // Kiểm tra trùng tên tool trước khi chèn route.
+    let registrations = file_tools::features::csv::registrations();
+    if let Err(e) = check_unique(&registrations) {
+        eprintln!("khởi động thất bại: {e}");
+        return ExitCode::FAILURE;
+    }
+
+    // Một coordinator dùng chung cho toàn server.
+    let coordinator = Arc::new(WriteCoordinator::new());
+    let info = ServerInfo::from_config(&config);
+
+    tracing::info!(
+        version = info.version,
+        max_file_size_mb = info.max_file_size_mb,
+        session_timeout_minutes = info.session_timeout_minutes,
+        max_sessions = info.max_sessions,
+        tools = registrations.len(),
+        "khởi động file-tools"
+    );
+
+    match cli.transport {
+        Transport::Stdio => {
+            tracing::info!("transport stdio");
+            let rt = match tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+            {
+                Ok(rt) => rt,
+                Err(e) => {
+                    eprintln!("không tạo được runtime: {e}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            rt.block_on(async move {
+                let service = CsvServer::new(&config, coordinator);
+                match rmcp::serve_server(service, rmcp::transport::stdio()).await {
+                    Ok(running) => {
+                        if let Err(e) = running.waiting().await {
+                            eprintln!("lỗi khi chạy server: {e}");
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("không khởi động được MCP server: {e}");
+                    }
+                }
+            });
+            ExitCode::SUCCESS
+        }
+        Transport::Http => {
+            if !is_loopback(&cli.host) {
+                eprintln!(
+                    "từ chối bind ngoài loopback: {} (chỉ hỗ trợ 127.0.0.1 hoặc ::1)",
+                    cli.host
+                );
+                return ExitCode::FAILURE;
+            }
+            // Streamable HTTP thuộc Phase 3.
+            eprintln!("transport http chưa được triển khai (thuộc Phase 3)");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn is_loopback(host: &str) -> bool {
+    matches!(host, "127.0.0.1" | "::1" | "localhost")
+}

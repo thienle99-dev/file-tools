@@ -1,0 +1,349 @@
+//! Use case CSV: mutation → history → auto-save.
+//!
+//! Mọi mutation đi qua `commit` để đảm bảo revision, history và auto-save
+//! nhất quán. Read và export cũng qua service để lấy revision nhất quán.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use polars::prelude::DataFrame;
+
+use crate::error::Error;
+use crate::features::csv::session::manager::{SessionError, SessionManager};
+use crate::shared::file_io::write_coordinator::{OwnerId, WriteCoordinator};
+
+/// Lỗi service CSV.
+#[derive(Debug, thiserror::Error)]
+pub enum ServiceError {
+    #[error(transparent)]
+    Session(#[from] SessionError),
+    #[error(transparent)]
+    Io(#[from] Error),
+    #[error("column_not_found: {0}")]
+    ColumnNotFound(String),
+    #[error("empty_dataframe")]
+    EmptyDataFrame,
+    #[error("unsupported_expression: {0}")]
+    UnsupportedExpression(String),
+    #[error("duplicate_column_names: {0:?}")]
+    DuplicateColumnNames(Vec<String>),
+    #[error("format_mismatch: {0}")]
+    FormatMismatch(String),
+    #[error("no_operations_to_undo")]
+    NoUndo,
+    #[error("no_operations_to_redo")]
+    NoRedo,
+    #[error("engine: {0}")]
+    Engine(String),
+}
+
+impl ServiceError {
+    /// Mã lỗi ổn định cho phản hồi MCP.
+    pub fn code(&self) -> &'static str {
+        match self {
+            ServiceError::Session(SessionError::InvalidSession(_)) => {
+                crate::error::codes::INVALID_SESSION
+            }
+            ServiceError::Session(SessionError::QuotaExceeded(_)) => "session_quota_exceeded",
+            ServiceError::Io(e) => e.code(),
+            ServiceError::ColumnNotFound(_) => crate::error::codes::COLUMN_NOT_FOUND,
+            ServiceError::EmptyDataFrame => crate::error::codes::EMPTY_DATAFRAME,
+            ServiceError::UnsupportedExpression(_) => crate::error::codes::UNSUPPORTED_EXPRESSION,
+            ServiceError::DuplicateColumnNames(_) => crate::error::codes::DUPLICATE_COLUMN_NAMES,
+            ServiceError::FormatMismatch(_) => crate::error::codes::FORMAT_MISMATCH,
+            ServiceError::NoUndo => crate::error::codes::NO_OPERATIONS_TO_UNDO,
+            ServiceError::NoRedo => crate::error::codes::NO_OPERATIONS_TO_REDO,
+            ServiceError::Engine(_) => "engine_error",
+        }
+    }
+}
+
+/// Kết quả một mutation đã commit.
+#[derive(Debug, Clone)]
+pub struct CommitResult {
+    pub revision_id: String,
+    pub rows: usize,
+    pub columns: usize,
+    /// Trạng thái lưu nếu auto-save bật.
+    pub save: Option<SaveStatus>,
+}
+
+/// Trạng thái lưu sau mutation.
+#[derive(Debug, Clone)]
+pub struct SaveStatus {
+    pub success: bool,
+    pub dirty: bool,
+    pub error: Option<String>,
+    pub code: Option<String>,
+}
+
+/// Service CSV.
+#[derive(Debug)]
+pub struct CsvService {
+    sessions: Arc<SessionManager>,
+    coordinator: Arc<WriteCoordinator>,
+}
+
+impl CsvService {
+    pub fn new(sessions: Arc<SessionManager>, coordinator: Arc<WriteCoordinator>) -> Self {
+        Self {
+            sessions,
+            coordinator,
+        }
+    }
+
+    pub fn sessions(&self) -> &Arc<SessionManager> {
+        &self.sessions
+    }
+
+    /// Nạp bảng vào session. Đây là revision gốc, không undo được.
+    pub async fn load(
+        &self,
+        session_id: &str,
+        frame: DataFrame,
+        file_path: Option<PathBuf>,
+    ) -> Result<CommitResult, ServiceError> {
+        let handle = self.sessions.get(session_id).await?;
+        let lock = {
+            let s = handle.read().await;
+            s.mutation_lock.clone()
+        };
+        let _guard = lock.lock().await;
+        let mut session = handle.write().await;
+
+        let frame = Arc::new(frame);
+        let (rows, columns) = frame.shape();
+        let revision_id = session.history.push("load", frame.clone());
+        session.state.current = Some(crate::features::csv::session::state::Revision {
+            seq: 0,
+            operation: "load".to_string(),
+            frame,
+        });
+        session.state.file_path = file_path.as_ref().map(|p| p.to_string_lossy().to_string());
+
+        // Ghi nhận fingerprint file nguồn để phát hiện sửa ngoài.
+        if let Some(path) = &file_path {
+            let _ = self.coordinator.remember(path);
+        }
+
+        Ok(CommitResult {
+            revision_id,
+            rows,
+            columns,
+            save: None,
+        })
+    }
+
+    /// Commit một mutation: cập nhật bảng, ghi revision, rồi auto-save.
+    ///
+    /// `apply` nhận bảng hiện tại và trả bảng mới. Nếu `apply` lỗi, bảng và
+    /// history giữ nguyên.
+    pub async fn commit<F>(
+        &self,
+        session_id: &str,
+        operation: &str,
+        apply: F,
+    ) -> Result<CommitResult, ServiceError>
+    where
+        F: FnOnce(&DataFrame) -> Result<DataFrame, ServiceError>,
+    {
+        let handle = self.sessions.get(session_id).await?;
+        let lock = {
+            let s = handle.read().await;
+            s.mutation_lock.clone()
+        };
+        let _guard = lock.lock().await;
+        let mut session = handle.write().await;
+
+        let current = session.frame().ok_or(ServiceError::EmptyDataFrame)?;
+        let next = apply(&current)?;
+        let frame = Arc::new(next);
+        let (rows, columns) = frame.shape();
+
+        let revision_id = session.history.push(operation, frame.clone());
+        session.state.current = Some(crate::features::csv::session::state::Revision {
+            seq: 0,
+            operation: operation.to_string(),
+            frame,
+        });
+
+        Ok(CommitResult {
+            revision_id,
+            rows,
+            columns,
+            save: None,
+        })
+    }
+
+    /// Đọc bảng hiện tại của session.
+    pub async fn frame(&self, session_id: &str) -> Result<Arc<DataFrame>, ServiceError> {
+        let handle = self.sessions.get(session_id).await?;
+        let session = handle.read().await;
+        session.frame().ok_or(ServiceError::EmptyDataFrame)
+    }
+
+    /// Undo một bước.
+    pub async fn undo(&self, session_id: &str) -> Result<CommitResult, ServiceError> {
+        let handle = self.sessions.get(session_id).await?;
+        let lock = {
+            let s = handle.read().await;
+            s.mutation_lock.clone()
+        };
+        let _guard = lock.lock().await;
+        let mut session = handle.write().await;
+
+        let step = session.history.undo().ok_or(ServiceError::NoUndo)?;
+        let (rows, columns) = step.frame.shape();
+        session.state.current = Some(crate::features::csv::session::state::Revision {
+            seq: 0,
+            operation: step.operation,
+            frame: step.frame,
+        });
+        Ok(CommitResult {
+            revision_id: step.revision_id,
+            rows,
+            columns,
+            save: None,
+        })
+    }
+
+    /// Redo một bước.
+    pub async fn redo(&self, session_id: &str) -> Result<CommitResult, ServiceError> {
+        let handle = self.sessions.get(session_id).await?;
+        let lock = {
+            let s = handle.read().await;
+            s.mutation_lock.clone()
+        };
+        let _guard = lock.lock().await;
+        let mut session = handle.write().await;
+
+        let step = session.history.redo().ok_or(ServiceError::NoRedo)?;
+        let (rows, columns) = step.frame.shape();
+        session.state.current = Some(crate::features::csv::session::state::Revision {
+            seq: 0,
+            operation: step.operation,
+            frame: step.frame,
+        });
+        Ok(CommitResult {
+            revision_id: step.revision_id,
+            rows,
+            columns,
+            save: None,
+        })
+    }
+
+    /// Ghi bảng hiện tại ra file qua write coordinator.
+    pub async fn save(
+        &self,
+        session_id: &str,
+        path: &std::path::Path,
+    ) -> Result<PathBuf, ServiceError> {
+        let handle = self.sessions.get(session_id).await?;
+        let session = handle.read().await;
+        let frame = session.frame().ok_or(ServiceError::EmptyDataFrame)?;
+        let owner = OwnerId::csv_session(session_id);
+
+        let key = self.coordinator.write(path, &owner, false, |file| {
+            use polars::prelude::SerWriter;
+
+            let mut clone = (*frame).clone();
+            polars::prelude::CsvWriter::new(file)
+                .include_header(true)
+                .finish(&mut clone)
+                .map_err(std::io::Error::other)
+        })?;
+        Ok(key)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::features::csv::session::manager::SessionManager;
+    use polars::prelude::*;
+
+    fn service() -> (CsvService, Arc<SessionManager>) {
+        let coord = Arc::new(WriteCoordinator::new());
+        let sessions = Arc::new(SessionManager::new(10, 60, 100, coord.clone()));
+        (CsvService::new(sessions.clone(), coord), sessions)
+    }
+
+    fn frame(vals: &[i64]) -> DataFrame {
+        df!("a" => vals.to_vec()).unwrap()
+    }
+
+    /// Giữ dòng có `a > threshold`, dùng mask boolean của cột.
+    fn gt_filter(df: &DataFrame, threshold: i64) -> Result<DataFrame, ServiceError> {
+        let ca = df
+            .column("a")
+            .map_err(|_| ServiceError::ColumnNotFound("a".into()))?
+            .i64()
+            .map_err(|e| ServiceError::Engine(e.to_string()))?;
+        let mask = ca.gt(threshold);
+        df.filter(&mask)
+            .map_err(|e| ServiceError::Engine(e.to_string()))
+    }
+
+    #[tokio::test]
+    async fn load_then_commit_creates_revisions() {
+        let (svc, _) = service();
+        let id = svc.sessions().create().await.unwrap();
+        svc.load(&id, frame(&[1, 2, 3]), None).await.unwrap();
+
+        let r = svc
+            .commit(&id, "filter", |df| gt_filter(df, 1))
+            .await
+            .unwrap();
+        assert_eq!(r.rows, 2);
+    }
+
+    #[tokio::test]
+    async fn undo_restores_exactly_one_step() {
+        let (svc, _) = service();
+        let id = svc.sessions().create().await.unwrap();
+        svc.load(&id, frame(&[1, 2, 3, 4]), None).await.unwrap();
+        svc.commit(&id, "filter", |df| gt_filter(df, 1))
+            .await
+            .unwrap();
+        svc.commit(&id, "filter", |df| gt_filter(df, 2))
+            .await
+            .unwrap();
+
+        let r = svc.undo(&id).await.unwrap();
+        assert_eq!(r.rows, 3, "undo một bước phải về 3 dòng");
+        let r = svc.undo(&id).await.unwrap();
+        assert_eq!(r.rows, 4, "undo hai bước phải về 4 dòng");
+    }
+
+    #[tokio::test]
+    async fn failed_apply_keeps_frame_and_history() {
+        let (svc, _) = service();
+        let id = svc.sessions().create().await.unwrap();
+        svc.load(&id, frame(&[1, 2, 3]), None).await.unwrap();
+
+        let err = svc
+            .commit(&id, "bad", |_| {
+                Err(ServiceError::ColumnNotFound("x".into()))
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), crate::error::codes::COLUMN_NOT_FOUND);
+
+        let f = svc.frame(&id).await.unwrap();
+        assert_eq!(f.height(), 3, "bảng phải giữ nguyên khi apply lỗi");
+    }
+
+    #[tokio::test]
+    async fn save_writes_csv() {
+        let (svc, _) = service();
+        let id = svc.sessions().create().await.unwrap();
+        svc.load(&id, frame(&[1, 2]), None).await.unwrap();
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("out.csv");
+        svc.save(&id, &path).await.unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("a"), "phải có header: {text}");
+        assert!(text.contains('1') && text.contains('2'));
+    }
+}

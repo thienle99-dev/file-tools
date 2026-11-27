@@ -9,10 +9,10 @@ Phase 1 đã ghi quyết định tiếp tục port. Nếu cổng benchmark chưa
 
 ## Công việc
 
-- [ ] Port các transformations còn lại và tập biểu thức đã chốt trong `features/csv/engine/`; service CSV tiếp tục sở hữu mutation path.
+- [ ] Port các transformations còn lại và tập biểu thức đã chốt trong `features/csv/engine/`; service CSV tiếp tục sở hữu mutation path. Đối chiếu fixture cast bool/float/int, fill mean/median trên nullable numeric, keep của dedup và rename/select sinh tên trùng trong compatibility matrix. Kiểm tra dtype và bảng/revision sau lỗi cast.
 - [ ] Hoàn thiện history, checkpoint, restore và retention. Chốt manifest revision làm điểm commit bền vững, ghi checkpoint/log trước manifest và xác định thứ tự đồng bộ cùng quy tắc dọn artifact chưa tham chiếu.
 - [ ] Hoàn thiện cấu hình auto-save, periodic/hybrid, manual save, backup/versioned/custom và lỗi lưu trên bộ điều phối ghi đã có từ giai đoạn 1.
-- [ ] Port input URL/content và các output formats trong `features/csv/io/` theo phạm vi tương thích; mọi ghi file đi qua `shared/file_io/`. Export JSON/Excel của CSV không tạo feature riêng. Kiểm tra bytes và BOM cho CSV/TSV dùng `utf-16`, `utf-16-le` và `utf-16-be` theo [technical stack](../technical-stack.md#encoding).
+- [ ] Port input URL/content và các output formats trong `features/csv/io/` theo phạm vi tương thích; mọi ghi file đi qua `shared/file_io/`. Export JSON/Excel của CSV không tạo feature riêng. Kiểm tra trần input cho content và URL, gồm response theo chunk không có Content-Length. Kiểm tra bytes và BOM cho CSV/TSV dùng `utf-16`, `utf-16-le` và `utf-16-be` theo [technical stack](../technical-stack.md#encoding).
 
 ## Đầu ra
 
@@ -22,10 +22,10 @@ Phase 1 đã ghi quyết định tiếp tục port. Nếu cổng benchmark chưa
 
 ## Điều kiện nghiệm thu
 
-- [ ] Undo/redo, nhánh redo sau mutation mới và retention không làm mất trạng thái còn được tham chiếu.
-- [ ] Test lỗi ghi history trước commit, restart trước/sau khi thay manifest, và auto-save thất bại sau commit. Xác nhận revision đã commit, trạng thái dirty và retry chỉ thực hiện save.
-- [ ] Periodic/hybrid, manual save và export đều dùng bộ điều phối ghi theo file; lỗi/conflict giữ dữ liệu session.
-- [ ] Các định dạng xuất trong phạm vi tương thích round-trip đúng theo contract.
+- [ ] Undo/redo và restore đạt đúng revision. Retention giữ trạng thái còn tham chiếu. Sau ngưỡng 100 mục của fixture, checkpoint tiếp tục theo chu kỳ và checkpoint cũ không bị ghi lại mỗi thao tác. Test clear history giữ bảng và file nguồn, đồng bộ danh sách/số đếm/export và tạo mốc để undo lần sửa kế tiếp. Với recovery bền vững, kiểm tra restart sau clear.
+- [ ] Test lỗi ghi history trước commit, restart trước/sau khi thay manifest, và auto-save thất bại sau commit. Xác nhận revision đã commit, trạng thái dirty và retry chỉ thực hiện save. Với session được recovery, thêm ca edit → undo → restart → redo và đối chiếu bảng, cursor cùng nhánh redo.
+- [ ] Periodic/hybrid, manual save, export dữ liệu và export history đều dùng bộ điều phối ghi theo file. Test export history format lạ trả lỗi và giữ bytes đích. Lỗi/conflict giữ dữ liệu session. Reconfigure rồi disable/close không để timer cũ lưu. Nạp từ URL/content sau file local không giữ đích overwrite cũ.
+- [ ] Các định dạng xuất trong phạm vi tương thích round-trip đúng theo contract. Kiểm tra encoding JSON với giá trị khác UTF-8, ký tự ngoài ASCII, bytes/BOM và parse lại; mỗi format phải áp dụng hoặc từ chối rõ tham số encoding theo contract. Kiểm tra hai export tự đặt tên và hai backup trong cùng một giây giữ artifact riêng, retention giữ file ngoài danh sách, và overwrite sai định dạng giữ nguyên bytes file nguồn. Forward và backward fill vượt fixture Phase 0. Lọc sau drop null không mất dòng khớp.
 
 ## Điều hướng
 

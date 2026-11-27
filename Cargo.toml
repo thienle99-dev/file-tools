@@ -1,0 +1,66 @@
+[package]
+name = "file-tools"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "MCP server cho thao tác CSV, port từ csv-editor Python sang Rust + Polars"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "file-tools"
+path = "src/main.rs"
+
+[lib]
+name = "file_tools"
+path = "src/lib.rs"
+
+[dependencies]
+# MCP SDK chính thức. Tắt default rồi bật đúng feature cần cho stdio.
+rmcp = { version = "3.11", default-features = false, features = [
+    "server",
+    "macros",
+    "schemars",
+    "transport-io",
+] }
+
+tokio = { version = "1.54", features = [
+    "rt-multi-thread",
+    "macros",
+    "sync",
+    "time",
+    "io-std",
+    "io-util",
+    "fs",
+    "signal",
+] }
+
+polars = { version = "0.55", default-features = false, features = [
+    "lazy",
+    "csv",
+    "fmt",
+    "strings",
+    "temporal",
+    "is_in",
+    "regex",
+] }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+schemars = "1"
+clap = { version = "4", features = ["derive"] }
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter"] }
+uuid = { version = "1", features = ["v4"] }
+chrono = { version = "0.4", features = ["serde"] }
+tempfile = "3"
+blake3 = "1"
+
+[dev-dependencies]
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "test-util"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
