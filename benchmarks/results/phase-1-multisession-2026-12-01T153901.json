@@ -1,0 +1,104 @@
+{
+  "command": "/Users/thienlvc/Documents/mcp/csv-editor/.venv/bin/python benchmarks/multi_session.py --size 100 --sessions 1 2 4 8 --runs 5 --warmup 2",
+  "size_mb": 100.0,
+  "runs": 5,
+  "warmup": 2,
+  "results": [
+    {
+      "mode": "shared",
+      "sessions": 1,
+      "size_mb": 100.0,
+      "runs": 5,
+      "median_ms": 67.84,
+      "min_ms": 64.91,
+      "max_ms": 86.72,
+      "throughput_sessions_per_s": 14.74,
+      "peak_rss_mb": 329.6,
+      "invalid_runs": 0
+    },
+    {
+      "mode": "shared",
+      "sessions": 2,
+      "size_mb": 100.0,
+      "runs": 5,
+      "median_ms": 129.08,
+      "min_ms": 127.56,
+      "max_ms": 133.34,
+      "throughput_sessions_per_s": 15.49,
+      "peak_rss_mb": 596.7,
+      "invalid_runs": 0
+    },
+    {
+      "mode": "shared",
+      "sessions": 4,
+      "size_mb": 100.0,
+      "runs": 5,
+      "median_ms": 279.46,
+      "min_ms": 254.11,
+      "max_ms": 289.29,
+      "throughput_sessions_per_s": 14.31,
+      "peak_rss_mb": 1130.3,
+      "invalid_runs": 0
+    },
+    {
+      "mode": "shared",
+      "sessions": 8,
+      "size_mb": 100.0,
+      "runs": 5,
+      "median_ms": 502.13,
+      "min_ms": 496.69,
+      "max_ms": 895.18,
+      "throughput_sessions_per_s": 15.93,
+      "peak_rss_mb": 2197.0,
+      "invalid_runs": 0
+    },
+    {
+      "mode": "processes",
+      "sessions": 1,
+      "size_mb": 100.0,
+      "runs": 5,
+      "median_ms": 218.17,
+      "min_ms": 211.04,
+      "max_ms": 263.85,
+      "throughput_sessions_per_s": 4.58,
+      "peak_rss_mb": 329.7,
+      "invalid_runs": 0
+    },
+    {
+      "mode": "processes",
+      "sessions": 2,
+      "size_mb": 100.0,
+      "runs": 5,
+      "median_ms": 324.65,
+      "min_ms": 267.85,
+      "max_ms": 484.84,
+      "throughput_sessions_per_s": 6.16,
+      "peak_rss_mb": 659.2,
+      "invalid_runs": 0
+    },
+    {
+      "mode": "processes",
+      "sessions": 4,
+      "size_mb": 100.0,
+      "runs": 5,
+      "median_ms": 528.93,
+      "min_ms": 511.62,
+      "max_ms": 548.94,
+      "throughput_sessions_per_s": 7.56,
+      "peak_rss_mb": 1317.7,
+      "invalid_runs": 0
+    },
+    {
+      "mode": "processes",
+      "sessions": 8,
+      "size_mb": 100.0,
+      "runs": 5,
+      "median_ms": 990.05,
+      "min_ms": 940.34,
+      "max_ms": 1016.76,
+      "throughput_sessions_per_s": 8.08,
+      "peak_rss_mb": 2644.2,
+      "invalid_runs": 0
+    }
+  ]
+}

@@ -9,6 +9,10 @@ Mỗi session load một bản sao fixture riêng (tránh conflict owner ghi), r
 luồng `filter → add_column → undo → redo → save`. Đo wall-clock tổng cho N luồng
 song song, throughput = N / wall-clock, và peak RSS.
 
+**Concurrency thật:** client dùng asyncio với một reader task đọc stdout và
+dispatch phản hồi theo `id`. Nhiều coroutine gửi request đồng thời trên cùng
+một kết nối mà không tuần tự hoá (khác bản dùng threading + lock, vốn đo tuần tự).
+
 Chạy:
     PYTHONPATH=benchmarks/.deps <python> benchmarks/multi_session.py \
         --size 100 --sessions 1 2 4 8 --runs 5
@@ -37,8 +41,13 @@ class McpError(RuntimeError):
     pass
 
 
-class Client:
-    """Client MCP stdio, chờ phản hồi theo id, bỏ qua notification."""
+class AsyncClient:
+    """Client MCP stdio bất đồng bộ, dispatch phản hồi theo id.
+
+    Một reader task đọc stdout liên tục; mỗi request chờ một Future theo id.
+    Nhờ vậy nhiều coroutine gửi request đồng thời trên cùng kết nối mà không
+    chặn nhau — đây là điều kiện để đo concurrency thật.
+    """
 
     def __init__(self) -> None:
         self.proc = subprocess.Popen(
@@ -50,52 +59,42 @@ class Client:
             bufsize=1,
         )
         self.next_id = 1
-        # Client sync dùng chung từ nhiều thread: khoá quanh mỗi call để
-        # request/response không đan xen trên cùng stdin/stdout.
-        import threading
+        self._pending: dict[int, asyncio.Future] = {}
+        self._reader = asyncio.create_task(self._read_loop())
 
-        self._lock = threading.Lock()
-        self._send(
-            {
-                "jsonrpc": "2.0",
-                "id": 0,
-                "method": "initialize",
-                "params": {
-                    "protocolVersion": "2026-07-28",
-                    "capabilities": {},
-                    "clientInfo": {"name": "multi", "version": "1"},
-                },
-            }
-        )
-        self._recv()
-        self._send({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}})
+    async def _read_loop(self) -> None:
+        loop = asyncio.get_running_loop()
+        while True:
+            line = await loop.run_in_executor(None, self.proc.stdout.readline)
+            if not line:
+                for fut in self._pending.values():
+                    if not fut.done():
+                        fut.set_exception(McpError("server đóng stdout"))
+                return
+            msg = json.loads(line)
+            if "id" in msg:
+                fut = self._pending.pop(msg["id"], None)
+                if fut is not None and not fut.done():
+                    fut.set_result(msg)
 
-    def _send(self, msg: dict) -> None:
+    async def _send(self, msg: dict) -> None:
         self.proc.stdin.write(json.dumps(msg) + "\n")
         self.proc.stdin.flush()
 
-    def _recv(self) -> dict:
-        while True:
-            line = self.proc.stdout.readline()
-            if not line:
-                raise McpError("server đóng stdout")
-            msg = json.loads(line)
-            if "id" in msg:
-                return msg
-
-    def call(self, name: str, args: dict) -> dict:
-        with self._lock:
-            i = self.next_id
-            self.next_id += 1
-            self._send(
-                {
-                    "jsonrpc": "2.0",
-                    "id": i,
-                    "method": "tools/call",
-                    "params": {"name": name, "arguments": args},
-                }
-            )
-            r = self._recv()
+    async def call(self, name: str, args: dict) -> dict:
+        i = self.next_id
+        self.next_id += 1
+        fut: asyncio.Future = asyncio.get_running_loop().create_future()
+        self._pending[i] = fut
+        await self._send(
+            {
+                "jsonrpc": "2.0",
+                "id": i,
+                "method": "tools/call",
+                "params": {"name": name, "arguments": args},
+            }
+        )
+        r = await fut
         if "error" in r:
             raise McpError(f"{name}: {r['error']}")
         result = r.get("result", {})
@@ -106,8 +105,29 @@ class Client:
             raise McpError(f"{name}: {sc}")
         return sc
 
+    async def startup(self) -> None:
+        i = self.next_id
+        self.next_id += 1
+        fut: asyncio.Future = asyncio.get_running_loop().create_future()
+        self._pending[i] = fut
+        await self._send(
+            {
+                "jsonrpc": "2.0",
+                "id": i,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2026-07-28",
+                    "capabilities": {},
+                    "clientInfo": {"name": "multi", "version": "1"},
+                },
+            }
+        )
+        await fut
+        await self._send({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}})
+
     def close(self) -> int:
         """Đóng process, trả peak RSS KB qua wait4."""
+        self._reader.cancel()
         try:
             self.proc.stdin.close()
         except OSError:
@@ -122,16 +142,16 @@ class Client:
         return int(usage.ru_maxrss)
 
 
-def session_flow(client: Client, work: Path, out: Path) -> dict:
+async def session_flow(client: AsyncClient, work: Path, out: Path) -> dict:
     """Một session: load → filter → add → undo → redo → save."""
-    load = client.call("load_csv", {"file_path": str(work)})
+    load = await client.call("load_csv", {"file_path": str(work)})
     sid = load["session_id"]
     rows = load["rows"]
-    f = client.call("filter_rows", {"session_id": sid, "conditions": FILTER})
-    a = client.call("add_column", {"session_id": sid, "name": "flag", "value": 1})
-    u = client.call("undo", {"session_id": sid})
-    r = client.call("redo", {"session_id": sid})
-    client.call("save_csv", {"session_id": sid, "file_path": str(out)})
+    f = await client.call("filter_rows", {"session_id": sid, "conditions": FILTER})
+    a = await client.call("add_column", {"session_id": sid, "name": "flag", "value": 1})
+    u = await client.call("undo", {"session_id": sid})
+    r = await client.call("redo", {"session_id": sid})
+    await client.call("save_csv", {"session_id": sid, "file_path": str(out)})
     return {
         "rows": rows,
         "rows_filtered": f["rows_after"],
@@ -150,8 +170,8 @@ def check(result: dict) -> bool:
     )
 
 
-def bench_shared(csv: Path, n: int, runs: int, warmup: int) -> dict:
-    """Một process, N session song song."""
+async def bench_shared(csv: Path, n: int, runs: int, warmup: int) -> dict:
+    """Một process, N session song song (concurrency thật qua asyncio)."""
     times: list[float] = []
     rss_values: list[int] = []
     invalid = 0
@@ -160,27 +180,25 @@ def bench_shared(csv: Path, n: int, runs: int, warmup: int) -> dict:
         outs = [Path(tempfile.gettempdir()) / f"ms_shared_out_{i}_{k}.csv" for k in range(n)]
         for w in works:
             shutil.copyfile(csv, w)
-        client = Client()
+        client = AsyncClient()
         valid = True
         try:
+            await client.startup()
             # Load tuần tự để tách chi phí load khỏi phần song song.
             sids = []
             rows_by_session = []
             for w in works:
-                load = client.call("load_csv", {"file_path": str(w)})
+                load = await client.call("load_csv", {"file_path": str(w)})
                 sids.append(load["session_id"])
                 rows_by_session.append(load["rows"])
 
-            # Chạy phần mutation song song bằng nhiều thread (client là sync).
-            import concurrent.futures as cf
-
-            def one(k: int) -> dict:
+            async def one(k: int) -> dict:
                 sid = sids[k]
-                f = client.call("filter_rows", {"session_id": sid, "conditions": FILTER})
-                a = client.call("add_column", {"session_id": sid, "name": "flag", "value": 1})
-                u = client.call("undo", {"session_id": sid})
-                r = client.call("redo", {"session_id": sid})
-                client.call("save_csv", {"session_id": sid, "file_path": str(outs[k])})
+                f = await client.call("filter_rows", {"session_id": sid, "conditions": FILTER})
+                a = await client.call("add_column", {"session_id": sid, "name": "flag", "value": 1})
+                u = await client.call("undo", {"session_id": sid})
+                r = await client.call("redo", {"session_id": sid})
+                await client.call("save_csv", {"session_id": sid, "file_path": str(outs[k])})
                 return {
                     "rows": rows_by_session[k],
                     "rows_filtered": f["rows_after"],
@@ -190,8 +208,7 @@ def bench_shared(csv: Path, n: int, runs: int, warmup: int) -> dict:
                 }
 
             t0 = time.perf_counter()
-            with cf.ThreadPoolExecutor(max_workers=n) as ex:
-                results = list(ex.map(one, range(n)))
+            results = await asyncio.gather(*(one(k) for k in range(n)))
             elapsed = (time.perf_counter() - t0) * 1000
             valid = all(check(r) for r in results)
         except (McpError, KeyError, OSError):
@@ -209,7 +226,7 @@ def bench_shared(csv: Path, n: int, runs: int, warmup: int) -> dict:
     return {"samples_ms": times, "peak_rss_kb": max(rss_values, default=0), "invalid_runs": invalid}
 
 
-def bench_processes(csv: Path, n: int, runs: int, warmup: int) -> dict:
+async def bench_processes(csv: Path, n: int, runs: int, warmup: int) -> dict:
     """N process riêng, mỗi process một session."""
     times: list[float] = []
     rss_values: list[int] = []
@@ -219,17 +236,16 @@ def bench_processes(csv: Path, n: int, runs: int, warmup: int) -> dict:
         outs = [Path(tempfile.gettempdir()) / f"ms_proc_out_{i}_{k}.csv" for k in range(n)]
         for w in works:
             shutil.copyfile(csv, w)
-        clients = [Client() for _ in range(n)]
+        clients = [AsyncClient() for _ in range(n)]
         valid = True
         try:
-            import concurrent.futures as cf
+            await asyncio.gather(*(c.startup() for c in clients))
 
-            def one(k: int) -> dict:
-                return session_flow(clients[k], works[k], outs[k])
+            async def one(k: int) -> dict:
+                return await session_flow(clients[k], works[k], outs[k])
 
             t0 = time.perf_counter()
-            with cf.ThreadPoolExecutor(max_workers=n) as ex:
-                results = list(ex.map(one, range(n)))
+            results = await asyncio.gather(*(one(k) for k in range(n)))
             elapsed = (time.perf_counter() - t0) * 1000
             valid = all(check(r) for r in results)
         except (McpError, KeyError, OSError):
@@ -264,16 +280,7 @@ def summarize(mode: str, n: int, size: float, data: dict) -> dict:
     }
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--size", type=float, default=100)
-    ap.add_argument("--sessions", type=int, nargs="+", default=[1, 2, 4, 8])
-    ap.add_argument("--runs", type=int, default=5)
-    ap.add_argument("--warmup", type=int, default=2)
-    ap.add_argument("--fixtures", default="benchmarks/data")
-    ap.add_argument("--out", default="benchmarks/results")
-    args = ap.parse_args()
-
+async def main_async(args) -> int:
     csv = Path(args.fixtures) / f"fixture_{int(args.size)}mb.csv"
     if not csv.exists():
         print(f"Thiếu fixture {csv}")
@@ -285,7 +292,7 @@ def main() -> int:
     results = []
     for mode, fn in (("shared", bench_shared), ("processes", bench_processes)):
         for n in args.sessions:
-            data = fn(csv, n, args.runs, args.warmup)
+            data = await fn(csv, n, args.runs, args.warmup)
             r = summarize(mode, n, args.size, data)
             results.append(r)
             med = f"{r['median_ms']:.2f}" if r["median_ms"] else "n/a"
@@ -310,6 +317,18 @@ def main() -> int:
         json.dump(payload, fh, ensure_ascii=False, indent=2)
     print(f"\nKết quả: {out_file}")
     return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--size", type=float, default=100)
+    ap.add_argument("--sessions", type=int, nargs="+", default=[1, 2, 4, 8])
+    ap.add_argument("--runs", type=int, default=5)
+    ap.add_argument("--warmup", type=int, default=2)
+    ap.add_argument("--fixtures", default="benchmarks/data")
+    ap.add_argument("--out", default="benchmarks/results")
+    args = ap.parse_args()
+    return asyncio.run(main_async(args))
 
 
 if __name__ == "__main__":

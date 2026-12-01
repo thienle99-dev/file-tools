@@ -141,6 +141,20 @@ A single `load → filter → add_column → undo → redo → save` flow over M
 | Rust | 9.78 ms | 8.22 | 11.32 |
 | Python + pandas | 588.86 ms | 578.01 | 630.47 |
 
+### Multiple independent sessions (100 MB)
+
+Each session loads its own copy, then runs `filter → add_column → undo → redo → save`. `shared` = one process with N concurrent sessions; `processes` = N separate processes. 5 runs, 0 invalid:
+
+| Mode | N | median | throughput | peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| shared | 1 | 68 ms | 14.7 sess/s | 330 MB |
+| shared | 4 | 279 ms | 14.3 sess/s | 1130 MB |
+| shared | 8 | 502 ms | 15.9 sess/s | 2197 MB |
+| processes | 1 | 218 ms | 4.6 sess/s | 330 MB |
+| processes | 8 | 990 ms | 8.1 sess/s | 2644 MB |
+
+**The server does not scale with session count within one process:** `shared` throughput stays flat at ~15 sess/s regardless of N. `CsvService::commit` holds the session's write lock while running the Polars transform directly in the async task (no `spawn_blocking`), so each operation occupies a worker thread until done. Improving this belongs to Phase 2.
+
 ### Phase 1 decision gate
 
 | Threshold | Requirement | Result |

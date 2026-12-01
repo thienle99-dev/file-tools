@@ -15,6 +15,7 @@ Các file dưới đây đã tồn tại trước khi cập nhật harness ngày
 | `benchmarks/results/phase-1-startup-2026-12-01T114949.json` | `773b12a55151a58dde2a8160962d71627458a8c44304a0dbf7fcc7e8923e81b6` | Đo startup Rust vs pandas |
 | `benchmarks/results/phase-1-flow-2026-12-01T135554.json` | `d05f44b5346374196cb70d9d9cea259b431147094202bf301f32e619feb13380` | Luồng edit/undo/redo/save liên tục qua stdio, Rust vs pandas |
 | `benchmarks/results/phase-1-benchmark-2026-12-01T144921877644000.json` | `8bc72d21373b43c49ab220b381e94c79f0bda44ec33fb8a454021e8dfc4b8224` | Lần đo 6, đủ 4 cấu hình + sort/group; dùng cho [báo cáo performance](phase-1-performance.md) |
+| `benchmarks/results/phase-1-multisession-2026-12-01T153901.json` | `c2f7e4db4045c0d4ae930ab82d4873285910ee8b050d7e254141aaf96604a737` | Nhiều session độc lập (shared vs processes), 100 MB |
 
 Artifact mới phải dùng tên duy nhất, chứa samples thô và manifest provenance. Thay đổi hoặc xóa artifact cần tạo artifact mới, không cập nhật file lịch sử.
 

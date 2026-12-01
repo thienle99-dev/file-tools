@@ -12,6 +12,7 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 - `benchmarks/startup.py`: đo startup spawn → MCP `initialize` cho Rust và pandas.
 - `benchmarks/flow.py`: đo luồng edit/undo/redo/save liên tục qua stdio cho Rust và pandas; `benchmarks/python/pandas_server.py` chạy server pandas đã vá qua stdio (áp patch rồi reload server để tool binding trỏ hàm đã vá).
 - Benchmark sort nhiều cột (`category` tăng, `amount` giảm) và group count/sum/mean theo `category` trong cả bốn cấu hình (`run.py`, `bench.rs`, `bench_worker.py`, `bench_worker_pandas.py`).
+- `benchmarks/multi_session.py`: đo nhiều session độc lập (một process N session song song, và N process riêng) ở 100 MB.
 - Harness `benchmarks/run.py` chạy 4 cấu hình (`rust_engine`, `python_pandas`, `python_polars`, `rust`) với preflight, provenance và exact-verify riêng cho pandas.
 - [Báo cáo performance Phase 1 lần 6](docs/benchmarks/phase-1-performance.md): đo 10/100/500 MB, auto-save bật/tắt, 8 ca gồm sort/group, 0 invalid run. Artifact `phase-1-benchmark-2026-12-01T144921877644000.json` (SHA-256 `8bc72d21…`), `phase-1-startup-2026-12-01T114949.json` (SHA-256 `773b12a5…`) và `phase-1-flow-2026-12-01T135554.json` (SHA-256 `d05f44b5…`).
 
@@ -27,6 +28,7 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 - vs Python + Polars: RSS thấp hơn 49% ở 100 MB và 30% ở 500 MB — đạt ngưỡng qua RSS.
 - Sort: Rust engine chậm hơn pandas và Polars Python ở 500 MB (1168 vs 698 vs 248 ms) do khác phiên bản Polars (Rust 0.55.2 vs Python 2.2.0); group nhanh ở mọi cấu hình (< 50 ms).
 - Startup: Rust 9.78 ms vs pandas 588.86 ms.
+- Nhiều session (100 MB): server không scale theo session trong một process — throughput phẳng ~15 sess/s ở 1/2/4/8 session; N process riêng tăng nhẹ 4.6→8.1 sess/s.
 
 ### 2026-11-26 — Phase 1: khởi tạo Rust package
 
