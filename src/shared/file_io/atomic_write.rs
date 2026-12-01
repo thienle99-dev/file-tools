@@ -30,10 +30,7 @@ where
 }
 
 /// Ghi atomic và đo riêng serialize/write, fsync file, replace, fsync thư mục.
-pub fn write_atomic_profiled<F>(
-    target: &Path,
-    writer: F,
-) -> Result<AtomicWriteTiming, Error>
+pub fn write_atomic_profiled<F>(target: &Path, writer: F) -> Result<AtomicWriteTiming, Error>
 where
     F: FnOnce(&mut File) -> std::io::Result<()>,
 {

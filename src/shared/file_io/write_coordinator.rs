@@ -47,15 +47,23 @@ fn fingerprint_of(path: &Path) -> std::io::Result<Fingerprint> {
     if !path.exists() {
         return Ok(Fingerprint::Missing);
     }
+    const BUFFER_SIZE: usize = 32 * 1024 * 1024;
+    const PARALLEL_THRESHOLD: usize = 128 * 1024;
+
     let mut file = std::fs::File::open(path)?;
     let mut hasher = blake3::Hasher::new();
-    let mut buf = vec![0u8; 1024 * 1024];
+    let mut buffer = vec![0; BUFFER_SIZE];
     loop {
-        let n = file.read(&mut buf)?;
-        if n == 0 {
+        let bytes_read = file.read(&mut buffer)?;
+        if bytes_read == 0 {
             break;
         }
-        hasher.update(&buf[..n]);
+        let chunk = &buffer[..bytes_read];
+        if bytes_read >= PARALLEL_THRESHOLD {
+            hasher.update_rayon(chunk);
+        } else {
+            hasher.update(chunk);
+        }
     }
     Ok(Fingerprint::Blake3(hasher.finalize().to_hex().to_string()))
 }

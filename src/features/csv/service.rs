@@ -10,7 +10,7 @@ use polars::prelude::DataFrame;
 
 use crate::error::Error;
 use crate::features::csv::session::manager::{Session, SessionError, SessionManager};
-use crate::shared::file_io::write_coordinator::{OwnerId, WriteCoordinator};
+use crate::shared::file_io::write_coordinator::{OwnerId, WriteCoordinator, WriteTiming};
 
 /// Lỗi service CSV.
 #[derive(Debug, thiserror::Error)]
@@ -75,6 +75,8 @@ pub struct SaveStatus {
     pub dirty: bool,
     pub error: Option<String>,
     pub code: Option<String>,
+    /// Internal timing breakdown; adapters do not expose this to MCP clients.
+    pub write_timing: Option<WriteTiming>,
 }
 
 /// Service CSV.
@@ -198,13 +200,14 @@ impl CsvService {
         let owner = OwnerId::csv_session(&session.state.session_id);
 
         match self.write_frame(&target, &owner, &frame) {
-            Ok(_) => {
+            Ok((_, write_timing)) => {
                 session.state.dirty_revision = None;
                 Some(SaveStatus {
                     success: true,
                     dirty: false,
                     error: None,
                     code: None,
+                    write_timing: Some(write_timing),
                 })
             }
             Err(e) => {
@@ -214,6 +217,7 @@ impl CsvService {
                     dirty: true,
                     error: Some(e.to_string()),
                     code: Some(e.code().to_string()),
+                    write_timing: None,
                 })
             }
         }
@@ -225,17 +229,19 @@ impl CsvService {
         target: &std::path::Path,
         owner: &OwnerId,
         frame: &Arc<DataFrame>,
-    ) -> Result<PathBuf, ServiceError> {
-        let key = self.coordinator.write(target, owner, false, |file| {
-            use polars::prelude::SerWriter;
+    ) -> Result<(PathBuf, WriteTiming), ServiceError> {
+        let (key, timing) = self
+            .coordinator
+            .write_profiled(target, owner, false, |file| {
+                use polars::prelude::SerWriter;
 
-            let mut clone = (**frame).clone();
-            polars::prelude::CsvWriter::new(file)
-                .include_header(true)
-                .finish(&mut clone)
-                .map_err(std::io::Error::other)
-        })?;
-        Ok(key)
+                let mut clone = (**frame).clone();
+                polars::prelude::CsvWriter::new(file)
+                    .include_header(true)
+                    .finish(&mut clone)
+                    .map_err(std::io::Error::other)
+            })?;
+        Ok((key, timing))
     }
 
     /// Đọc bảng hiện tại của session.
@@ -332,13 +338,14 @@ impl CsvService {
         let owner = OwnerId::csv_session(&session.state.session_id);
 
         let status = match self.write_frame(&target, &owner, &frame) {
-            Ok(_) => {
+            Ok((_, write_timing)) => {
                 session.state.dirty_revision = None;
                 SaveStatus {
                     success: true,
                     dirty: false,
                     error: None,
                     code: None,
+                    write_timing: Some(write_timing),
                 }
             }
             Err(e) => {
@@ -348,6 +355,7 @@ impl CsvService {
                     dirty: true,
                     error: Some(e.to_string()),
                     code: Some(e.code().to_string()),
+                    write_timing: None,
                 }
             }
         };
@@ -360,6 +368,17 @@ impl CsvService {
         session_id: &str,
         path: &std::path::Path,
     ) -> Result<PathBuf, ServiceError> {
+        self.save_with_timing(session_id, path)
+            .await
+            .map(|(path, _)| path)
+    }
+
+    /// Lưu bảng hiện tại và trả breakdown de benchmark.
+    pub async fn save_with_timing(
+        &self,
+        session_id: &str,
+        path: &std::path::Path,
+    ) -> Result<(PathBuf, WriteTiming), ServiceError> {
         let handle = self.sessions.get(session_id).await?;
         let session = handle.read().await;
         let frame = session.frame().ok_or(ServiceError::EmptyDataFrame)?;

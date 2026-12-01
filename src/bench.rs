@@ -16,7 +16,7 @@ use crate::features::csv::autosave::config::{AutoSaveConfig, AutoSaveMode, AutoS
 use crate::features::csv::engine::transformations as tf;
 use crate::features::csv::service::CsvService;
 use crate::features::csv::session::manager::SessionManager;
-use crate::shared::file_io::write_coordinator::WriteCoordinator;
+use crate::shared::file_io::write_coordinator::{WriteCoordinator, WriteTiming};
 
 /// Kết quả một ca đo.
 #[derive(Debug, Clone)]
@@ -24,6 +24,7 @@ pub struct CaseTiming {
     pub case: &'static str,
     pub ms: f64,
     pub rows: usize,
+    pub write_timing: Option<WriteTiming>,
 }
 
 /// Peak RSS của process hiện tại, tính bằng KB.
@@ -85,7 +86,8 @@ async fn one_run(
     let read_ms = t.elapsed().as_secs_f64() * 1000.0;
 
     let t = Instant::now();
-    let loaded = svc.load(&sid, df, Some(work.to_path_buf()))
+    let loaded = svc
+        .load(&sid, df, Some(work.to_path_buf()))
         .await
         .map_err(|e| e.to_string())?;
     let commit_ms = t.elapsed().as_secs_f64() * 1000.0;
@@ -104,44 +106,65 @@ async fn one_run(
 
     // filter
     let t = Instant::now();
-    let filtered = svc.commit(&sid, "filter", |d| {
-        tf::filter_rows(
-            d,
-            &[(
-                "amount".to_string(),
-                ">".to_string(),
-                Some(serde_json::json!(5000)),
-            )],
-            "and",
-        )
-    })
-    .await
-    .map_err(|e| e.to_string())?;
+    let filtered = svc
+        .commit(&sid, "filter", |d| {
+            tf::filter_rows(
+                d,
+                &[(
+                    "amount".to_string(),
+                    ">".to_string(),
+                    Some(serde_json::json!(5000)),
+                )],
+                "and",
+            )
+        })
+        .await
+        .map_err(|e| e.to_string())?;
     let filter_ms = t.elapsed().as_secs_f64() * 1000.0;
+    let filter_write_timing = filtered
+        .save
+        .as_ref()
+        .and_then(|status| status.write_timing.clone());
 
     // add_column
     let t = Instant::now();
-    let added = svc.commit(&sid, "add_column", |d| {
-        tf::add_constant_column(d, "flag", &serde_json::json!(1))
-    })
-    .await
-    .map_err(|e| e.to_string())?;
+    let added = svc
+        .commit(&sid, "add_column", |d| {
+            tf::add_constant_column(d, "flag", &serde_json::json!(1))
+        })
+        .await
+        .map_err(|e| e.to_string())?;
     let edit_ms = t.elapsed().as_secs_f64() * 1000.0;
+    let edit_write_timing = added
+        .save
+        .as_ref()
+        .and_then(|status| status.write_timing.clone());
 
     // undo
     let t = Instant::now();
     let undone = svc.undo(&sid).await.map_err(|e| e.to_string())?;
     let undo_ms = t.elapsed().as_secs_f64() * 1000.0;
+    let undo_write_timing = undone
+        .save
+        .as_ref()
+        .and_then(|status| status.write_timing.clone());
 
     // redo
     let t = Instant::now();
     let redone = svc.redo(&sid).await.map_err(|e| e.to_string())?;
     let redo_ms = t.elapsed().as_secs_f64() * 1000.0;
+    let redo_write_timing = redone
+        .save
+        .as_ref()
+        .and_then(|status| status.write_timing.clone());
 
     // save
     let out = std::env::temp_dir().join("bench_engine_out.csv");
     let t = Instant::now();
-    svc.save(&sid, &out).await.map_err(|e| e.to_string())?;
+    let (_, save_write_timing) = svc
+        .save_with_timing(&sid, &out)
+        .await
+        .map_err(|e| e.to_string())?;
     let save_ms = t.elapsed().as_secs_f64() * 1000.0;
     let save_rows = svc.frame(&sid).await.map_err(|e| e.to_string())?.height();
     let _ = std::fs::remove_file(&out);
@@ -153,31 +176,37 @@ async fn one_run(
             case: "load",
             ms: load_ms,
             rows: loaded.rows,
+            write_timing: None,
         },
         CaseTiming {
             case: "filter",
             ms: filter_ms,
             rows: filtered.rows,
+            write_timing: filter_write_timing,
         },
         CaseTiming {
             case: "add_column",
             ms: edit_ms,
             rows: added.rows,
+            write_timing: edit_write_timing,
         },
         CaseTiming {
             case: "undo",
             ms: undo_ms,
             rows: undone.rows,
+            write_timing: undo_write_timing,
         },
         CaseTiming {
             case: "redo",
             ms: redo_ms,
             rows: redone.rows,
+            write_timing: redo_write_timing,
         },
         CaseTiming {
             case: "save",
             ms: save_ms,
             rows: save_rows,
+            write_timing: Some(save_write_timing),
         },
     ])
 }
@@ -206,6 +235,23 @@ pub async fn run(csv: PathBuf, runs: usize, warmup: usize, autosave: bool) -> Re
     // Trả cả samples thô lẫn tổng hợp, để harness tính thống kê từ dữ liệu thật.
     let mut raw = serde_json::Map::new();
     let mut out = serde_json::Map::new();
+    let write_timings: Vec<serde_json::Value> = all
+        .iter()
+        .filter_map(|timing| {
+            timing.write_timing.as_ref().map(|write| {
+                serde_json::json!({
+                    "case": timing.case,
+                    "acquire_ms": write.acquire.as_secs_f64() * 1000.0,
+                    "fingerprint_before_ms": write.fingerprint_before.as_secs_f64() * 1000.0,
+                    "writer_ms": write.writer.as_secs_f64() * 1000.0,
+                    "file_sync_ms": write.file_sync.as_secs_f64() * 1000.0,
+                    "replace_ms": write.replace.as_secs_f64() * 1000.0,
+                    "directory_sync_ms": write.directory_sync.as_secs_f64() * 1000.0,
+                    "fingerprint_after_ms": write.fingerprint_after.as_secs_f64() * 1000.0,
+                })
+            })
+        })
+        .collect();
     for case in ["load", "filter", "add_column", "undo", "redo", "save"] {
         let mut times: Vec<f64> = all
             .iter()
@@ -249,6 +295,7 @@ pub async fn run(csv: PathBuf, runs: usize, warmup: usize, autosave: bool) -> Re
             "autosave": autosave,
             "peak_rss_kb": peak_rss_kb(),
             "rows_by_case": rows_by_case,
+            "write_timings": write_timings,
             "results": out,
             "samples_ms": raw,
         })
