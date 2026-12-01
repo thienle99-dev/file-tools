@@ -13,7 +13,7 @@ Tham chiếu: [Review 7 lỗi](../reviews/phase-1-benchmark-review.md) · [Artif
 
 **Startup:** Rust khởi động tới MCP `initialize` trong **9.78 ms**, pandas **588.86 ms** (nhanh hơn ~60×).
 
-**Nhiều session:** server không scale theo số session trong một process — throughput phẳng ~15 sess/s ở 100 MB bất kể 1/2/4/8 session (§4.5).
+**Nhiều session:** server scale rất hạn chế theo số session trong một process — throughput `shared` đỉnh 19.5 sess/s ở N=2 rồi giảm về 15.7 ở N=8 (§4.5).
 
 ## 2. Thay đổi so với lần đo 4
 
@@ -146,24 +146,26 @@ Cả hai cấu hình đều đo **qua stdio** (pandas qua `benchmarks/python/pan
 
 ### 4.5 Nhiều session độc lập
 
-100 MB, mỗi session load bản sao riêng rồi chạy `filter → add_column → undo → redo → save`. Hai mô hình: `shared` (một process, N session song song) và `processes` (N process riêng). 5 lượt, warm-up 2, 0 invalid run. Artifact `phase-1-multisession-2026-12-01T153901.json` (SHA-256 `c2f7e4db…`).
+100 MB, mỗi session load bản sao riêng rồi chạy `filter → add_column → undo → redo → save`. Hai mô hình: `shared` (một process, N session song song) và `processes` (N process riêng). 5 lượt, warm-up 2, 0 invalid run. Artifact `phase-1-multisession-2026-12-01T154749.json` (SHA-256 `6a61aab9…`).
 
 | Mode | N | median | throughput | peak RSS |
 | --- | ---: | ---: | ---: | ---: |
-| shared | 1 | 67.84 ms | 14.74 sess/s | 330 MB |
-| shared | 2 | 129.08 ms | 15.49 sess/s | 597 MB |
-| shared | 4 | 279.46 ms | 14.31 sess/s | 1130 MB |
-| shared | 8 | 502.13 ms | 15.93 sess/s | 2197 MB |
-| processes | 1 | 218.17 ms | 4.58 sess/s | 330 MB |
-| processes | 2 | 324.65 ms | 6.16 sess/s | 659 MB |
-| processes | 4 | 528.93 ms | 7.56 sess/s | 1318 MB |
-| processes | 8 | 990.05 ms | 8.08 sess/s | 2644 MB |
+| shared | 1 | 67.79 ms | 14.75 sess/s | 330 MB |
+| shared | 2 | 102.79 ms | 19.46 sess/s | 631 MB |
+| shared | 4 | 215.40 ms | 18.57 sess/s | 1201 MB |
+| shared | 8 | 509.13 ms | 15.71 sess/s | 2310 MB |
+| processes | 1 | 192.74 ms | 5.19 sess/s | 330 MB |
+| processes | 2 | 253.80 ms | 7.88 sess/s | 659 MB |
+| processes | 4 | 458.34 ms | 8.73 sess/s | 1318 MB |
+| processes | 8 | 927.02 ms | 8.63 sess/s | 2654 MB |
 
-**Phát hiện: server không scale theo số session trong một process.** `shared` throughput phẳng ~15 sess/s bất kể N=1,2,4,8 — thời gian tăng tuyến tính theo N. Nguyên nhân: `CsvService::commit` giữ `RwLock` write của session suốt thời gian chạy phép biến đổi Polars, và phép biến đổi chạy trực tiếp trong async task (không `spawn_blocking`), nên mỗi thao tác chiếm một worker thread đến khi xong. Nhiều session không chạy song song thật.
+**Server scale rất hạn chế theo số session trong một process.** `shared` throughput đỉnh ở N=2 (19.5 sess/s) rồi giảm về ~15.7 ở N=8 — không tuyến tính, và thời gian tăng gần tuyến tính theo N. Nguyên nhân: `CsvService::commit` giữ `RwLock` write của session suốt thời gian chạy phép biến đổi Polars, và phép biến đổi chạy trực tiếp trong async task (không `spawn_blocking`), nên mỗi thao tác chiếm một worker thread đến khi xong; Polars cũng dùng thread pool riêng nên N session cạnh tranh CPU.
 
-`processes` tăng throughput nhẹ (4.6 → 8.1 sess/s) nhưng vẫn dưới tuyến tính vì mỗi process tự cạnh tranh CPU và Polars dùng thread pool riêng.
+`processes` tăng throughput nhẹ (5.2 → 8.7 sess/s) nhưng cũng bão hoà vì mỗi process tự cạnh tranh CPU.
 
-Đây là giới hạn kiến trúc, không phải lỗi đo. Cải thiện (đưa phép biến đổi sang `spawn_blocking`, giới hạn thread pool Polars) thuộc Phase 2.
+**Lưu ý phương pháp:** bản đầu của harness dùng `threading.Lock` bao quanh cả send+recv, khiến N thread tuần tự hoá và cho throughput phẳng giả tạo. Đã viết lại bằng asyncio (reader task dispatch theo id) để đo concurrency thật; xem [audit harness](../reviews/phase-1-harness-audit.md) A-01.
+
+Cải thiện concurrency (đưa phép biến đổi sang `spawn_blocking`, giới hạn thread pool Polars) thuộc Phase 2.
 
 ## 5. Phân tích
 
@@ -239,7 +241,7 @@ Sort 2 cột (`category` tăng, `amount` giảm) và group theo `category` với
 | `baseline_patch.py` chưa review độc lập lần hai | Blocker Phase 0; patch chưa được nghiệm thu chính thức |
 | RSS engine đo trong một process cho cả 10 lượt | Không so trực tiếp được với MCP/Python |
 | Chưa đo nhiều session độc lập | Plan yêu cầu |
-| Server không scale theo session trong một process | `commit` giữ RwLock write + chạy Polars trong async task; cải thiện thuộc Phase 2 |
+| Server scale hạn chế theo session trong một process | `commit` giữ RwLock write + chạy Polars trong async task; cải thiện thuộc Phase 2 |
 | p95 chỉ từ 10 lượt | Không báo p95; cần ≥30 lượt |
 | `load` engine bất thường (MCP nhanh hơn engine) | Nguyên nhân gốc chưa xác định; không ảnh hưởng kết luận cổng |
 | Sort đo 5 lượt (không phải 10) | Chỉ đo lại Rust sau tối ưu; số liệu Python dùng từ lần đo 6 |
@@ -250,7 +252,7 @@ Sort 2 cột (`category` tăng, `amount` giảm) và group theo `category` với
 2. ~~Đo startup~~ — **xong**
 3. ~~Đo luồng edit/undo/redo/save liên tục qua stdio~~ — **xong** (§4.4)
 4. ~~Đo sort nhiều cột, group count/sum/mean~~ — **xong** (§5.4)
-5. ~~Đo nhiều session độc lập~~ — **xong** (§4.5): server không scale theo session trong một process
+5. ~~Đo nhiều session độc lập~~ — **xong** (§4.5): server scale hạn chế theo session trong một process
 6. **Review độc lập** số liệu và harness — còn mở
 7. **Review độc lập lần hai** cho `baseline_patch.py` (blocker Phase 0) — còn mở
 8. **Tăng lên ≥30 lượt** nếu báo p95 — còn mở

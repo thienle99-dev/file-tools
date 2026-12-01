@@ -282,8 +282,8 @@ Mỗi file kèm `.meta.json` ghi seed, số dòng, số cột, kích thước th
 
 | Điều kiện | Trạng thái | Bằng chứng |
 | --- | --- | --- |
-| Fixture phân biệt lỗi hiện tại với hành vi hợp lệ; không dùng undo/redo sai làm oracle | Đạt | `known-bugs.md` §1–§12; `verify_patch.py` 62/62 pass |
-| Patch baseline được review, sửa đúng undo/redo từng thao tác, gọi auto-save thực sự, cùng chính sách fingerprint/I/O/durability cho cả ba cấu hình | **Một phần** | `baseline_patch.py`; 62/62 fixture pass. Review độc lập tìm 10 finding, đã sửa; self-review tìm thêm 6, đã sửa. **Chờ review độc lập lần hai.** [Xử lý](../reviews/phase-0-patch-fixes.md) · [Self-review](../reviews/phase-0-self-review.md). |
+| Fixture phân biệt lỗi hiện tại với hành vi hợp lệ; không dùng undo/redo sai làm oracle | Đạt | `known-bugs.md` §1–§12; `verify_patch.py` 63/63 pass |
+| Patch baseline được review, sửa đúng undo/redo từng thao tác, gọi auto-save thực sự, cùng chính sách fingerprint/I/O/durability cho cả ba cấu hình | **Một phần** | `baseline_patch.py`; 63/63 fixture pass. Review độc lập tìm 10 finding, đã sửa; self-review tìm thêm 6, đã sửa; audit lần hai tìm thêm 3. **Review độc lập lần hai đã xác nhận (2026-12-01); còn 2 finding lifecycle mở (B-01 TTL không dọn, B-02 double-wrap load content).** [Xử lý](../reviews/phase-0-patch-fixes.md) · [Self-review](../reviews/phase-0-self-review.md) · [Audit lần hai](../reviews/phase-0-patch-second-audit.md). |
 | Patch giới hạn ở thay đổi cần thiết để đạt hành vi tương đương | Đạt | Không tối ưu hiệu năng |
 | Mỗi số liệu có provenance | Đạt | §2 |
 | Workload không hợp lệ của bản nguyên trạng được đánh dấu và loại khỏi speedup | Đạt | §3.2 |

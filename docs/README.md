@@ -20,6 +20,8 @@ Prototype CSV Editor bằng Rust + Polars đã chạy end-to-end qua MCP; benchm
 - [Báo cáo performance Phase 1](benchmarks/phase-1-performance.md): đo bốn cấu hình (Rust qua MCP, Rust engine trực tiếp, Python + Polars, baseline pandas) trên 10 MB, 100 MB và 500 MB, phân tích và giới hạn.
 - [Quyết định Phase 0](decisions/phase-0-decisions.md): 10 quyết định kỹ thuật kèm tradeoff và việc còn mở.
 - [Review độc lập baseline patch](reviews/phase-0-baseline-patch-review.md): 8 finding Major + 2 Minor, kết luận chưa chấp nhận patch.
+- [Audit đối kháng baseline patch lần hai](reviews/phase-0-patch-second-audit.md): 3 lỗi thêm (TTL không dọn, double-wrap load content, eviction lock); review độc lập lần hai đã xác nhận 2026-12-01, còn B-01/B-02 mở.
+- [Audit đối kháng harness Phase 1](reviews/phase-1-harness-audit.md): 1 lỗi nghiêm trọng trong harness nhiều session (lock tuần tự hoá), đã sửa; không thay thế review độc lập.
 - [Xử lý review](reviews/phase-0-patch-fixes.md): cách sửa từng finding và fixture hồi quy R-01…R-10.
 - [Self-review](reviews/phase-0-self-review.md): 6 lỗi trong đợt sửa trước, fixture hồi quy S-01…S-06. Không thay thế review độc lập.
 - [Review patch baseline](reviews/phase-0-baseline-patch-review.md): kết luận review tĩnh, findings và điều kiện nghiệm thu lại.
@@ -29,7 +31,7 @@ Prototype CSV Editor bằng Rust + Polars đã chạy end-to-end qua MCP; benchm
 
 | Phase | Tài liệu | Phụ thuộc | Trạng thái |
 | --- | --- | --- | --- |
-| 0 | [Contract và baseline](phases/phase-0-contract-baseline.md) | Source Python và commit tham chiếu | Review tĩnh phát hiện blockers; cần sửa patch và hoàn tất fixture MCP/restart |
+| 0 | [Contract và baseline](phases/phase-0-contract-baseline.md) | Source Python và commit tham chiếu | Review độc lập lần hai đã xác nhận (2026-12-01); còn 2 finding lifecycle mở (B-01 TTL, B-02 double-wrap) và fixture MCP/restart |
 | 1 | [Prototype một luồng hoàn chỉnh](phases/phase-1-prototype.md) | Phase 0 nghiệm thu | Prototype và benchmark một phần đã có; cổng quyết định còn đóng |
 | 2 | [Hoàn thiện engine và persistence](phases/phase-2-engine-persistence.md) | Phase 1 quyết định tiếp tục | Chưa bắt đầu |
 | 3 | [Analytics, validation và MCP parity](phases/phase-3-mcp-parity.md) | Phase 2 nghiệm thu | Chưa bắt đầu |

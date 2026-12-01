@@ -21,6 +21,12 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 - `sort_data` dùng lazy thay eager `DataFrame::sort` (eager clone toàn bộ DataFrame): sort engine 500 MB giảm 1168 → 245 ms (4.8×), gần ngang Polars Python.
 - `baseline_patch.py`: eviction dùng `release_sync` dọn cả owner lẫn `_write_locks` (trước chỉ pop owner, rò rỉ lock); fixture R-11.
 - Test Rust `eviction_releases_write_owner` kiểm tra eviction nhả owner ghi (trước chỉ kiểm quota).
+- `benchmarks/multi_session.py`: viết lại client bằng asyncio (reader task dispatch theo id) — bản đầu dùng threading+lock khiến N session tuần tự hoá, cho throughput phẳng giả tạo. Số liệu nhiều session đo lại.
+
+#### Added
+
+- [Audit đối kháng harness Phase 1](docs/reviews/phase-1-harness-audit.md): 1 lỗi nghiêm trọng (lock tuần tự hoá) đã sửa, 4 giới hạn phương pháp còn mở.
+- [Audit đối kháng baseline patch lần hai](docs/reviews/phase-0-patch-second-audit.md): 3 lỗi thêm — TTL không dọn (B-01), double-wrap load content (B-02), eviction lock (B-03, đã sửa). Review độc lập lần hai đã xác nhận 2026-12-01; B-01/B-02 còn mở.
 
 #### Kết quả
 
@@ -28,7 +34,7 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 - vs Python + Polars: RSS thấp hơn 49% ở 100 MB và 30% ở 500 MB — đạt ngưỡng qua RSS.
 - Sort: Rust engine chậm hơn pandas và Polars Python ở 500 MB (1168 vs 698 vs 248 ms) do khác phiên bản Polars (Rust 0.55.2 vs Python 2.2.0); group nhanh ở mọi cấu hình (< 50 ms).
 - Startup: Rust 9.78 ms vs pandas 588.86 ms.
-- Nhiều session (100 MB): server không scale theo session trong một process — throughput phẳng ~15 sess/s ở 1/2/4/8 session; N process riêng tăng nhẹ 4.6→8.1 sess/s.
+- Nhiều session (100 MB): server scale hạn chế theo session trong một process — throughput `shared` đỉnh 19.5 sess/s ở N=2 rồi giảm về 15.7 ở N=8; N process riêng tăng nhẹ 5.2→8.6 sess/s.
 
 ### 2026-11-26 — Phase 1: khởi tạo Rust package
 

@@ -148,12 +148,13 @@ Each session loads its own copy, then runs `filter → add_column → undo → r
 | Mode | N | median | throughput | peak RSS |
 | --- | ---: | ---: | ---: | ---: |
 | shared | 1 | 68 ms | 14.7 sess/s | 330 MB |
-| shared | 4 | 279 ms | 14.3 sess/s | 1130 MB |
-| shared | 8 | 502 ms | 15.9 sess/s | 2197 MB |
-| processes | 1 | 218 ms | 4.6 sess/s | 330 MB |
-| processes | 8 | 990 ms | 8.1 sess/s | 2644 MB |
+| shared | 2 | 103 ms | 19.5 sess/s | 631 MB |
+| shared | 4 | 215 ms | 18.6 sess/s | 1201 MB |
+| shared | 8 | 509 ms | 15.7 sess/s | 2310 MB |
+| processes | 1 | 193 ms | 5.2 sess/s | 330 MB |
+| processes | 8 | 927 ms | 8.6 sess/s | 2654 MB |
 
-**The server does not scale with session count within one process:** `shared` throughput stays flat at ~15 sess/s regardless of N. `CsvService::commit` holds the session's write lock while running the Polars transform directly in the async task (no `spawn_blocking`), so each operation occupies a worker thread until done. Improving this belongs to Phase 2.
+**The server scales only weakly with session count within one process:** `shared` throughput peaks at N=2 (19.5 sess/s) then falls back to ~15.7 at N=8, while wall-clock grows near-linearly. `CsvService::commit` holds the session's write lock while running the Polars transform directly in the async task (no `spawn_blocking`), and Polars uses its own thread pool, so N sessions compete for CPU. Improving this belongs to Phase 2.
 
 ### Phase 1 decision gate
 
