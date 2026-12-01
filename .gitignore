@@ -11,7 +11,9 @@ __pycache__/
 # Rust (khi bắt đầu Phase 1)
 /target/
 
-# Dữ liệu và artifact runtime của benchmark
+# Dữ liệu benchmark sinh ra (tái lập được từ seed, không commit)
 benchmarks/data/
-benchmarks/results/
+
+# Kết quả benchmark: commit để giữ provenance. Chỉ bỏ qua file tạm.
+benchmarks/results/*.tmp
 *.tmp
