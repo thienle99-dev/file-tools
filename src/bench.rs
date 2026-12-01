@@ -19,6 +19,8 @@ use crate::features::csv::service::CsvService;
 use crate::features::csv::session::manager::SessionManager;
 use crate::shared::file_io::write_coordinator::{self, Fingerprint, WriteCoordinator, WriteTiming};
 
+const ARROW_CACHE_FORMAT_VERSION: u32 = 1;
+
 /// Kết quả một ca đo.
 #[derive(Debug, Clone)]
 pub struct CaseTiming {
@@ -179,7 +181,10 @@ fn read_csv_cached(
     let Fingerprint::Blake3(content_hash) = &fingerprint else {
         return Err("không thể cache file nguồn không tồn tại".to_string());
     };
-    let options = format!("threads={read_threads:?};rechunk={read_rechunk};low_memory={read_low_memory};schema={fixture_schema};chunk={read_chunk_size:?}");
+    let options = format!(
+        "cache_format={ARROW_CACHE_FORMAT_VERSION};polars={};threads={read_threads:?};rechunk={read_rechunk};low_memory={read_low_memory};schema={fixture_schema};chunk={read_chunk_size:?}",
+        polars::VERSION
+    );
     let options_hash = blake3::hash(options.as_bytes()).to_hex().to_string();
     let cache_path = cache_dir
         .join(&content_hash[..2])
@@ -687,6 +692,12 @@ pub async fn run(
         );
     }
 
+    let cache_bytes = if let Some(cache_dir) = cache_dir.as_deref() {
+        cache_size_bytes(cache_dir).map_err(|e| e.to_string())?
+    } else {
+        0
+    };
+
     println!(
         "{}",
         serde_json::json!({
@@ -698,6 +709,8 @@ pub async fn run(
             "fixture_schema": fixture_schema,
             "read_chunk_size": read_chunk_size,
             "cache_dir": cache_dir,
+            "arrow_cache_format_version": ARROW_CACHE_FORMAT_VERSION,
+            "polars_version": polars::VERSION,
             "cache_max_bytes": cache_max_bytes,
             "cache_maintenance": {
                 "startup_ms": cache_cleanup_ms,

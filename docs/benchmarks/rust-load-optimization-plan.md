@@ -108,7 +108,7 @@ Sau khi tìm được cấu hình thắng ở 500 MB, kiểm tra lại ở 10 MB
 
 ### 2.1. Prototype cache Arrow IPC (sơ bộ)
 
-Lệnh benchmark chấp nhận `--cache-dir <path>`. Cache dùng BLAKE3 của nội dung CSV và hash các tuỳ chọn parser làm key; ghi DataFrame thành Arrow IPC qua file atomic. File cache lỗi/không đọc được thì benchmark parse lại CSV. Cache này chưa được nối vào `load_csv` production. Dung lượng mặc định tối đa 2 GiB (`--cache-max-bytes` để đổi mức; đặt 0 để dọn sạch và không ghi cache). Khi vượt giới hạn, xóa các file `.arrow` ít được dùng gần đây trước; hit cập nhật mtime để duy trì thứ tự LRU. Dọn cache chạy lúc bắt đầu và sau khi ghi entry.
+Lệnh benchmark chấp nhận `--cache-dir <path>`. Cache dùng BLAKE3 của nội dung CSV cùng parser options, phiên bản Polars và `ARROW_CACHE_FORMAT_VERSION` làm key; tăng format version khi thay đổi biểu diễn/semantics cache độc lập với nâng Polars. DataFrame được ghi thành Arrow IPC qua file atomic. File cache lỗi/không đọc được thì benchmark parse lại CSV. Cache này chưa được nối vào `load_csv` production. Dung lượng mặc định tối đa 2 GiB (`--cache-max-bytes` để đổi mức; đặt 0 để dọn sạch và không ghi cache). Khi vượt giới hạn, xóa các file `.arrow` ít được dùng gần đây trước; hit cập nhật mtime để duy trì thứ tự LRU. Dọn cache chạy lúc bắt đầu và sau khi ghi entry.
 
 Sàng lọc 2 lượt trên fixture 100 MB (1.249.240 dòng), cùng process/cache directory:
 
@@ -144,7 +144,7 @@ Kết quả full-workload xen kẽ dao động mạnh, nên benchmark được b
 | 3 | CSV trực tiếp | 847 ms | 758 ms | 89 ms | — | 1,40 GiB |
 | 4 | Cache hit | 620 ms | — | 118 ms | 502 ms | 1,58 GiB |
 
-Median hai cache hit là 678 ms, median hai CSV trực tiếp là 876 ms (khoảng 23% nhanh hơn). RSS cache tăng khoảng 12%. Chỉ có hai mẫu mỗi nhóm trên một máy/fixture; đây là tín hiệu tốt hơn phép full-workload nhưng vẫn chưa đủ để bật production. Prototype đã có quota và dọn cache theo LRU; cần xác nhận behavior quota khi cache đầy, file cache hỏng, và cache được tạo bởi phiên bản Polars khác.
+Median hai cache hit là 678 ms, median hai CSV trực tiếp là 876 ms (khoảng 23% nhanh hơn). RSS cache tăng khoảng 12%. Chỉ có hai mẫu mỗi nhóm trên một máy/fixture; đây là tín hiệu tốt hơn phép full-workload nhưng vẫn chưa đủ để bật production. Quota/LRU, quota 0, và fallback từ file IPC hỏng đã được kiểm tra thủ công; versioning Polars/IPC format được đưa vào key để cache cũ không được hit sau khi đổi version.
 
 ### 3. Giảm chi phí fingerprint nếu còn đáng kể
 
