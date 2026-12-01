@@ -347,6 +347,20 @@ Theo [plan §5](../csv-rust-migration-plan.md#contract-cấu-hình-runtime). Đi
 - Sinh danh sách tên từ các đăng ký thành công của cấu hình đang chạy.
 - Test đối chiếu với `tools/list`.
 
+## 7.15 Thứ tự dòng sau `group_by`
+
+**Phát hiện (Phase 1):** thứ tự dòng sau `group_by` **không xác định** ở cả Polars Rust và Polars Python — chạy cùng input 3 lần cho 2 thứ tự khác nhau. Đây là hành vi của engine, không phải lỗi của bản port.
+
+**Quyết định:** cả hai prototype sắp kết quả theo **cột group** sau khi aggregate, để kết quả tái lập được và hai cấu hình so sánh được với nhau.
+
+**Hệ quả:**
+
+- `group_by_aggregate` trả dòng đã sắp theo cột group, không theo thứ tự xuất hiện.
+- Fixture phải so theo tập dòng hoặc theo thứ tự đã sắp, không theo thứ tự engine trả về.
+- Baseline pandas cần cùng quy tắc để so sánh công bằng.
+
+**Chưa chốt:** có nên cho caller chọn `maintain_order` không. Hiện cố định sắp theo cột group.
+
 ## 8. Fixture bắt buộc
 
 ### 8.1 Fixture correctness

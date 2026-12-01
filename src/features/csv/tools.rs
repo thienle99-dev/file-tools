@@ -54,6 +54,16 @@ pub struct ServerInfoResult {
     pub supported_formats: Vec<String>,
 }
 
+/// Chuyển trạng thái lưu của service sang DTO.
+fn save_info(status: Option<crate::features::csv::service::SaveStatus>) -> Option<SaveInfo> {
+    status.map(|s| SaveInfo {
+        success: s.success,
+        dirty: s.dirty,
+        error: s.error,
+        code: s.code,
+    })
+}
+
 /// Chuyển lỗi service thành phản hồi lỗi có mã.
 fn err(e: ServiceError) -> serde_json::Value {
     serde_json::json!(ErrorResult {
@@ -368,6 +378,7 @@ impl CsvServer {
                 rows_before: before,
                 rows_after: r.rows,
                 rows_filtered: before.saturating_sub(r.rows),
+                save: save_info(r.save),
             })),
             Err(e) => Json(err(e)),
         }
@@ -395,7 +406,7 @@ impl CsvServer {
                 revision_id: r.revision_id,
                 rows: r.rows,
                 columns: r.columns,
-                save: None,
+                save: save_info(r.save),
             })),
             Err(e) => Json(err(e)),
         }
@@ -421,7 +432,7 @@ impl CsvServer {
                 revision_id: r.revision_id,
                 rows: r.rows,
                 columns: r.columns,
-                save: None,
+                save: save_info(r.save),
             })),
             Err(e) => Json(err(e)),
         }
@@ -447,7 +458,7 @@ impl CsvServer {
                 revision_id: r.revision_id,
                 rows: r.rows,
                 columns: r.columns,
-                save: None,
+                save: save_info(r.save),
             })),
             Err(e) => Json(err(e)),
         }
@@ -473,7 +484,7 @@ impl CsvServer {
                 revision_id: r.revision_id,
                 rows: r.rows,
                 columns: r.columns,
-                save: None,
+                save: save_info(r.save),
             })),
             Err(e) => Json(err(e)),
         }
@@ -526,7 +537,7 @@ impl CsvServer {
                 revision_id: r.revision_id,
                 rows: r.rows,
                 columns: r.columns,
-                save: None,
+                save: save_info(r.save),
             })),
             Err(e) => Json(err(e)),
         }
@@ -563,6 +574,7 @@ impl CsvServer {
                         .map(|c| c.to_string())
                         .collect(),
                     data: tf::preview(&frame, 100),
+                    save: save_info(r.save),
                 }))
             }
             Err(e) => Json(err(e)),
@@ -579,7 +591,7 @@ impl CsvServer {
                 revision_id: r.revision_id,
                 rows: r.rows,
                 columns: r.columns,
-                save: None,
+                save: save_info(r.save),
             })),
             Err(e) => Json(err(e)),
         }
@@ -595,7 +607,7 @@ impl CsvServer {
                 revision_id: r.revision_id,
                 rows: r.rows,
                 columns: r.columns,
-                save: None,
+                save: save_info(r.save),
             })),
             Err(e) => Json(err(e)),
         }
@@ -661,6 +673,144 @@ impl CsvServer {
     pub fn coordinator(&self) -> &Arc<WriteCoordinator> {
         &self.coordinator
     }
+
+    /// Bật/tắt và cấu hình auto-save cho session.
+    #[tool(description = "Configure auto-save settings for a session.")]
+    async fn configure_auto_save(
+        &self,
+        Parameters(p): Parameters<ConfigureAutoSaveParams>,
+    ) -> Json<serde_json::Value> {
+        use crate::features::csv::autosave::{AutoSaveMode, AutoSaveStrategy};
+
+        let handle = match self.sessions.get(&p.session_id).await {
+            Ok(h) => h,
+            Err(e) => return Json(err(ServiceError::Session(e))),
+        };
+
+        let mode = match p.mode.as_deref() {
+            None => None,
+            Some("disabled") => Some(AutoSaveMode::Disabled),
+            Some("after_operation") => Some(AutoSaveMode::AfterOperation),
+            Some("periodic") => Some(AutoSaveMode::Periodic),
+            Some("hybrid") => Some(AutoSaveMode::Hybrid),
+            Some(other) => {
+                return Json(serde_json::json!(ErrorResult {
+                    success: false,
+                    error: format!("unsupported_mode: {other}"),
+                    code: "unsupported_mode".to_string(),
+                }))
+            }
+        };
+        let strategy = match p.strategy.as_deref() {
+            None => None,
+            Some("overwrite") => Some(AutoSaveStrategy::Overwrite),
+            Some("backup") => Some(AutoSaveStrategy::Backup),
+            Some("versioned") => Some(AutoSaveStrategy::Versioned),
+            Some("custom") => Some(AutoSaveStrategy::Custom),
+            Some(other) => {
+                return Json(serde_json::json!(ErrorResult {
+                    success: false,
+                    error: format!("unsupported_strategy: {other}"),
+                    code: "unsupported_strategy".to_string(),
+                }))
+            }
+        };
+
+        let (interval, scheduler, session_id) = {
+            let mut s = handle.write().await;
+            s.state.autosave.enabled = p.enabled;
+            if let Some(m) = mode {
+                s.state.autosave.mode = m;
+            }
+            if let Some(st) = strategy {
+                s.state.autosave.strategy = st;
+            }
+            if let Some(i) = p.interval_seconds {
+                s.state.autosave.interval_seconds = i.max(1);
+            }
+            if let Some(mb) = p.max_backups {
+                s.state.autosave.max_backups = mb;
+            }
+            if let Some(d) = p.backup_dir {
+                s.state.autosave.backup_dir = d.into();
+            }
+            if let Some(c) = p.custom_path {
+                s.state.autosave.custom_path = Some(c.into());
+            }
+            (
+                s.state.autosave.interval_seconds,
+                s.state.scheduler.clone(),
+                s.state.session_id.clone(),
+            )
+        };
+
+        // Timer: dừng cũ trước, chỉ chạy khi mode cần chu kỳ.
+        let needs_timer = {
+            let s = handle.read().await;
+            s.state.autosave.saves_periodically()
+        };
+        if needs_timer {
+            let svc = self.service.clone();
+            let sid = session_id.clone();
+            scheduler
+                .start(
+                    std::time::Duration::from_secs(interval),
+                    move || {
+                        let svc = svc.clone();
+                        let sid = sid.clone();
+                        async move {
+                            // Session đã đóng thì dừng timer.
+                            if svc.sessions().get(&sid).await.is_err() {
+                                return crate::features::csv::autosave::scheduler::futures_tick::Tick::Break;
+                            }
+                            let _ = svc.periodic_save(&sid).await;
+                            crate::features::csv::autosave::scheduler::futures_tick::Tick::Continue
+                        }
+                    },
+                )
+                .await;
+        } else {
+            scheduler.stop().await;
+        }
+
+        self.autosave_status(&p.session_id).await
+    }
+
+    /// Trạng thái auto-save của session.
+    #[tool(description = "Get auto-save status for a session.")]
+    async fn get_auto_save_status(
+        &self,
+        Parameters(p): Parameters<SessionIdParams>,
+    ) -> Json<serde_json::Value> {
+        self.autosave_status(&p.session_id).await
+    }
+
+    async fn autosave_status(&self, session_id: &str) -> Json<serde_json::Value> {
+        let handle = match self.sessions.get(session_id).await {
+            Ok(h) => h,
+            Err(e) => return Json(err(ServiceError::Session(e))),
+        };
+        let s = handle.read().await;
+        let timer_running = s.state.scheduler.is_running().await;
+        Json(serde_json::json!(AutoSaveStatusResult {
+            success: true,
+            session_id: session_id.to_string(),
+            enabled: s.state.autosave.enabled,
+            mode: format!("{:?}", s.state.autosave.mode).to_lowercase(),
+            strategy: format!("{:?}", s.state.autosave.strategy).to_lowercase(),
+            interval_seconds: s.state.autosave.interval_seconds,
+            max_backups: s.state.autosave.max_backups,
+            backup_dir: s.state.autosave.backup_dir.to_string_lossy().to_string(),
+            custom_path: s
+                .state
+                .autosave
+                .custom_path
+                .as_ref()
+                .map(|p| p.to_string_lossy().to_string()),
+            timer_running,
+            dirty_revision: s.state.dirty_revision,
+        }))
+    }
 }
 
 #[tool_handler]
@@ -695,16 +845,28 @@ mod tests {
             .into_iter()
             .map(|t| t.name.to_string())
             .collect();
+        // Kiểm TẤT CẢ tool khai báo, không chỉ một tập con.
         for expected in [
+            "health_check",
+            "get_server_info",
             "load_csv",
             "load_csv_from_content",
+            "get_session_info",
+            "list_sessions",
+            "close_session",
             "filter_rows",
             "sort_data",
+            "select_columns",
+            "rename_columns",
+            "remove_columns",
+            "add_column",
             "group_by_aggregate",
             "undo",
             "redo",
+            "get_history",
             "save_csv",
-            "close_session",
+            "configure_auto_save",
+            "get_auto_save_status",
         ] {
             assert!(
                 names.contains(&expected.to_string()),

@@ -1,0 +1,20 @@
+{
+  "command": "/Users/thienlvc/Documents/mcp/csv-editor/.venv/bin/python benchmarks/startup.py --runs 10",
+  "runs": 10,
+  "results": [
+    {
+      "config": "rust",
+      "runs": 10,
+      "median_ms": 9.78,
+      "min_ms": 8.22,
+      "max_ms": 11.32
+    },
+    {
+      "config": "python_pandas",
+      "runs": 10,
+      "median_ms": 588.86,
+      "min_ms": 578.01,
+      "max_ms": 630.47
+    }
+  ]
+}

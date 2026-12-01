@@ -1,0 +1,25 @@
+# Lưu vết artifact benchmark Phase 1
+
+Các file dưới đây đã tồn tại trước khi cập nhật harness ngày 2026-11-27. Không file nào bị ghi đè. Checksum SHA-256 ghi nhận trước lần đo mới.
+
+| Artifact | SHA-256 | Trạng thái |
+| --- | --- | --- |
+| `benchmarks/results/phase-1-benchmark-2026-11-27T151632.json` | `b8d3673167106c4516c7f750369a0a04e5b288293d5a649b96d1a104af1ab1fb` | Lịch sử, không dùng quyết định |
+| `benchmarks/results/phase-1-benchmark-2026-11-27T151656.json` | `722318574207e793bae0be306337108487dc7921335308e54d8567f04638c1f6` | Lịch sử, không dùng quyết định |
+| `benchmarks/results/phase-1-benchmark-2026-11-27T151705.json` | `d0dd5ef0b026e7a34e152ffaeac296be2cfbbe5d71fddda068a77fdf080beeac` | Lịch sử, không dùng quyết định |
+| `benchmarks/results/phase-1-benchmark-2026-11-27T151956.json` | `f40ef709f831ec13864200c4cbc73248454762dc369f3e666306c41fc820c076` | Lịch sử, không dùng quyết định |
+| `benchmarks/results/phase-1-benchmark-2026-11-27T152044.json` | `1d349d624df0ed4cd639c4195d7dcefe3b292d54593c618f5054db90738cbfcc` | Có raw engine samples, nhưng chưa xác thực workload/throughput đầy đủ; không dùng quyết định |
+| `benchmarks/results/phase-1-benchmark.json` | `688349a3f2ca5f965c0964c496bbabe66b33852289d8b82ae51478158e70587f` | Bản cũ, không dùng quyết định |
+| `benchmarks/results/frozen/phase-1-benchmark-2026-11-27T1504.json` | `688349a3f2ca5f965c0964c496bbabe66b33852289d8b82ae51478158e70587f` | Frozen; xem [bản đóng băng](phase-1-frozen-artifact.md) |
+| `benchmarks/results/phase-1-benchmark-2026-12-01T114809957605000.json` | `ae5082dfab3d492b17decdb9b6f5afd1c4ec0109931ef010a0a814af618adceb` | Lần đo 5, đủ 4 cấu hình gồm pandas; dùng cho [báo cáo performance](phase-1-performance.md) |
+| `benchmarks/results/phase-1-startup-2026-12-01T114949.json` | `773b12a55151a58dde2a8160962d71627458a8c44304a0dbf7fcc7e8923e81b6` | Đo startup Rust vs pandas |
+
+Artifact mới phải dùng tên duy nhất, chứa samples thô và manifest provenance. Thay đổi hoặc xóa artifact cần tạo artifact mới, không cập nhật file lịch sử.
+
+## Artifact bổ sung sau khi thêm baseline pandas
+
+| Artifact | SHA-256 | Trạng thái |
+| --- | --- | --- |
+| `benchmarks/results/phase-1-benchmark-2026-12-01T114809957605000.json` | `ae5082dfab3d492b17decdb9b6f5afd1c4ec0109931ef010a0a814af618adceb` | 4 cấu hình, 10/100/500 MB, autosave bật/tắt, 10 samples + 3 warm-up; pandas exact validation đạt, 0 invalid run |
+
+Manifest ghi Rust source commit `8d660c2f78b8ac91dfbf22dcfd77207619d40f89`, pandas source commit `14cac519e00998ba5d8ec316539f32571355fc51`, pandas `3.1.0`, hash patch/worker, binary và fixture. Checkout Python có duy nhất `AGENTS.md` untracked, không sửa source trong lúc đo.

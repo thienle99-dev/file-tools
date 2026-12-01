@@ -308,6 +308,13 @@ pub fn group_by_aggregate(
     out = out
         .select(order.iter().map(|s| s.as_str()))
         .map_err(engine_err)?;
+
+    // Thứ tự dòng sau group_by không xác định giữa các lần chạy và giữa các
+    // engine. Sắp theo cột group để kết quả tái lập được.
+    let by: Vec<&str> = group_by.iter().map(|s| s.as_str()).collect();
+    out = out
+        .sort(by, SortMultipleOptions::default().with_maintain_order(true))
+        .map_err(engine_err)?;
     Ok(out)
 }
 

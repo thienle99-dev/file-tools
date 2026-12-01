@@ -1,0 +1,260 @@
+{
+  "env": {
+    "os": "Darwin 27.2.0",
+    "machine": "arm64",
+    "cpu": "Apple M5",
+    "ram_gb": 24.0,
+    "python": "3.11.18",
+    "polars_py": "2.2.0",
+    "git_commit": "8d660c2f78b8ac91dfbf22dcfd77207619d40f89",
+    "rust_binary_sha256": "2cd2dcb55e32a5aeeaa987ae7c6b41a6924da8f7be61683dfaa10d6d2238bcab",
+    "rust_binary_mb": 59.2
+  },
+  "runs": 3,
+  "warmup": 1,
+  "sizes_mb": [
+    10.0
+  ],
+  "results": [
+    {
+      "case": "load[autosave_off]",
+      "config": "rust",
+      "size_mb": 10.0,
+      "runs": 3,
+      "median_ms": 14.96,
+      "p95_ms": 18.34,
+      "min_ms": 14.64,
+      "max_ms": 18.34,
+      "peak_rss_mb": 63.6,
+      "throughput_rows_per_s": 8444519.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "filter[autosave_off]",
+      "config": "rust",
+      "size_mb": 10.0,
+      "runs": 3,
+      "median_ms": 3.94,
+      "p95_ms": 4.08,
+      "min_ms": 2.61,
+      "max_ms": 4.08,
+      "peak_rss_mb": 63.6,
+      "throughput_rows_per_s": 32063452.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "add_column[autosave_off]",
+      "config": "rust",
+      "size_mb": 10.0,
+      "runs": 3,
+      "median_ms": 0.22,
+      "p95_ms": 0.31,
+      "min_ms": 0.2,
+      "max_ms": 0.31,
+      "peak_rss_mb": 63.6,
+      "throughput_rows_per_s": 574227273.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "undo[autosave_off]",
+      "config": "rust",
+      "size_mb": 10.0,
+      "runs": 3,
+      "median_ms": 0.12,
+      "p95_ms": 0.17,
+      "min_ms": 0.09,
+      "max_ms": 0.17,
+      "peak_rss_mb": 63.6,
+      "throughput_rows_per_s": 1052750000.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "redo[autosave_off]",
+      "config": "rust",
+      "size_mb": 10.0,
+      "runs": 3,
+      "median_ms": 0.08,
+      "p95_ms": 0.1,
+      "min_ms": 0.07,
+      "max_ms": 0.1,
+      "peak_rss_mb": 63.6,
+      "throughput_rows_per_s": 1579125000.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "save[autosave_off]",
+      "config": "rust",
+      "size_mb": 10.0,
+      "runs": 3,
+      "median_ms": 17.76,
+      "p95_ms": 20.11,
+      "min_ms": 15.95,
+      "max_ms": 20.11,
+      "peak_rss_mb": 63.6,
+      "throughput_rows_per_s": 7113176.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "load[autosave_on]",
+      "config": "rust",
+      "size_mb": 10.0,
+      "runs": 3,
+      "median_ms": 14.21,
+      "p95_ms": 15.37,
+      "min_ms": 14.16,
+      "max_ms": 15.37,
+      "peak_rss_mb": 64.0,
+      "throughput_rows_per_s": 8890218.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "filter[autosave_on]",
+      "config": "rust",
+      "size_mb": 10.0,
+      "runs": 3,
+      "median_ms": 20.97,
+      "p95_ms": 29.52,
+      "min_ms": 20.46,
+      "max_ms": 29.52,
+      "peak_rss_mb": 64.0,
+      "throughput_rows_per_s": 6024320.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "add_column[autosave_on]",
+      "config": "rust",
+      "size_mb": 10.0,
+      "runs": 3,
+      "median_ms": 15.86,
+      "p95_ms": 15.89,
+      "min_ms": 15.02,
+      "max_ms": 15.89,
+      "peak_rss_mb": 64.0,
+      "throughput_rows_per_s": 7965322.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "undo[autosave_on]",
+      "config": "rust",
+      "size_mb": 10.0,
+      "runs": 3,
+      "median_ms": 14.74,
+      "p95_ms": 14.87,
+      "min_ms": 14.12,
+      "max_ms": 14.87,
+      "peak_rss_mb": 64.0,
+      "throughput_rows_per_s": 8570556.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "redo[autosave_on]",
+      "config": "rust",
+      "size_mb": 10.0,
+      "runs": 3,
+      "median_ms": 15.22,
+      "p95_ms": 16.09,
+      "min_ms": 15.1,
+      "max_ms": 16.09,
+      "peak_rss_mb": 64.0,
+      "throughput_rows_per_s": 8300263.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "save[autosave_on]",
+      "config": "rust",
+      "size_mb": 10.0,
+      "runs": 3,
+      "median_ms": 13.87,
+      "p95_ms": 13.95,
+      "min_ms": 12.79,
+      "max_ms": 13.95,
+      "peak_rss_mb": 64.0,
+      "throughput_rows_per_s": 9108147.0,
+      "invalid_runs": 0
+    }
+  ],
+  "raw_samples": [
+    {
+      "config": "rust",
+      "size_mb": 10.0,
+      "autosave": false,
+      "fixture_sha256": "ef50c9d9b1a26490dcf1623b8dfdd66407cbdfd4c0f5b00b3edca56d51a6efa2",
+      "samples_ms": {
+        "load": [
+          14.64,
+          18.34,
+          14.96
+        ],
+        "filter": [
+          2.61,
+          3.94,
+          4.08
+        ],
+        "add_column": [
+          0.22,
+          0.31,
+          0.2
+        ],
+        "undo": [
+          0.09,
+          0.12,
+          0.17
+        ],
+        "redo": [
+          0.08,
+          0.1,
+          0.07
+        ],
+        "save": [
+          20.11,
+          15.95,
+          17.76
+        ]
+      },
+      "peak_rss_kb": 65104,
+      "rows": 126330,
+      "invalid_runs": 0
+    },
+    {
+      "config": "rust",
+      "size_mb": 10.0,
+      "autosave": true,
+      "fixture_sha256": "ef50c9d9b1a26490dcf1623b8dfdd66407cbdfd4c0f5b00b3edca56d51a6efa2",
+      "samples_ms": {
+        "load": [
+          15.37,
+          14.16,
+          14.21
+        ],
+        "filter": [
+          29.52,
+          20.97,
+          20.46
+        ],
+        "add_column": [
+          15.86,
+          15.89,
+          15.02
+        ],
+        "undo": [
+          14.87,
+          14.12,
+          14.74
+        ],
+        "redo": [
+          15.1,
+          16.09,
+          15.22
+        ],
+        "save": [
+          13.87,
+          13.95,
+          12.79
+        ]
+      },
+      "peak_rss_kb": 65488,
+      "rows": 126330,
+      "invalid_runs": 0
+    }
+  ]
+}

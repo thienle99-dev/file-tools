@@ -719,6 +719,7 @@ dependencies = [
  "blake3",
  "chrono",
  "clap",
+ "libc",
  "polars",
  "rmcp",
  "schemars",

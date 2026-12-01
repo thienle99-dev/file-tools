@@ -16,9 +16,37 @@ enum Transport {
     Http,
 }
 
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum Command {
+    /// Chạy MCP server (mặc định).
+    Serve,
+    /// Đo engine trực tiếp, không qua MCP transport.
+    Bench,
+}
+
 #[derive(Debug, Parser)]
 #[command(name = "file-tools", version, about = "MCP server cho thao tác CSV")]
 struct Cli {
+    /// Lệnh: serve (mặc định) hoặc bench.
+    #[arg(long, value_enum, default_value = "serve")]
+    command: Command,
+
+    /// Đường dẫn CSV cho `bench`.
+    #[arg(long)]
+    csv: Option<std::path::PathBuf>,
+
+    /// Số lượt đo cho `bench`.
+    #[arg(long, default_value_t = 10)]
+    runs: usize,
+
+    /// Số lượt warm-up cho `bench`.
+    #[arg(long, default_value_t = 3)]
+    warmup: usize,
+
+    /// Bật auto-save trong `bench`.
+    #[arg(long)]
+    autosave: bool,
+
     /// Transport: stdio cho client cục bộ, http cho Streamable HTTP.
     #[arg(long, value_enum, default_value = "stdio")]
     transport: Transport,
@@ -46,6 +74,36 @@ fn main() -> ExitCode {
         .with_env_filter(filter)
         .with_writer(std::io::stderr)
         .init();
+
+    // Lệnh bench: đo engine trực tiếp, không mở transport.
+    if matches!(cli.command, Command::Bench) {
+        let Some(csv) = cli.csv else {
+            eprintln!("bench cần --csv <path>");
+            return ExitCode::FAILURE;
+        };
+        let rt = match tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+        {
+            Ok(rt) => rt,
+            Err(e) => {
+                eprintln!("không tạo được runtime: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+        return match rt.block_on(file_tools::bench::run(
+            csv,
+            cli.runs,
+            cli.warmup,
+            cli.autosave,
+        )) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("bench lỗi: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
 
     // Đọc và validate cấu hình trước khi mở transport.
     let config = match Config::from_env() {

@@ -138,6 +138,50 @@ pub struct SaveCsvParams {
     pub file_path: Option<String>,
 }
 
+/// `configure_auto_save`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ConfigureAutoSaveParams {
+    pub session_id: String,
+    /// Bật hay tắt. Mặc định tắt cho session mới.
+    pub enabled: bool,
+    /// `disabled`, `after_operation`, `periodic`, `hybrid`.
+    #[serde(default)]
+    pub mode: Option<String>,
+    /// `overwrite`, `backup`, `versioned`, `custom`.
+    #[serde(default)]
+    pub strategy: Option<String>,
+    /// Chu kỳ cho periodic/hybrid, tính bằng giây.
+    #[serde(default)]
+    pub interval_seconds: Option<u64>,
+    /// Số bản backup/version giữ lại.
+    #[serde(default)]
+    pub max_backups: Option<usize>,
+    /// Thư mục cho backup/versioned.
+    #[serde(default)]
+    pub backup_dir: Option<String>,
+    /// Đích cho strategy custom.
+    #[serde(default)]
+    pub custom_path: Option<String>,
+}
+
+/// Kết quả `configure_auto_save` và `get_auto_save_status`.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct AutoSaveStatusResult {
+    pub success: bool,
+    pub session_id: String,
+    pub enabled: bool,
+    pub mode: String,
+    pub strategy: String,
+    pub interval_seconds: u64,
+    pub max_backups: usize,
+    pub backup_dir: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custom_path: Option<String>,
+    pub timer_running: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dirty_revision: Option<u64>,
+}
+
 /// Kết quả chung cho mutation.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct MutationResult {
@@ -198,6 +242,8 @@ pub struct FilterResult {
     pub rows_before: usize,
     pub rows_after: usize,
     pub rows_filtered: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub save: Option<SaveInfo>,
 }
 
 /// Kết quả `group_by_aggregate`.
@@ -209,6 +255,8 @@ pub struct GroupResult {
     pub rows: usize,
     pub columns: Vec<String>,
     pub data: Vec<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub save: Option<SaveInfo>,
 }
 
 /// Kết quả `save_csv`.

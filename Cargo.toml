@@ -57,6 +57,10 @@ chrono = { version = "0.4", features = ["serde"] }
 tempfile = "3"
 blake3 = "1"
 
+# Đọc peak RSS qua getrusage trong bench.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "test-util"] }
 

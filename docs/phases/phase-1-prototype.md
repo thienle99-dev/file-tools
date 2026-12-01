@@ -1,23 +1,23 @@
 # Phase 1 — Prototype một luồng hoàn chỉnh
 
-Trạng thái: **luồng CSV hoàn chỉnh chạy end-to-end qua MCP: load, filter, sort, group, select/rename/remove/add column, undo/redo, history, save, close. Chưa có auto-save, TTL sweep định kỳ và công thức.**  
+Trạng thái: **luồng CSV prototype chạy end-to-end qua MCP; benchmark load/filter/add/undo/redo/save đã đo cho Rust, Python + Polars và pandas tương đương ở 10/100/500 MB, kèm đo startup. Cổng vs Python + Polars đạt qua RSS; vs pandas đạt theo dữ liệu từng thao tác nhưng chờ phép đo luồng liên tục qua stdio. Chưa có công thức cột; sort/group và nhiều session chưa đo.**
 Tham chiếu: [Plan tổng thể](../csv-rust-migration-plan.md) · [Cấu trúc project](../project-structure.md).
 
 ## Điều kiện bắt đầu
 
-Phase 0 đã chốt contract, fixture correctness và baseline pandas tương đương chức năng. Dùng cùng quy tắc dữ liệu và lưu file để so sánh ba cấu hình.
+Phase 0 đã chốt contract, fixture correctness và baseline pandas tương đương chức năng. Dùng cùng quy tắc dữ liệu và lưu file để so sánh Rust MCP, Rust engine, Python + Polars và pandas.
 
 ## Công việc
 
 - [x] Chốt phiên bản/toolchain, feature flags và lockfile theo [Technical stack](../technical-stack.md); khởi tạo một Rust package, rmcp, Polars và stdio; đặt adapter/service/engine/session/history/auto-save CSV dưới `features/csv/`. → `Cargo.toml`, `rust-toolchain.toml`, `Cargo.lock`; versions ở [Technical stack §9](../technical-stack.md#9-kết-quả-chốt-stack-thực-tế-phase-1).
 - [x] Implement load, thông tin session, filter, sửa cột, undo/redo, CSV save và close. Kiểm tra preview tối đa 5 dòng và semantics filter OR theo fixture Phase 0. Test ID hết hạn/không tồn tại và load lỗi khi registry đã đầy. → 18 tool CSV; `tests/csv_flow.rs` 8 ca.
 - [x] Implement sort nhiều cột và group count/sum/mean đủ chạy workload bắt buộc. Group đi qua mutation path và undo khôi phục bảng trước group. → `engine/transformations.rs`; test `sort_and_group_work`.
-- [ ] Giữ auto-save tắt cho session mới. Bật after-operation/overwrite tường minh trong ca benchmark tương ứng, kể cả undo/redo, và chờ lưu hoàn tất. Test mutation mặc định giữ nguyên file nguồn. **Auto-save chưa implement; hiện chỉ có `save_csv` tường minh.**
+- [x] Giữ auto-save tắt cho session mới. Bật after-operation/overwrite tường minh trong ca benchmark tương ứng, kể cả undo/redo, và chờ lưu hoàn tất. Test mutation mặc định giữ nguyên file nguồn. → `features/csv/autosave/`; `configure_auto_save` + `get_auto_save_status`; `tests/autosave_flow.rs` 7 ca.
 - [x] Giới hạn tài nguyên, khóa mutation theo session và dùng cùng luồng đóng cho close, TTL, eviction và shutdown; tạo coordinator ở `shared/file_io/` và inject một instance từ `main.rs`, owner phân biệt theo feature và session/request. Test conflict giữa hai session, các owner khác feature và thay đổi ngoài. Kiểm tra export một lần nhả quyền sau khi ghi. Chặn writer thứ hai khi request bị hủy hoặc session đang đóng mà tác vụ ghi còn chạy. → `SessionManager` có TTL, quota, eviction, `close_all`; coordinator có test conflict.
-- [ ] Tạo prototype Python + Polars cùng workload và cùng đảm bảo history, fingerprint, số lượt đọc/ghi logic và durability với baseline pandas đã sửa. Đối chiếu cùng chính sách khi đo Rust.
+- [x] Tạo prototype Python + Polars và đo baseline pandas đã sửa với workload load/filter/add/undo/redo/save, cùng chính sách history, fingerprint, auto-save và durability. → `benchmarks/python/polars_proto.py`, `bench_worker_pandas.py`; pandas baseline qua exact correctness riêng cho auto-save bật/tắt ở 10/100/500 MB; mọi cấu hình có 0 invalid run trong phép đo. Artifact `phase-1-benchmark-2026-12-01T114809957605000.json`.
 - [x] Đọc và kiểm tra cấu hình hiệu lực khi khởi động theo [contract cấu hình](../csv-rust-migration-plan.md#contract-cấu-hình-runtime). Test file đúng trần/vượt 1 byte, hết TTL bằng đồng hồ kiểm thử, và quota nhỏ. Kiểm tra biến sai làm process thoát khác 0, báo đúng tên biến trên stderr trước khi nhận MCP. → `src/config.rs` + test; trần file áp dụng thật trong `load_csv`.
 - [x] Thiết lập kiểm tra trùng tên trước khi chèn route ở server. Dùng hai đăng ký giả lập trùng tên để kiểm tra lỗi khởi động. → `src/server.rs::check_unique` + test.
-- [ ] Chạy correctness trước, benchmark đủ bộ workload bắt buộc ở mục 4 rồi ghi quyết định tiếp tục hoặc dừng.
+- [ ] Chạy correctness trước, benchmark đủ bộ workload bắt buộc ở mục 4 rồi ghi quyết định tiếp tục hoặc dừng. **Đã đo load/filter/add/undo/redo/save cho bốn cấu hình ở 10/100/500 MB và đo startup; còn luồng liên tục qua stdio, sort/group, nhiều session và review độc lập. Cổng vs Python + Polars đạt qua RSS; vs pandas đạt theo dữ liệu từng thao tác nhưng chờ phép đo luồng liên tục.** Xem [báo cáo performance](../benchmarks/phase-1-performance.md).
 
 ## Đầu ra
 

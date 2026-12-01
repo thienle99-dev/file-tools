@@ -1,0 +1,55 @@
+{
+  "env": {
+    "os": "Darwin 27.2.0",
+    "machine": "arm64",
+    "cpu": "Apple M5",
+    "ram_gb": 24.0,
+    "python": "3.11.18",
+    "polars_py": "2.2.0",
+    "git_commit": "8d660c2f78b8ac91dfbf22dcfd77207619d40f89",
+    "rust_binary_sha256": "2cd2dcb55e32a5aeeaa987ae7c6b41a6924da8f7be61683dfaa10d6d2238bcab",
+    "rust_binary_mb": 59.2
+  },
+  "runs": 2,
+  "warmup": 1,
+  "sizes_mb": [
+    10.0
+  ],
+  "results": [],
+  "raw_samples": [
+    {
+      "config": "rust",
+      "size_mb": 10.0,
+      "autosave": false,
+      "fixture_sha256": "ef50c9d9b1a26490dcf1623b8dfdd66407cbdfd4c0f5b00b3edca56d51a6efa2",
+      "samples_ms": {
+        "load": [],
+        "filter": [],
+        "add_column": [],
+        "undo": [],
+        "redo": [],
+        "save": []
+      },
+      "peak_rss_kb": 0,
+      "rows": 126330,
+      "invalid_runs": 3
+    },
+    {
+      "config": "rust",
+      "size_mb": 10.0,
+      "autosave": true,
+      "fixture_sha256": "ef50c9d9b1a26490dcf1623b8dfdd66407cbdfd4c0f5b00b3edca56d51a6efa2",
+      "samples_ms": {
+        "load": [],
+        "filter": [],
+        "add_column": [],
+        "undo": [],
+        "redo": [],
+        "save": []
+      },
+      "peak_rss_kb": 0,
+      "rows": 126330,
+      "invalid_runs": 3
+    }
+  ]
+}

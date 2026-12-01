@@ -11,3 +11,4 @@ pub mod shared;
 
 /// Phiên bản server, dùng cho `health_check` và `get_server_info`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub mod bench;

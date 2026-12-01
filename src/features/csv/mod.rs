@@ -1,5 +1,6 @@
 //! Feature CSV: adapter, service, engine, session, history và auto-save.
 
+pub mod autosave;
 pub mod engine;
 pub mod history;
 pub mod service;

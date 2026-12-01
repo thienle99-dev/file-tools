@@ -9,7 +9,7 @@ use std::sync::Arc;
 use polars::prelude::DataFrame;
 
 use crate::error::Error;
-use crate::features::csv::session::manager::{SessionError, SessionManager};
+use crate::features::csv::session::manager::{Session, SessionError, SessionManager};
 use crate::shared::file_io::write_coordinator::{OwnerId, WriteCoordinator};
 
 /// Lỗi service CSV.
@@ -161,18 +161,81 @@ impl CsvService {
         let (rows, columns) = frame.shape();
 
         let revision_id = session.history.push(operation, frame.clone());
+        session.state.revision_seq += 1;
         session.state.current = Some(crate::features::csv::session::state::Revision {
-            seq: 0,
+            seq: session.state.revision_seq,
             operation: operation.to_string(),
             frame,
         });
+
+        // Auto-save chạy SAU khi revision đã commit.
+        let save = self.autosave_after_commit(&mut session).await;
 
         Ok(CommitResult {
             revision_id,
             rows,
             columns,
-            save: None,
+            save,
         })
+    }
+
+    /// Lưu bảng hiện tại nếu auto-save bật cho chế độ after-operation.
+    ///
+    /// Lỗi lưu không làm hỏng mutation đã commit; trả trạng thái để caller
+    /// báo revision dirty.
+    async fn autosave_after_commit(&self, session: &mut Session) -> Option<SaveStatus> {
+        if !session.state.autosave.saves_after_operation() {
+            return None;
+        }
+        let frame = session.frame()?;
+        let seq = session.state.revision_seq;
+        let source = session.state.file_path.clone().map(PathBuf::from);
+        let target =
+            session
+                .state
+                .autosave
+                .target_for(&session.state.session_id, source.as_deref(), seq)?;
+        let owner = OwnerId::csv_session(&session.state.session_id);
+
+        match self.write_frame(&target, &owner, &frame) {
+            Ok(_) => {
+                session.state.dirty_revision = None;
+                Some(SaveStatus {
+                    success: true,
+                    dirty: false,
+                    error: None,
+                    code: None,
+                })
+            }
+            Err(e) => {
+                session.state.dirty_revision = Some(seq);
+                Some(SaveStatus {
+                    success: false,
+                    dirty: true,
+                    error: Some(e.to_string()),
+                    code: Some(e.code().to_string()),
+                })
+            }
+        }
+    }
+
+    /// Ghi một bảng ra đích qua write coordinator.
+    fn write_frame(
+        &self,
+        target: &std::path::Path,
+        owner: &OwnerId,
+        frame: &Arc<DataFrame>,
+    ) -> Result<PathBuf, ServiceError> {
+        let key = self.coordinator.write(target, owner, false, |file| {
+            use polars::prelude::SerWriter;
+
+            let mut clone = (**frame).clone();
+            polars::prelude::CsvWriter::new(file)
+                .include_header(true)
+                .finish(&mut clone)
+                .map_err(std::io::Error::other)
+        })?;
+        Ok(key)
     }
 
     /// Đọc bảng hiện tại của session.
@@ -195,15 +258,16 @@ impl CsvService {
         let step = session.history.undo().ok_or(ServiceError::NoUndo)?;
         let (rows, columns) = step.frame.shape();
         session.state.current = Some(crate::features::csv::session::state::Revision {
-            seq: 0,
+            seq: session.state.revision_seq,
             operation: step.operation,
             frame: step.frame,
         });
+        let save = self.autosave_after_commit(&mut session).await;
         Ok(CommitResult {
             revision_id: step.revision_id,
             rows,
             columns,
-            save: None,
+            save,
         })
     }
 
@@ -220,16 +284,74 @@ impl CsvService {
         let step = session.history.redo().ok_or(ServiceError::NoRedo)?;
         let (rows, columns) = step.frame.shape();
         session.state.current = Some(crate::features::csv::session::state::Revision {
-            seq: 0,
+            seq: session.state.revision_seq,
             operation: step.operation,
             frame: step.frame,
         });
+        let save = self.autosave_after_commit(&mut session).await;
         Ok(CommitResult {
             revision_id: step.revision_id,
             rows,
             columns,
-            save: None,
+            save,
         })
+    }
+
+    /// Lưu theo chu kỳ cho mode periodic/hybrid.
+    ///
+    /// Chỉ lưu khi có revision dirty hoặc bảng đã đổi kể từ lần lưu trước.
+    pub async fn periodic_save(
+        &self,
+        session_id: &str,
+    ) -> Result<Option<SaveStatus>, ServiceError> {
+        let handle = self.sessions.get(session_id).await?;
+        let lock = {
+            let s = handle.read().await;
+            s.mutation_lock.clone()
+        };
+        let _guard = lock.lock().await;
+        let mut session = handle.write().await;
+
+        if !session.state.autosave.saves_periodically() {
+            return Ok(None);
+        }
+        let frame = match session.frame() {
+            Some(f) => f,
+            None => return Ok(None),
+        };
+        let seq = session.state.revision_seq;
+        let source = session.state.file_path.clone().map(PathBuf::from);
+        let target = match session.state.autosave.target_for(
+            &session.state.session_id,
+            source.as_deref(),
+            seq,
+        ) {
+            Some(t) => t,
+            None => return Ok(None),
+        };
+        let owner = OwnerId::csv_session(&session.state.session_id);
+
+        let status = match self.write_frame(&target, &owner, &frame) {
+            Ok(_) => {
+                session.state.dirty_revision = None;
+                SaveStatus {
+                    success: true,
+                    dirty: false,
+                    error: None,
+                    code: None,
+                }
+            }
+            Err(e) => {
+                session.state.dirty_revision = Some(seq);
+                SaveStatus {
+                    success: false,
+                    dirty: true,
+                    error: Some(e.to_string()),
+                    code: Some(e.code().to_string()),
+                }
+            }
+        };
+        Ok(Some(status))
     }
 
     /// Ghi bảng hiện tại ra file qua write coordinator.
@@ -242,17 +364,7 @@ impl CsvService {
         let session = handle.read().await;
         let frame = session.frame().ok_or(ServiceError::EmptyDataFrame)?;
         let owner = OwnerId::csv_session(session_id);
-
-        let key = self.coordinator.write(path, &owner, false, |file| {
-            use polars::prelude::SerWriter;
-
-            let mut clone = (*frame).clone();
-            polars::prelude::CsvWriter::new(file)
-                .include_header(true)
-                .finish(&mut clone)
-                .map_err(std::io::Error::other)
-        })?;
-        Ok(key)
+        self.write_frame(path, &owner, &frame)
     }
 }
 

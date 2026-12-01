@@ -1716,8 +1716,11 @@ def apply() -> dict[str, Any]:
     changed.append("F-19/F-20/F-21: validator grammar công thức")
 
     # -- 4.24 Bọc lại các tool mutation vừa bị thay ----------------------
-    for name in ("fill_missing_values", "rename_columns", "change_column_type",
-                 "add_column"):
+    # `add_column`'s formula validator delegates to the mutation wrapper
+    # installed in §3.8, so wrapping it again here would create two history
+    # revisions for one column addition. The validator layer itself is not a
+    # mutation wrapper; keep the existing inner wrapper as the single commit.
+    for name in ("fill_missing_values", "rename_columns", "change_column_type"):
         setattr(
             transformations, name,
             _wrap_mutation(getattr(transformations, name), _MUTATION_TOOLS[name]),

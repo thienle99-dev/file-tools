@@ -7,9 +7,22 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use crate::error::Error;
 use crate::shared::file_io::atomic_write;
+
+/// Breakdown of the file-write path, exposed to the benchmark command.
+#[derive(Debug, Clone, Default)]
+pub struct WriteTiming {
+    pub acquire: Duration,
+    pub fingerprint_before: Duration,
+    pub writer: Duration,
+    pub file_sync: Duration,
+    pub replace: Duration,
+    pub directory_sync: Duration,
+    pub fingerprint_after: Duration,
+}
 
 /// Định danh owner quyền ghi. Phân biệt được feature và session/request.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -112,28 +125,55 @@ impl WriteCoordinator {
     where
         F: FnOnce(&mut std::fs::File) -> std::io::Result<()>,
     {
+        self.write_profiled(path, owner, release_after, writer)
+            .map(|(key, _)| key)
+    }
+
+    /// Ghi atomic và trả breakdown thời gian từng giai đoạn.
+    pub fn write_profiled<F>(
+        &self,
+        path: &Path,
+        owner: &OwnerId,
+        release_after: bool,
+        writer: F,
+    ) -> Result<(PathBuf, WriteTiming), Error>
+    where
+        F: FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+    {
+        let mut timing = WriteTiming::default();
+        let started = Instant::now();
         let key = self.acquire(path, owner)?;
+        timing.acquire = started.elapsed();
         let result = (|| {
             // Kiểm tra file chưa bị sửa ngoài kể từ lần ghi nhận.
-            {
+            let expected = {
                 let inner = self.inner.lock().expect("coordinator lock");
-                if let Some(expected) = inner.fingerprints.get(&key) {
-                    let actual = fingerprint_of(&key)?;
-                    if &actual != expected {
-                        return Err(Error::FileConflict {
-                            path: key.clone(),
-                            reason: "file đã bị sửa/xoá/thay thế bên ngoài".to_string(),
-                        });
-                    }
+                inner.fingerprints.get(&key).cloned()
+            };
+            let started = Instant::now();
+            if let Some(expected) = expected {
+                let actual = fingerprint_of(&key)?;
+                if actual != expected {
+                    return Err(Error::FileConflict {
+                        path: key.clone(),
+                        reason: "file đã bị sửa/xoá/thay thế bên ngoài".to_string(),
+                    });
                 }
             }
+            timing.fingerprint_before = started.elapsed();
 
-            atomic_write::write_atomic(&key, writer)?;
+            let atomic = atomic_write::write_atomic_profiled(&key, writer)?;
+            timing.writer = atomic.writer;
+            timing.file_sync = atomic.file_sync;
+            timing.replace = atomic.replace;
+            timing.directory_sync = atomic.directory_sync;
 
+            let started = Instant::now();
             let fp = fingerprint_of(&key)?;
+            timing.fingerprint_after = started.elapsed();
             let mut inner = self.inner.lock().expect("coordinator lock");
             inner.fingerprints.insert(key.clone(), fp);
-            Ok(key.clone())
+            Ok((key.clone(), timing.clone()))
         })();
 
         if release_after {

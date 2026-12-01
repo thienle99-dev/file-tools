@@ -6,8 +6,18 @@
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use crate::error::Error;
+
+/// Timing breakdown for one atomic file write, used by the benchmark command.
+#[derive(Debug, Clone, Default)]
+pub struct AtomicWriteTiming {
+    pub writer: Duration,
+    pub file_sync: Duration,
+    pub replace: Duration,
+    pub directory_sync: Duration,
+}
 
 /// Ghi nội dung vào `target` qua file tạm cùng thư mục, rồi replace.
 ///
@@ -16,22 +26,47 @@ pub fn write_atomic<F>(target: &Path, writer: F) -> Result<(), Error>
 where
     F: FnOnce(&mut File) -> std::io::Result<()>,
 {
+    write_atomic_profiled(target, writer).map(|_| ())
+}
+
+/// Ghi atomic và đo riêng serialize/write, fsync file, replace, fsync thư mục.
+pub fn write_atomic_profiled<F>(
+    target: &Path,
+    writer: F,
+) -> Result<AtomicWriteTiming, Error>
+where
+    F: FnOnce(&mut File) -> std::io::Result<()>,
+{
     let parent = target.parent().unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent)?;
 
     let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    let started = Instant::now();
     writer(tmp.as_file_mut())?;
+    let writer = started.elapsed();
+
+    let started = Instant::now();
     tmp.as_file_mut().sync_all()?;
+    let file_sync = started.elapsed();
 
     // persist thay thế đích; nếu đích tồn tại, rename ghi đè trên Unix.
+    let started = Instant::now();
     tmp.persist(target).map_err(|e| Error::Io(e.error))?;
+    let replace = started.elapsed();
 
     // fsync thư mục cha để bền vững entry rename.
+    let started = Instant::now();
     if let Ok(dir) = File::open(parent) {
         let _ = dir.sync_all();
     }
+    let directory_sync = started.elapsed();
 
-    Ok(())
+    Ok(AtomicWriteTiming {
+        writer,
+        file_sync,
+        replace,
+        directory_sync,
+    })
 }
 
 /// Ghi bytes vào đích, dùng cho test và export nhỏ.

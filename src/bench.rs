@@ -1,0 +1,257 @@
+//! Đo engine CSV trực tiếp, không qua MCP transport.
+//!
+//! Mục đích: tách overhead serialization/transport khỏi chi phí engine, để so
+//! cân bằng với prototype Python + Polars (cũng đo engine trực tiếp).
+//!
+//! Chạy:
+//!     file-tools bench --csv <path> --runs 10 --warmup 3 [--autosave]
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
+
+use polars::prelude::*;
+
+use crate::features::csv::autosave::config::{AutoSaveConfig, AutoSaveMode, AutoSaveStrategy};
+use crate::features::csv::engine::transformations as tf;
+use crate::features::csv::service::CsvService;
+use crate::features::csv::session::manager::SessionManager;
+use crate::shared::file_io::write_coordinator::WriteCoordinator;
+
+/// Kết quả một ca đo.
+#[derive(Debug, Clone)]
+pub struct CaseTiming {
+    pub case: &'static str,
+    pub ms: f64,
+    pub rows: usize,
+}
+
+/// Peak RSS của process hiện tại, tính bằng KB.
+///
+/// Trên macOS `ru_maxrss` tính bằng byte; trên Linux tính bằng KB.
+fn peak_rss_kb() -> u64 {
+    #[cfg(target_os = "macos")]
+    {
+        use std::mem::MaybeUninit;
+        let mut usage = MaybeUninit::<libc::rusage>::uninit();
+        // SAFETY: getrusage ghi vào con trỏ hợp lệ; RUSAGE_SELF luôn hợp lệ.
+        let rc = unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) };
+        if rc != 0 {
+            return 0;
+        }
+        // SAFETY: rc == 0 nghĩa là getrusage đã khởi tạo đầy đủ.
+        let usage = unsafe { usage.assume_init() };
+        (usage.ru_maxrss as u64) / 1024
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        use std::mem::MaybeUninit;
+        let mut usage = MaybeUninit::<libc::rusage>::uninit();
+        // SAFETY: như trên.
+        let rc = unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) };
+        if rc != 0 {
+            return 0;
+        }
+        // SAFETY: như trên.
+        let usage = unsafe { usage.assume_init() };
+        usage.ru_maxrss as u64
+    }
+}
+
+/// Đọc CSV từ đường dẫn.
+fn read_csv(path: &std::path::Path) -> Result<DataFrame, String> {
+    CsvReadOptions::default()
+        .try_into_reader_with_file_path(Some(path.to_path_buf()))
+        .map_err(|e| e.to_string())?
+        .finish()
+        .map_err(|e| e.to_string())
+}
+
+/// Chạy một lượt đo đầy đủ.
+async fn one_run(
+    csv: &std::path::Path,
+    work: &std::path::Path,
+    autosave: bool,
+) -> Result<Vec<CaseTiming>, String> {
+    let coord = Arc::new(WriteCoordinator::new());
+    let sessions = Arc::new(SessionManager::new(100, 60, 100, coord.clone()));
+    let svc = CsvService::new(sessions.clone(), coord);
+
+    let sid = sessions.create().await.map_err(|e| e.to_string())?;
+
+    // load: tách read_csv và svc.load để thấy chi phí từng phần.
+    let t = Instant::now();
+    let df = read_csv(work)?;
+    let read_ms = t.elapsed().as_secs_f64() * 1000.0;
+
+    let t = Instant::now();
+    let loaded = svc.load(&sid, df, Some(work.to_path_buf()))
+        .await
+        .map_err(|e| e.to_string())?;
+    let commit_ms = t.elapsed().as_secs_f64() * 1000.0;
+    let load_ms = read_ms + commit_ms;
+
+    if autosave {
+        let handle = sessions.get(&sid).await.map_err(|e| e.to_string())?;
+        let mut s = handle.write().await;
+        s.state.autosave = AutoSaveConfig {
+            enabled: true,
+            mode: AutoSaveMode::AfterOperation,
+            strategy: AutoSaveStrategy::Overwrite,
+            ..Default::default()
+        };
+    }
+
+    // filter
+    let t = Instant::now();
+    let filtered = svc.commit(&sid, "filter", |d| {
+        tf::filter_rows(
+            d,
+            &[(
+                "amount".to_string(),
+                ">".to_string(),
+                Some(serde_json::json!(5000)),
+            )],
+            "and",
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let filter_ms = t.elapsed().as_secs_f64() * 1000.0;
+
+    // add_column
+    let t = Instant::now();
+    let added = svc.commit(&sid, "add_column", |d| {
+        tf::add_constant_column(d, "flag", &serde_json::json!(1))
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let edit_ms = t.elapsed().as_secs_f64() * 1000.0;
+
+    // undo
+    let t = Instant::now();
+    let undone = svc.undo(&sid).await.map_err(|e| e.to_string())?;
+    let undo_ms = t.elapsed().as_secs_f64() * 1000.0;
+
+    // redo
+    let t = Instant::now();
+    let redone = svc.redo(&sid).await.map_err(|e| e.to_string())?;
+    let redo_ms = t.elapsed().as_secs_f64() * 1000.0;
+
+    // save
+    let out = std::env::temp_dir().join("bench_engine_out.csv");
+    let t = Instant::now();
+    svc.save(&sid, &out).await.map_err(|e| e.to_string())?;
+    let save_ms = t.elapsed().as_secs_f64() * 1000.0;
+    let save_rows = svc.frame(&sid).await.map_err(|e| e.to_string())?.height();
+    let _ = std::fs::remove_file(&out);
+    sessions.close(&sid).await;
+
+    let _ = csv;
+    Ok(vec![
+        CaseTiming {
+            case: "load",
+            ms: load_ms,
+            rows: loaded.rows,
+        },
+        CaseTiming {
+            case: "filter",
+            ms: filter_ms,
+            rows: filtered.rows,
+        },
+        CaseTiming {
+            case: "add_column",
+            ms: edit_ms,
+            rows: added.rows,
+        },
+        CaseTiming {
+            case: "undo",
+            ms: undo_ms,
+            rows: undone.rows,
+        },
+        CaseTiming {
+            case: "redo",
+            ms: redo_ms,
+            rows: redone.rows,
+        },
+        CaseTiming {
+            case: "save",
+            ms: save_ms,
+            rows: save_rows,
+        },
+    ])
+}
+
+/// Chạy benchmark engine và in JSON ra stdout.
+pub async fn run(csv: PathBuf, runs: usize, warmup: usize, autosave: bool) -> Result<(), String> {
+    let mut all: Vec<CaseTiming> = Vec::new();
+    let mut rows_by_case = serde_json::Map::new();
+
+    for i in 0..(runs + warmup) {
+        // Bản sao riêng mỗi lượt: auto-save overwrite không được đụng fixture.
+        let work = std::env::temp_dir().join(format!("bench_engine_work_{i}.csv"));
+        std::fs::copy(&csv, &work).map_err(|e| e.to_string())?;
+
+        let timings = one_run(&csv, &work, autosave).await?;
+        let _ = std::fs::remove_file(&work);
+
+        if i >= warmup {
+            for timing in &timings {
+                rows_by_case.insert(timing.case.to_string(), serde_json::json!(timing.rows));
+            }
+            all.extend(timings);
+        }
+    }
+
+    // Trả cả samples thô lẫn tổng hợp, để harness tính thống kê từ dữ liệu thật.
+    let mut raw = serde_json::Map::new();
+    let mut out = serde_json::Map::new();
+    for case in ["load", "filter", "add_column", "undo", "redo", "save"] {
+        let mut times: Vec<f64> = all
+            .iter()
+            .filter(|t| t.case == case)
+            .map(|t| t.ms)
+            .collect();
+        if times.is_empty() {
+            continue;
+        }
+        times.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let n = times.len();
+        let median = if n % 2 == 0 {
+            (times[n / 2 - 1] + times[n / 2]) / 2.0
+        } else {
+            times[n / 2]
+        };
+        let p95 = times[((0.95 * (n as f64 - 1.0)).round() as usize).min(n - 1)];
+        out.insert(
+            case.to_string(),
+            serde_json::json!({
+                "median_ms": (median * 100.0).round() / 100.0,
+                "p95_ms": (p95 * 100.0).round() / 100.0,
+                "min_ms": (times[0] * 100.0).round() / 100.0,
+                "max_ms": (times[n - 1] * 100.0).round() / 100.0,
+                "runs": n,
+            }),
+        );
+        raw.insert(
+            case.to_string(),
+            serde_json::json!(times
+                .iter()
+                .map(|t| (t * 100.0).round() / 100.0)
+                .collect::<Vec<f64>>()),
+        );
+    }
+
+    println!(
+        "{}",
+        serde_json::json!({
+            "config": "rust_engine",
+            "autosave": autosave,
+            "peak_rss_kb": peak_rss_kb(),
+            "rows_by_case": rows_by_case,
+            "results": out,
+            "samples_ms": raw,
+        })
+    );
+    Ok(())
+}

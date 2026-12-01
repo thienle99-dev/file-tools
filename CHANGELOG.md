@@ -4,15 +4,69 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 
 ## Unreleased
 
-### 2026-11-26 — Tài liệu kế hoạch
+### 2026-12-01 — Phase 1: baseline pandas, startup và benchmark đủ 4 cấu hình
 
 #### Added
 
-- Tài liệu technical stack: crate runtime/dev, feature flags dự kiến, mapping chức năng CSV, giới hạn tương thích và checklist chốt dependency.
+- `benchmarks/python/bench_worker_pandas.py`: worker baseline pandas tương đương chức năng, áp `baseline_patch.apply()` trong process riêng, chạy cùng workload `load → filter → add_column → undo → redo → save`; exact validation chạy ở process tách biệt để không làm phồng RSS đo.
+- `benchmarks/startup.py`: đo startup spawn → MCP `initialize` cho Rust và pandas.
+- Harness `benchmarks/run.py` chạy 4 cấu hình (`rust_engine`, `python_pandas`, `python_polars`, `rust`) với preflight, provenance và exact-verify riêng cho pandas.
+- [Báo cáo performance Phase 1 lần 5](docs/benchmarks/phase-1-performance.md): đo 10/100/500 MB, auto-save bật/tắt, 0 invalid run. Artifact `phase-1-benchmark-2026-12-01T114809957605000.json` (SHA-256 `ae5082df…`) và `phase-1-startup-2026-12-01T114949.json` (SHA-256 `773b12a5…`).
 
-- Plan chuyển CSV Editor sang Rust + Polars, gồm tương thích MCP, benchmark và điều kiện hoàn thành.
-- Mục lục tài liệu và tài liệu cấu trúc project, trách nhiệm module, hướng phụ thuộc.
-- Năm tài liệu phase riêng, gồm điều kiện bắt đầu, checklist, đầu ra và nghiệm thu.
+#### Kết quả
+
+- vs pandas tương đương: RSS Rust MCP thấp hơn 48–51% ở 100 MB và 39–41% ở 500 MB; latency từng thao tác giảm ≥50% ở hầu hết ca. Cổng đạt theo dữ liệu từng thao tác, chờ phép đo luồng liên tục qua stdio.
+- vs Python + Polars: RSS thấp hơn 49% ở 100 MB và 30% ở 500 MB — đạt ngưỡng qua RSS.
+- Startup: Rust 9.78 ms vs pandas 588.86 ms.
+
+### 2026-11-26 — Phase 1: khởi tạo Rust package
+
+#### Added
+
+- Cargo package `file-tools` với `Cargo.toml`, `rust-toolchain.toml` (channel 1.99.1) và `Cargo.lock`.
+- Khung module theo `project-structure.md`: `config`, `error`, `server`, `features/csv/{engine,session}`, `shared/file_io`.
+- `src/config.rs`: đọc và validate `CSV_MAX_FILE_SIZE`, `CSV_SESSION_TIMEOUT`, `CSV_MAX_SESSIONS` một lần khi khởi động; từ chối số 0, số âm, số thập phân và giá trị không phải số.
+- `src/shared/file_io/atomic_write.rs`: ghi temp file cùng thư mục, fsync file và thư mục cha, replace.
+- `src/shared/file_io/write_coordinator.rs`: owner theo đích, fingerprint BLAKE3, phát hiện file bị sửa ngoài, export một lần nhả quyền.
+- `src/server.rs`: kiểm tra trùng tên tool trước khi chèn route, kèm tên hai feature.
+- `src/features/csv/engine/expressions.rs`: khung validator grammar công thức theo `docs/contracts/formula-grammar.md`.
+- CLI với `--transport`, `--host`, `--port`, `--log-level`; từ chối bind ngoài loopback; log ra stderr.
+- MCP server stdio chạy end-to-end qua `rmcp::serve_server`: `initialize` trả `serverInfo` là `CSV Editor`, `tools/list` và `tools/call` hoạt động.
+- 18 tool CSV: `health_check`, `get_server_info`, `load_csv`, `load_csv_from_content`, `get_session_info`, `list_sessions`, `close_session`, `filter_rows`, `sort_data`, `select_columns`, `rename_columns`, `remove_columns`, `add_column`, `group_by_aggregate`, `undo`, `redo`, `get_history`, `save_csv`.
+- `features/csv/history`: revision với ID đơn điệu, undo/redo đúng một thao tác, cắt nhánh redo, retention.
+- `features/csv/session/manager.rs`: registry, TTL, quota, eviction và luồng đóng chung (chờ mutation rồi nhả quyền ghi).
+- `features/csv/service.rs`: mutation → history → revision qua một đường duy nhất; lỗi không đổi bảng.
+- `features/csv/engine/transformations.rs`: filter (and/or), sort đa cột, select, rename (chống trùng), remove, add cột hằng, group by count/sum/mean/min/max, preview 5 dòng, NaN/±Infinity → null.
+- `features/csv/autosave/`: cấu hình mặc định tắt, mode after-operation/periodic/hybrid, strategy overwrite/backup/versioned/custom, scheduler một timer mỗi session. Auto-save chạy sau commit, gắn với revision, lỗi lưu trả `save.dirty` + `dirty_revision` thay vì che mutation.
+- Tool `configure_auto_save` và `get_auto_save_status`.
+- Prototype Python + Polars `benchmarks/python/polars_proto.py` với cùng history, fingerprint BLAKE3, atomic write và auto-save; `verify_polars.py` 18/18 fixture pass; `cross_check.py` 8/8 ca khớp binary Rust kể cả bytes file lưu.
+- Sắp kết quả `group_by` theo cột group ở cả hai bản, vì thứ tự dòng sau aggregate không xác định giữa các lần chạy.
+- Harness benchmark `benchmarks/run.py`: đo ba cấu hình (Rust qua MCP, Rust engine trực tiếp, Python + Polars), warm-up 3 lượt, 10 lượt đo, kiểm tra binary khớp source và tool bắt buộc tồn tại trước khi đo.
+- Subcommand `file-tools --command bench` đo engine Rust trực tiếp, không qua MCP transport.
+- [Báo cáo performance Phase 1](docs/benchmarks/phase-1-performance.md): đo ba cấu hình trên 10 MB, 100 MB và 500 MB. Rust chậm hơn Python + Polars về latency nhưng peak RSS thấp hơn 47% ở 100 MB và 28–30% ở 500 MB. Chi phí fingerprint BLAKE3 ~240 ms trên 500 MB là phần lớn chênh lệch `load`.
+- Sửa 3 lỗi đo "so lệch tầng" phía Python: hash frame và đếm dòng qua file tạm thay vì tạo chuỗi/nạp lại bảng trong process được đo; tách so khớp từng ô sang lượt `--exact` riêng. Trước khi sửa, peak RSS Python bị báo cao giả (889 MB @100 MB, 3339 MB @500 MB).
+- 54 unit test + 7 integration test auto-save + 8 integration test CSV flow + 5 integration test MCP transport.
+
+#### Changed
+
+- Ghi versions thực tế đã resolve và số liệu build vào [Technical stack §9](docs/technical-stack.md#9-kết-quả-chốt-stack-thực-tế-phase-1).
+
+### 2026-11-26 — Phase 0: contract và baseline
+
+#### Added
+
+- Kiểm kê source Python tại commit `14cac519e00998ba5d8ec316539f32571355fc51`: 39 tools, 1 resource, 2 resource template, 2 prompt, bản đồ module, môi trường baseline.
+- Compatibility matrix cho 39 tools với input/output/session/history/file, phân loại D/A/U/F và 28 khác biệt có chủ đích.
+- Danh sách 81 known bug đã xác minh, kèm cách xác minh (probe/đọc/test) và bug liên quan.
+- Behavior contract cho auto-save, undo/redo, file conflict, công thức, HTTP local, JSON, preview, tên cột, retention, timer và 58 fixture bắt buộc.
+- Grammar công thức cột: kiểm kê cú pháp đang dùng, grammar đóng, danh sách hàm hỗ trợ, quy tắc null/dtype và mã lỗi.
+- Patch Python baseline `benchmarks/python/baseline_patch.py`: 44 thay đổi correctness — undo/redo đúng một thao tác, auto-save thực sự chạy từ mutation path, write coordinator với fingerprint BLAKE3 và atomic write, validator grammar công thức, cùng các sửa lỗi filter/cast/quality/resource/cấu hình.
+- Verify script `benchmarks/python/verify_patch.py`: 62/62 fixture correctness pass, gồm 10 fixture hồi quy cho review độc lập (R-01…R-10) và 6 fixture cho self-review (S-01…S-06).
+- Xử lý 10 finding của review độc lập baseline patch: tuần tự hoá ghi theo đích, nhả quyền khi đóng session, export cùng đích không nhả quyền, báo lỗi auto-save sau commit, Excel temp suffix, audit log riêng, operation ID đơn điệu, value counts có tag kiểu, default export CSV, hợp nhất hard link.
+- Self-review phát hiện và sửa thêm 6 lỗi: eviction không nhả quyền, `clear_history` patch là dead code, undo thiếu `revision_id`, audit ID xen dải operation, chỉ mục inode cũ, `write_locks` tăng vô hạn.
+- Fixture generator `benchmarks/generate_fixtures.py`: seed cố định, tái lập byte-for-byte, phủ Unicode tiếng Việt, ký tự ngoài BMP, CSV quote/newline, null và mixed types.
+- Tài liệu quyết định `docs/decisions/phase-0-decisions.md`: 10 quyết định kỹ thuật kèm tradeoff và việc còn mở.
+- Báo cáo baseline tách baseline nguyên trạng khỏi baseline tương đương chức năng, kèm provenance, danh sách workload không hợp lệ và ngưỡng cổng quyết định.
 
 #### Changed
 

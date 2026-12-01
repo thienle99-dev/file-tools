@@ -164,7 +164,7 @@ Checklist, điều kiện bắt đầu, đầu ra và nghiệm thu được qu�
 | Phase | Tài liệu | Trạng thái |
 | --- | --- | --- |
 | 0 | [Contract và baseline](phases/phase-0-contract-baseline.md) | Contract, kiểm kê, patch, generator và quyết định xong; chờ review độc lập |
-| 1 | [Prototype một luồng hoàn chỉnh](phases/phase-1-prototype.md) | Chưa bắt đầu |
+| 1 | [Prototype một luồng hoàn chỉnh](phases/phase-1-prototype.md) | Prototype và benchmark một phần đã có; cổng quyết định còn đóng |
 | 2 | [Hoàn thiện engine và persistence](phases/phase-2-engine-persistence.md) | Chưa bắt đầu |
 | 3 | [Analytics, validation và MCP parity](phases/phase-3-mcp-parity.md) | Chưa bắt đầu |
 | 4 | [Kiểm chứng và phát hành](phases/phase-4-release.md) | Chưa bắt đầu |

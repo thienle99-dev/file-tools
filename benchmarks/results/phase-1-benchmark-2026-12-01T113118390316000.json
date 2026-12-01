@@ -1,0 +1,462 @@
+{
+  "manifest": {
+    "command": "/Library/Developer/CommandLineTools/usr/bin/python3 benchmarks/run.py --sizes 10 --runs 10 --warmup 3 --configs python_pandas",
+    "commit": "8d660c2f78b8ac91dfbf22dcfd77207619d40f89",
+    "working_tree_dirty": true,
+    "source_sha256": {
+      "benchmarks/run.py": "3f0aeb1e43b068ff7bbc4d9be801f8d6d8c6af468673f5819c7852fffdf8c9a7",
+      "benchmarks/python/bench_worker.py": "62f4290c2641e3fa181610169d48b7f1e6f340077553c8859785f5db9c98d593",
+      "benchmarks/python/bench_worker_pandas.py": "2f6c40cae57c2729028735cb5292e8ab4f31e66cc53c9b79026d19d69da4651e",
+      "benchmarks/python/baseline_patch.py": "46d5e8c210ad58542b4f7ee846cb1578c0801c4eba83667bde123eaf8d7d71f3",
+      "benchmarks/python/polars_proto.py": "ac2d7ae2df1417bc4c659e83ec7f24dde0f7b38a2c616ce2737ce5280fb8613b",
+      "src/bench.rs": "7f70ef0570f5138c1874c2a6324db0cfc104ac394b8bc44252a0f819f41be1b4",
+      "src/main.rs": "103560d4ccff364a10590526e041853a54eb132ecf8f2424da111c0c15c1c0c9",
+      "Cargo.toml": "a49685c778104c6d301a17f2d6a950668e38fdef4a2de256e8f74dfca33905d4",
+      "Cargo.lock": "2a9f889f4dea24ff9dd6ba65c53e12aee8ee2964980957a206a68b6ff2621089"
+    },
+    "binary_sha256": "c1675e08366faa7a54972028ee567c0313dcf26aee4503b4cb1b6d66ec5825a6",
+    "fixture_sha256": {
+      "10.0": "ef50c9d9b1a26490dcf1623b8dfdd66407cbdfd4c0f5b00b3edca56d51a6efa2"
+    },
+    "python_executable": "/Library/Developer/CommandLineTools/usr/bin/python3",
+    "python_version": "3.9.6",
+    "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13) (Homebrew)",
+    "cargo": "cargo 1.99.1 (5f94df478 2026-08-27) (Homebrew)",
+    "configs": [
+      "python_pandas"
+    ],
+    "pandas_baseline": {
+      "source_path": "/Users/thienlvc/Documents/mcp/csv-editor",
+      "source_commit": "14cac519e00998ba5d8ec316539f32571355fc51",
+      "source_dirty": true,
+      "python": "/Users/thienlvc/Documents/mcp/csv-editor/.venv/bin/python",
+      "pandas_version": "3.1.0",
+      "patch_sha256": "46d5e8c210ad58542b4f7ee846cb1578c0801c4eba83667bde123eaf8d7d71f3",
+      "worker_sha256": "2f6c40cae57c2729028735cb5292e8ab4f31e66cc53c9b79026d19d69da4651e"
+    }
+  },
+  "env": {
+    "os": "Darwin 27.2.0",
+    "machine": "arm64",
+    "cpu": "",
+    "ram_gb": 0.0,
+    "python": "3.9.6",
+    "polars_py": null,
+    "git_commit": "8d660c2f78b8ac91dfbf22dcfd77207619d40f89",
+    "rust_binary_sha256": "c1675e08366faa7a54972028ee567c0313dcf26aee4503b4cb1b6d66ec5825a6",
+    "rust_binary_mb": 59.2
+  },
+  "runs": 10,
+  "warmup": 3,
+  "sizes_mb": [
+    10.0
+  ],
+  "results": [
+    {
+      "case": "load[autosave_off]",
+      "config": "python_pandas",
+      "size_mb": 10.0,
+      "runs": 10,
+      "median_ms": 22.29,
+      "p95_ms": null,
+      "min_ms": 22.04,
+      "max_ms": 23.46,
+      "peak_rss_mb": 333.8,
+      "throughput_rows_per_s": 5668671.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "filter[autosave_off]",
+      "config": "python_pandas",
+      "size_mb": 10.0,
+      "runs": 10,
+      "median_ms": 2.31,
+      "p95_ms": null,
+      "min_ms": 2.24,
+      "max_ms": 2.67,
+      "peak_rss_mb": 333.8,
+      "throughput_rows_per_s": 22806839.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "add_column[autosave_off]",
+      "config": "python_pandas",
+      "size_mb": 10.0,
+      "runs": 10,
+      "median_ms": 0.16,
+      "p95_ms": null,
+      "min_ms": 0.15,
+      "max_ms": 0.19,
+      "peak_rss_mb": 333.8,
+      "throughput_rows_per_s": 321709876.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "undo[autosave_off]",
+      "config": "python_pandas",
+      "size_mb": 10.0,
+      "runs": 10,
+      "median_ms": 0.04,
+      "p95_ms": null,
+      "min_ms": 0.04,
+      "max_ms": 0.08,
+      "peak_rss_mb": 333.8,
+      "throughput_rows_per_s": 1400894848.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "redo[autosave_off]",
+      "config": "python_pandas",
+      "size_mb": 10.0,
+      "runs": 10,
+      "median_ms": 0.04,
+      "p95_ms": null,
+      "min_ms": 0.04,
+      "max_ms": 0.09,
+      "peak_rss_mb": 333.8,
+      "throughput_rows_per_s": 1289453975.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "save[autosave_off]",
+      "config": "python_pandas",
+      "size_mb": 10.0,
+      "runs": 10,
+      "median_ms": 75.85,
+      "p95_ms": null,
+      "min_ms": 75.26,
+      "max_ms": 79.87,
+      "peak_rss_mb": 333.8,
+      "throughput_rows_per_s": 694489.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "load[autosave_on]",
+      "config": "python_pandas",
+      "size_mb": 10.0,
+      "runs": 10,
+      "median_ms": 22.32,
+      "p95_ms": null,
+      "min_ms": 22.18,
+      "max_ms": 22.87,
+      "peak_rss_mb": 282.0,
+      "throughput_rows_per_s": 5658969.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "filter[autosave_on]",
+      "config": "python_pandas",
+      "size_mb": 10.0,
+      "runs": 10,
+      "median_ms": 80.02,
+      "p95_ms": null,
+      "min_ms": 79.48,
+      "max_ms": 95.07,
+      "peak_rss_mb": 282.0,
+      "throughput_rows_per_s": 658370.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "add_column[autosave_on]",
+      "config": "python_pandas",
+      "size_mb": 10.0,
+      "runs": 10,
+      "median_ms": 78.41,
+      "p95_ms": null,
+      "min_ms": 78.03,
+      "max_ms": 79.14,
+      "peak_rss_mb": 282.0,
+      "throughput_rows_per_s": 671844.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "undo[autosave_on]",
+      "config": "python_pandas",
+      "size_mb": 10.0,
+      "runs": 10,
+      "median_ms": 75.05,
+      "p95_ms": null,
+      "min_ms": 74.61,
+      "max_ms": 77.27,
+      "peak_rss_mb": 282.0,
+      "throughput_rows_per_s": 701927.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "redo[autosave_on]",
+      "config": "python_pandas",
+      "size_mb": 10.0,
+      "runs": 10,
+      "median_ms": 78.03,
+      "p95_ms": null,
+      "min_ms": 77.56,
+      "max_ms": 80.27,
+      "peak_rss_mb": 282.0,
+      "throughput_rows_per_s": 675142.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "save[autosave_on]",
+      "config": "python_pandas",
+      "size_mb": 10.0,
+      "runs": 10,
+      "median_ms": 75.92,
+      "p95_ms": null,
+      "min_ms": 75.43,
+      "max_ms": 79.1,
+      "peak_rss_mb": 282.0,
+      "throughput_rows_per_s": 693905.0,
+      "invalid_runs": 0
+    }
+  ],
+  "raw_samples": [
+    {
+      "config": "python_pandas",
+      "size_mb": 10.0,
+      "autosave": false,
+      "fixture_sha256": "ef50c9d9b1a26490dcf1623b8dfdd66407cbdfd4c0f5b00b3edca56d51a6efa2",
+      "samples_ms": {
+        "load": [
+          22.135250037536025,
+          22.265124949626625,
+          23.46304210368544,
+          22.67733297776431,
+          22.45583396870643,
+          22.30616705492139,
+          22.044040961191058,
+          22.227457957342267,
+          22.318499977700412,
+          22.223750012926757
+        ],
+        "filter": [
+          2.239209017716348,
+          2.4794170167297125,
+          2.674416988156736,
+          2.6710829697549343,
+          2.262666937895119,
+          2.424250007607043,
+          2.292416989803314,
+          2.294000005349517,
+          2.2922499338164926,
+          2.325666951946914
+        ],
+        "add_column": [
+          0.1698340056464076,
+          0.16675004735589027,
+          0.18704100511968136,
+          0.18945790361613035,
+          0.17191702499985695,
+          0.16075000166893005,
+          0.14808308333158493,
+          0.1602920237928629,
+          0.15662494115531445,
+          0.15179195906966925
+        ],
+        "undo": [
+          0.03812497016042471,
+          0.04054198507219553,
+          0.07679208647459745,
+          0.04170800093561411,
+          0.03795907832682133,
+          0.03724999260157347,
+          0.035917037166655064,
+          0.03700004890561104,
+          0.036792014725506306,
+          0.03704102709889412
+        ],
+        "redo": [
+          0.042209052480757236,
+          0.04216702654957771,
+          0.09324995335191488,
+          0.042041996493935585,
+          0.041041988879442215,
+          0.040458980947732925,
+          0.040291924960911274,
+          0.0402920413762331,
+          0.04066701512783766,
+          0.03987504169344902
+        ],
+        "save": [
+          75.33200003672391,
+          79.86983400769532,
+          77.37079192884266,
+          76.91704202443361,
+          75.5788329988718,
+          75.25712496135384,
+          75.27924992609769,
+          75.64574992284179,
+          76.0628329589963,
+          79.10495903342962
+        ]
+      },
+      "peak_rss_kb": 341792,
+      "rows": 126330,
+      "rows_by_case": {
+        "load": 126330,
+        "filter": 52680,
+        "add_column": 52680,
+        "undo": 52680,
+        "redo": 52680,
+        "save": 52680
+      },
+      "invalid_runs": 0,
+      "verification": {
+        "valid": true,
+        "checks": {
+          "rows_loaded_positive": true,
+          "filter_succeeded": true,
+          "filter_reduced": true,
+          "add_succeeded": true,
+          "undo_succeeded": true,
+          "redo_succeeded": true,
+          "add_column_added": true,
+          "redo_restored_column": true,
+          "save_succeeded": true,
+          "save_rows_match": true,
+          "autosave_success": true,
+          "filter_exact_frame": true,
+          "redo_exact_frame": true,
+          "save_exact_bytes": true,
+          "autosave_exact_bytes": true
+        },
+        "dimensions": {
+          "loaded_columns": 9,
+          "after_add": 10,
+          "after_undo": 9,
+          "after_redo": 10,
+          "history_index": 2,
+          "history_length": 3,
+          "history_operations": [
+            "load",
+            "filter",
+            "add_column"
+          ]
+        }
+      }
+    },
+    {
+      "config": "python_pandas",
+      "size_mb": 10.0,
+      "autosave": true,
+      "fixture_sha256": "ef50c9d9b1a26490dcf1623b8dfdd66407cbdfd4c0f5b00b3edca56d51a6efa2",
+      "samples_ms": {
+        "load": [
+          22.17862498946488,
+          22.229749942198396,
+          22.871667053550482,
+          22.602207958698273,
+          22.338666953146458,
+          22.215334000065923,
+          22.343500051647425,
+          22.751583019271493,
+          22.29033305775374,
+          22.309042047709227
+        ],
+        "filter": [
+          80.68216603714973,
+          80.00583306420594,
+          79.56612494308501,
+          79.73925000987947,
+          79.90200002677739,
+          95.07287503220141,
+          79.48029204271734,
+          80.02583310008049,
+          80.08962497115135,
+          80.9079579776153
+        ],
+        "add_column": [
+          78.31333298236132,
+          78.10733397491276,
+          78.42483301647007,
+          78.39733397122473,
+          78.49512505345047,
+          78.02791695576161,
+          79.13504098542035,
+          78.52020801510662,
+          78.08004203252494,
+          78.75500002410263
+        ],
+        "undo": [
+          75.09929197840393,
+          74.931624927558,
+          75.00174990855157,
+          77.26933306548744,
+          74.99562506563962,
+          75.69862506352365,
+          74.6770000550896,
+          75.25358290877193,
+          75.18920791335404,
+          74.6125829173252
+        ],
+        "redo": [
+          80.2694580052048,
+          77.9540000949055,
+          78.02533404901624,
+          78.03066598717123,
+          77.55529205314815,
+          77.96087500173599,
+          77.60475005488843,
+          78.57550005428493,
+          78.48141703289002,
+          78.29474995378405
+        ],
+        "save": [
+          75.6849170429632,
+          75.91429201420397,
+          77.23108306527138,
+          79.10375006031245,
+          75.89229103177786,
+          75.7541669299826,
+          75.92208310961723,
+          76.41895895358175,
+          75.4304169677198,
+          76.03300001937896
+        ]
+      },
+      "peak_rss_kb": 288736,
+      "rows": 126330,
+      "rows_by_case": {
+        "load": 126330,
+        "filter": 52680,
+        "add_column": 52680,
+        "undo": 52680,
+        "redo": 52680,
+        "save": 52680
+      },
+      "invalid_runs": 0,
+      "verification": {
+        "valid": true,
+        "checks": {
+          "rows_loaded_positive": true,
+          "filter_succeeded": true,
+          "filter_reduced": true,
+          "add_succeeded": true,
+          "undo_succeeded": true,
+          "redo_succeeded": true,
+          "add_column_added": true,
+          "redo_restored_column": true,
+          "save_succeeded": true,
+          "save_rows_match": true,
+          "autosave_success": true,
+          "filter_exact_frame": true,
+          "redo_exact_frame": true,
+          "save_exact_bytes": true,
+          "autosave_exact_bytes": true
+        },
+        "dimensions": {
+          "loaded_columns": 9,
+          "after_add": 10,
+          "after_undo": 9,
+          "after_redo": 10,
+          "history_index": 2,
+          "history_length": 3,
+          "history_operations": [
+            "load",
+            "filter",
+            "add_column"
+          ]
+        }
+      }
+    }
+  ]
+}

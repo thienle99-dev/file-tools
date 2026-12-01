@@ -1,6 +1,6 @@
 # Tài liệu File Tools
 
-Kế hoạch port CSV Editor từ Python sang Rust + Polars. Hiện tại project mới có tài liệu; chưa triển khai Rust hoặc chạy benchmark.
+Prototype CSV Editor bằng Rust + Polars đã chạy end-to-end qua MCP; benchmark Phase 1 đã đo workload load/filter/edit/history/save cho Rust MCP, Rust engine, Python + Polars và baseline pandas tương đương. Cổng Phase 1 vẫn đóng trong khi hoàn tất các workload còn thiếu và review độc lập.
 
 ## Tài liệu chính
 
@@ -17,19 +17,20 @@ Kế hoạch port CSV Editor từ Python sang Rust + Polars. Hiện tại projec
 - [Behavior contract](contracts/behavior-contract.md): auto-save, undo/redo, file conflict, công thức, HTTP, JSON, preview, tên cột, retention, timer, và 58 fixture bắt buộc.
 - [Grammar công thức](contracts/formula-grammar.md): kiểm kê cú pháp đang dùng, grammar đóng, hàm hỗ trợ, quy tắc null/dtype, mã lỗi và fixture F-19…F-21.
 - [Báo cáo baseline](benchmarks/phase-0-baseline-report.md): baseline nguyên trạng, baseline tương đương chức năng, provenance, ngưỡng cổng quyết định.
+- [Báo cáo performance Phase 1](benchmarks/phase-1-performance.md): đo bốn cấu hình (Rust qua MCP, Rust engine trực tiếp, Python + Polars, baseline pandas) trên 10 MB, 100 MB và 500 MB, phân tích và giới hạn.
 - [Quyết định Phase 0](decisions/phase-0-decisions.md): 10 quyết định kỹ thuật kèm tradeoff và việc còn mở.
 - [Review độc lập baseline patch](reviews/phase-0-baseline-patch-review.md): 8 finding Major + 2 Minor, kết luận chưa chấp nhận patch.
 - [Xử lý review](reviews/phase-0-patch-fixes.md): cách sửa từng finding và fixture hồi quy R-01…R-10.
 - [Self-review](reviews/phase-0-self-review.md): 6 lỗi trong đợt sửa trước, fixture hồi quy S-01…S-06. Không thay thế review độc lập.
 - [Review patch baseline](reviews/phase-0-baseline-patch-review.md): kết luận review tĩnh, findings và điều kiện nghiệm thu lại.
-- Patch, verify và generator: `benchmarks/python/baseline_patch.py`, `benchmarks/python/verify_patch.py`, `benchmarks/generate_fixtures.py`.
+- Patch, verify, baseline worker và generator: `benchmarks/python/baseline_patch.py`, `benchmarks/python/verify_patch.py`, `benchmarks/python/bench_worker_pandas.py`, `benchmarks/generate_fixtures.py`.
 
 ## Các phase
 
 | Phase | Tài liệu | Phụ thuộc | Trạng thái |
 | --- | --- | --- | --- |
 | 0 | [Contract và baseline](phases/phase-0-contract-baseline.md) | Source Python và commit tham chiếu | Review tĩnh phát hiện blockers; cần sửa patch và hoàn tất fixture MCP/restart |
-| 1 | [Prototype một luồng hoàn chỉnh](phases/phase-1-prototype.md) | Phase 0 nghiệm thu | Chưa bắt đầu |
+| 1 | [Prototype một luồng hoàn chỉnh](phases/phase-1-prototype.md) | Phase 0 nghiệm thu | Prototype và benchmark một phần đã có; cổng quyết định còn đóng |
 | 2 | [Hoàn thiện engine và persistence](phases/phase-2-engine-persistence.md) | Phase 1 quyết định tiếp tục | Chưa bắt đầu |
 | 3 | [Analytics, validation và MCP parity](phases/phase-3-mcp-parity.md) | Phase 2 nghiệm thu | Chưa bắt đầu |
 | 4 | [Kiểm chứng và phát hành](phases/phase-4-release.md) | Phase 3 nghiệm thu | Chưa bắt đầu |

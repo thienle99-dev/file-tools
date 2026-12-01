@@ -1,0 +1,532 @@
+{
+  "env": {
+    "os": "Darwin 27.2.0",
+    "machine": "arm64",
+    "cpu": "Apple M5",
+    "ram_gb": 24.0,
+    "python": "3.11.18",
+    "polars_py": "2.2.0",
+    "git_commit": "8d660c2f78b8ac91dfbf22dcfd77207619d40f89",
+    "rust_binary_sha256": "2cd2dcb55e32a5aeeaa987ae7c6b41a6924da8f7be61683dfaa10d6d2238bcab",
+    "rust_binary_mb": 59.2
+  },
+  "runs": 3,
+  "warmup": 1,
+  "sizes_mb": [
+    10.0
+  ],
+  "results": [
+    {
+      "case": "load[autosave_off]",
+      "config": "rust_engine",
+      "size_mb": 10.0,
+      "runs": 3,
+      "median_ms": 22.46,
+      "p95_ms": 32.0,
+      "min_ms": 20.52,
+      "max_ms": 32.0,
+      "peak_rss_mb": 72.7,
+      "throughput_rows_per_s": 0.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "filter[autosave_off]",
+      "config": "rust_engine",
+      "size_mb": 10.0,
+      "runs": 3,
+      "median_ms": 1.33,
+      "p95_ms": 1.45,
+      "min_ms": 1.3,
+      "max_ms": 1.45,
+      "peak_rss_mb": 72.7,
+      "throughput_rows_per_s": 0.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "add_column[autosave_off]",
+      "config": "rust_engine",
+      "size_mb": 10.0,
+      "runs": 3,
+      "median_ms": 0.04,
+      "p95_ms": 0.06,
+      "min_ms": 0.04,
+      "max_ms": 0.06,
+      "peak_rss_mb": 72.7,
+      "throughput_rows_per_s": 0.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "undo[autosave_off]",
+      "config": "rust_engine",
+      "size_mb": 10.0,
+      "runs": 3,
+      "median_ms": 0.0,
+      "p95_ms": 0.0,
+      "min_ms": 0.0,
+      "max_ms": 0.0,
+      "peak_rss_mb": 72.7,
+      "throughput_rows_per_s": 0.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "redo[autosave_off]",
+      "config": "rust_engine",
+      "size_mb": 10.0,
+      "runs": 3,
+      "median_ms": 0.0,
+      "p95_ms": 0.0,
+      "min_ms": 0.0,
+      "max_ms": 0.0,
+      "peak_rss_mb": 72.7,
+      "throughput_rows_per_s": 0.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "save[autosave_off]",
+      "config": "rust_engine",
+      "size_mb": 10.0,
+      "runs": 3,
+      "median_ms": 14.14,
+      "p95_ms": 45.02,
+      "min_ms": 13.43,
+      "max_ms": 45.02,
+      "peak_rss_mb": 72.7,
+      "throughput_rows_per_s": 0.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "load[autosave_off]",
+      "config": "python_polars",
+      "size_mb": 10.0,
+      "runs": 3,
+      "median_ms": 9.98,
+      "p95_ms": 10.06,
+      "min_ms": 9.95,
+      "max_ms": 10.06,
+      "peak_rss_mb": 0.0,
+      "throughput_rows_per_s": 12658317.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "filter[autosave_off]",
+      "config": "python_polars",
+      "size_mb": 10.0,
+      "runs": 3,
+      "median_ms": 0.47,
+      "p95_ms": 0.62,
+      "min_ms": 0.44,
+      "max_ms": 0.62,
+      "peak_rss_mb": 0.0,
+      "throughput_rows_per_s": 268787234.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "add_column[autosave_off]",
+      "config": "python_polars",
+      "size_mb": 10.0,
+      "runs": 3,
+      "median_ms": 0.12,
+      "p95_ms": 0.14,
+      "min_ms": 0.1,
+      "max_ms": 0.14,
+      "peak_rss_mb": 0.0,
+      "throughput_rows_per_s": 1052750000.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "undo[autosave_off]",
+      "config": "python_polars",
+      "size_mb": 10.0,
+      "runs": 3,
+      "median_ms": 0.0,
+      "p95_ms": 0.0,
+      "min_ms": 0.0,
+      "max_ms": 0.0,
+      "peak_rss_mb": 0.0,
+      "throughput_rows_per_s": 0.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "redo[autosave_off]",
+      "config": "python_polars",
+      "size_mb": 10.0,
+      "runs": 3,
+      "median_ms": 0.0,
+      "p95_ms": 0.0,
+      "min_ms": 0.0,
+      "max_ms": 0.0,
+      "peak_rss_mb": 0.0,
+      "throughput_rows_per_s": 0.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "save[autosave_off]",
+      "config": "python_polars",
+      "size_mb": 10.0,
+      "runs": 3,
+      "median_ms": 4.98,
+      "p95_ms": 5.01,
+      "min_ms": 4.56,
+      "max_ms": 5.01,
+      "peak_rss_mb": 0.0,
+      "throughput_rows_per_s": 25367470.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "load[autosave_on]",
+      "config": "rust_engine",
+      "size_mb": 10.0,
+      "runs": 3,
+      "median_ms": 21.45,
+      "p95_ms": 22.44,
+      "min_ms": 20.98,
+      "max_ms": 22.44,
+      "peak_rss_mb": 73.2,
+      "throughput_rows_per_s": 0.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "filter[autosave_on]",
+      "config": "rust_engine",
+      "size_mb": 10.0,
+      "runs": 3,
+      "median_ms": 19.3,
+      "p95_ms": 19.98,
+      "min_ms": 19.12,
+      "max_ms": 19.98,
+      "peak_rss_mb": 73.2,
+      "throughput_rows_per_s": 0.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "add_column[autosave_on]",
+      "config": "rust_engine",
+      "size_mb": 10.0,
+      "runs": 3,
+      "median_ms": 14.96,
+      "p95_ms": 16.33,
+      "min_ms": 14.95,
+      "max_ms": 16.33,
+      "peak_rss_mb": 73.2,
+      "throughput_rows_per_s": 0.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "undo[autosave_on]",
+      "config": "rust_engine",
+      "size_mb": 10.0,
+      "runs": 3,
+      "median_ms": 15.83,
+      "p95_ms": 17.03,
+      "min_ms": 15.2,
+      "max_ms": 17.03,
+      "peak_rss_mb": 73.2,
+      "throughput_rows_per_s": 0.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "redo[autosave_on]",
+      "config": "rust_engine",
+      "size_mb": 10.0,
+      "runs": 3,
+      "median_ms": 15.9,
+      "p95_ms": 16.06,
+      "min_ms": 15.63,
+      "max_ms": 16.06,
+      "peak_rss_mb": 73.2,
+      "throughput_rows_per_s": 0.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "save[autosave_on]",
+      "config": "rust_engine",
+      "size_mb": 10.0,
+      "runs": 3,
+      "median_ms": 14.27,
+      "p95_ms": 14.9,
+      "min_ms": 12.98,
+      "max_ms": 14.9,
+      "peak_rss_mb": 73.2,
+      "throughput_rows_per_s": 0.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "load[autosave_on]",
+      "config": "python_polars",
+      "size_mb": 10.0,
+      "runs": 3,
+      "median_ms": 10.07,
+      "p95_ms": 10.12,
+      "min_ms": 10.02,
+      "max_ms": 10.12,
+      "peak_rss_mb": 0.0,
+      "throughput_rows_per_s": 12545184.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "filter[autosave_on]",
+      "config": "python_polars",
+      "size_mb": 10.0,
+      "runs": 3,
+      "median_ms": 10.11,
+      "p95_ms": 10.16,
+      "min_ms": 10.05,
+      "max_ms": 10.16,
+      "peak_rss_mb": 0.0,
+      "throughput_rows_per_s": 12495549.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "add_column[autosave_on]",
+      "config": "python_polars",
+      "size_mb": 10.0,
+      "runs": 3,
+      "median_ms": 6.65,
+      "p95_ms": 7.44,
+      "min_ms": 6.6,
+      "max_ms": 7.44,
+      "peak_rss_mb": 0.0,
+      "throughput_rows_per_s": 18996992.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "undo[autosave_on]",
+      "config": "python_polars",
+      "size_mb": 10.0,
+      "runs": 3,
+      "median_ms": 6.44,
+      "p95_ms": 6.68,
+      "min_ms": 6.05,
+      "max_ms": 6.68,
+      "peak_rss_mb": 0.0,
+      "throughput_rows_per_s": 19616460.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "redo[autosave_on]",
+      "config": "python_polars",
+      "size_mb": 10.0,
+      "runs": 3,
+      "median_ms": 6.43,
+      "p95_ms": 6.7,
+      "min_ms": 6.2,
+      "max_ms": 6.7,
+      "peak_rss_mb": 0.0,
+      "throughput_rows_per_s": 19646967.0,
+      "invalid_runs": 0
+    },
+    {
+      "case": "save[autosave_on]",
+      "config": "python_polars",
+      "size_mb": 10.0,
+      "runs": 3,
+      "median_ms": 4.73,
+      "p95_ms": 5.05,
+      "min_ms": 4.06,
+      "max_ms": 5.05,
+      "peak_rss_mb": 0.0,
+      "throughput_rows_per_s": 26708245.0,
+      "invalid_runs": 0
+    }
+  ],
+  "raw_samples": [
+    {
+      "config": "rust_engine",
+      "size_mb": 10.0,
+      "autosave": false,
+      "fixture_sha256": "ef50c9d9b1a26490dcf1623b8dfdd66407cbdfd4c0f5b00b3edca56d51a6efa2",
+      "samples_ms": {
+        "add_column": [
+          0.04,
+          0.04,
+          0.06
+        ],
+        "filter": [
+          1.3,
+          1.33,
+          1.45
+        ],
+        "load": [
+          20.52,
+          22.46,
+          32.0
+        ],
+        "redo": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "save": [
+          13.43,
+          14.14,
+          45.02
+        ],
+        "undo": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "peak_rss_kb": 74448,
+      "rows": 0,
+      "invalid_runs": 0
+    },
+    {
+      "config": "python_polars",
+      "size_mb": 10.0,
+      "autosave": false,
+      "fixture_sha256": "ef50c9d9b1a26490dcf1623b8dfdd66407cbdfd4c0f5b00b3edca56d51a6efa2",
+      "samples_ms": {
+        "load": [
+          9.98,
+          10.06,
+          9.95
+        ],
+        "filter": [
+          0.62,
+          0.47,
+          0.44
+        ],
+        "add_column": [
+          0.1,
+          0.12,
+          0.14
+        ],
+        "undo": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "redo": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "save": [
+          4.98,
+          5.01,
+          4.56
+        ]
+      },
+      "peak_rss_kb": 0,
+      "rows": 126330,
+      "invalid_runs": 0
+    },
+    {
+      "config": "rust",
+      "size_mb": 10.0,
+      "autosave": false,
+      "fixture_sha256": "ef50c9d9b1a26490dcf1623b8dfdd66407cbdfd4c0f5b00b3edca56d51a6efa2",
+      "samples_ms": {
+        "load": [],
+        "filter": [],
+        "add_column": [],
+        "undo": [],
+        "redo": [],
+        "save": []
+      },
+      "peak_rss_kb": 0,
+      "rows": 126330,
+      "invalid_runs": 4
+    },
+    {
+      "config": "rust_engine",
+      "size_mb": 10.0,
+      "autosave": true,
+      "fixture_sha256": "ef50c9d9b1a26490dcf1623b8dfdd66407cbdfd4c0f5b00b3edca56d51a6efa2",
+      "samples_ms": {
+        "add_column": [
+          14.95,
+          14.96,
+          16.33
+        ],
+        "filter": [
+          19.12,
+          19.3,
+          19.98
+        ],
+        "load": [
+          20.98,
+          21.45,
+          22.44
+        ],
+        "redo": [
+          15.63,
+          15.9,
+          16.06
+        ],
+        "save": [
+          12.98,
+          14.27,
+          14.9
+        ],
+        "undo": [
+          15.2,
+          15.83,
+          17.03
+        ]
+      },
+      "peak_rss_kb": 74912,
+      "rows": 0,
+      "invalid_runs": 0
+    },
+    {
+      "config": "python_polars",
+      "size_mb": 10.0,
+      "autosave": true,
+      "fixture_sha256": "ef50c9d9b1a26490dcf1623b8dfdd66407cbdfd4c0f5b00b3edca56d51a6efa2",
+      "samples_ms": {
+        "load": [
+          10.07,
+          10.12,
+          10.02
+        ],
+        "filter": [
+          10.16,
+          10.05,
+          10.11
+        ],
+        "add_column": [
+          6.6,
+          6.65,
+          7.44
+        ],
+        "undo": [
+          6.68,
+          6.05,
+          6.44
+        ],
+        "redo": [
+          6.2,
+          6.43,
+          6.7
+        ],
+        "save": [
+          5.05,
+          4.06,
+          4.73
+        ]
+      },
+      "peak_rss_kb": 0,
+      "rows": 126330,
+      "invalid_runs": 0
+    },
+    {
+      "config": "rust",
+      "size_mb": 10.0,
+      "autosave": true,
+      "fixture_sha256": "ef50c9d9b1a26490dcf1623b8dfdd66407cbdfd4c0f5b00b3edca56d51a6efa2",
+      "samples_ms": {
+        "load": [],
+        "filter": [],
+        "add_column": [],
+        "undo": [],
+        "redo": [],
+        "save": []
+      },
+      "peak_rss_kb": 0,
+      "rows": 126330,
+      "invalid_runs": 4
+    }
+  ]
+}
