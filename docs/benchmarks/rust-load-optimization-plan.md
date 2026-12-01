@@ -58,7 +58,7 @@ Schema fixture khớp schema suy luận và hai DataFrame bằng nhau trên fixt
 | Tuning `chunk_size` | Thấp–trung bình | Thấp | Đã thử 65.536–1.048.576; chênh 500 MB chỉ 0,3%. Giữ mặc định. |
 | `rechunk(false)` | Tuỳ dữ liệu | Thấp | Đây là mặc định; bật `rechunk` chậm hơn và tăng RSS trên fixture. |
 | Release + native CPU | Tuỳ CPU | Thấp | Đã đo 12 cặp trên 500 MB; nhanh hơn khoảng 0,5–0,6%, chưa đáng đổi production. Build native phụ thuộc CPU đích. |
-| Cache Arrow IPC | Cao khi mở lại file | Trung bình | Chưa thử; cần thiết kế invalidation và quản lý dung lượng cache. |
+| Cache Arrow IPC | Cao khi mở lại file | Trung bình | Đã có prototype benchmark opt-in theo BLAKE3 + parser options; kết quả sơ bộ bên dưới. Chưa bật production; cần xác nhận trên fixture lớn và chính sách dung lượng. |
 | DuckDB → Polars | Chưa xác định | Trung bình | Chưa thử; cần đo cả chi phí chuyển dữ liệu sang Polars. |
 | Lazy architecture | Tuỳ workload | Cao | Chưa thử; ảnh hưởng session, history, undo/redo và semantics của thao tác. |
 
@@ -105,6 +105,46 @@ target/release/file-tools --command bench --csv benchmarks/data/fixture_500mb.cs
 Sau khi tìm được cấu hình thắng ở 500 MB, kiểm tra lại ở 10 MB và 100 MB để tránh làm chậm file nhỏ.
 
 **Trạng thái:** đã thử số thread, `rechunk`, `low_memory`, schema fixture, `chunk_size` và release `target-cpu=native`; chưa có cải thiện đủ rõ để đổi mặc định production.
+
+### 2.1. Prototype cache Arrow IPC (sơ bộ)
+
+Lệnh benchmark chấp nhận `--cache-dir <path>`. Cache dùng BLAKE3 của nội dung CSV và hash các tuỳ chọn parser làm key; ghi DataFrame thành Arrow IPC qua file atomic. File cache lỗi/không đọc được thì benchmark parse lại CSV. Cache này chưa được nối vào `load_csv` production. Dung lượng mặc định tối đa 2 GiB (`--cache-max-bytes` để đổi mức; đặt 0 để dọn sạch và không ghi cache). Khi vượt giới hạn, xóa các file `.arrow` ít được dùng gần đây trước; hit cập nhật mtime để duy trì thứ tự LRU. Dọn cache chạy lúc bắt đầu và sau khi ghi entry.
+
+Sàng lọc 2 lượt trên fixture 100 MB (1.249.240 dòng), cùng process/cache directory:
+
+| Thử nghiệm | Lượt 1 | Lượt 2 | Ghi chú |
+| --- | ---: | ---: | --- |
+| Không cache | 141 ms | 176 ms | Load gồm parse CSV và fingerprint nguồn |
+| Cache IPC | 226 ms | 112 ms | Lượt 1 gồm parse + hash + ghi IPC; lượt 2 là cache hit |
+
+Cache hit sơ bộ thấp hơn median 2 lượt không cache khoảng 29%; lượt tạo cache chậm hơn đáng kể. Chỉ có hai mẫu và một fixture, nên đây là kiểm tra tính khả thi, chưa phải kết luận benchmark. Peak RSS process cache khoảng 699 MB so với khoảng 590 MB không cache trong các lần đo này; cần đo riêng process và workload thực tế trước khi cân nhắc bật mặc định.
+
+Đo nhanh ban đầu trên fixture 500 MB (6.193.486 dòng), 2 lượt mỗi cấu hình, chạy cache trước rồi baseline:
+
+| Thử nghiệm | Lượt 1 | Lượt 2 | Ghi chú |
+| --- | ---: | ---: | --- |
+| Không cache | 1.886 ms | 1.574 ms | Đọc/parse CSV và fingerprint |
+| Cache IPC | 944 ms | 682 ms | Lượt đầu tạo cache; lượt hai cache hit |
+
+Lượt hit đọc IPC khoảng 559 ms và tính fingerprint khoảng 123 ms; tổng load khoảng 682 ms trong lần đo đầu. Peak RSS process là khoảng 2,73 GB với cache và 1,88 GB baseline. Do chỉ có hai lượt và thứ tự cố định, đã chạy thêm bốn process đơn lẻ xen kẽ theo thứ tự cache–CSV–CSV–cache:
+
+| Thứ tự | Cấu hình | Load | Fingerprint/hash | IPC read | Peak RSS |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | Cache hit | 2.042 ms | 1.093 ms | 949 ms | 1,50 GiB |
+| 2 | CSV trực tiếp | 1.892 ms | 285 ms | — | 1,21 GiB |
+| 3 | CSV trực tiếp | 2.030 ms | 325 ms | — | 1,20 GiB |
+| 4 | Cache hit | 1.153 ms | 249 ms | 904 ms | 1,21 GiB |
+
+Kết quả full-workload xen kẽ dao động mạnh, nên benchmark được bổ sung cờ `--load-only` để loại filter/edit/save/sort/group khỏi phép đo và RSS. Chạy bốn process xen kẽ cache–CSV–CSV–cache trên cùng fixture 500 MB:
+
+| Thứ tự | Cấu hình | Load | CSV parse | Fingerprint/hash | IPC read | Peak RSS |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | Cache hit | 735 ms | — | 115 ms | 620 ms | 1,58 GiB |
+| 2 | CSV trực tiếp | 905 ms | 826 ms | 80 ms | — | 1,43 GiB |
+| 3 | CSV trực tiếp | 847 ms | 758 ms | 89 ms | — | 1,40 GiB |
+| 4 | Cache hit | 620 ms | — | 118 ms | 502 ms | 1,58 GiB |
+
+Median hai cache hit là 678 ms, median hai CSV trực tiếp là 876 ms (khoảng 23% nhanh hơn). RSS cache tăng khoảng 12%. Chỉ có hai mẫu mỗi nhóm trên một máy/fixture; đây là tín hiệu tốt hơn phép full-workload nhưng vẫn chưa đủ để bật production. Prototype đã có quota và dọn cache theo LRU; cần xác nhận behavior quota khi cache đầy, file cache hỏng, và cache được tạo bởi phiên bản Polars khác.
 
 ### 3. Giảm chi phí fingerprint nếu còn đáng kể
 

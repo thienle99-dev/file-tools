@@ -67,6 +67,18 @@ struct Cli {
     #[arg(long)]
     read_chunk_size: Option<usize>,
 
+    /// Cache Arrow IPC cho các lần đọc CSV lặp lại (chỉ benchmark/prototype).
+    #[arg(long)]
+    cache_dir: Option<std::path::PathBuf>,
+
+    /// Giới hạn tổng dung lượng file Arrow IPC (mặc định 2 GiB; 0 để xóa/tắt cache).
+    #[arg(long, default_value_t = 2 * 1024 * 1024 * 1024u64)]
+    cache_max_bytes: u64,
+
+    /// Chỉ đo load, không chạy filter/edit/save/sort/group.
+    #[arg(long)]
+    load_only: bool,
+
     /// Transport: stdio cho client cục bộ, http cho Streamable HTTP.
     #[arg(long, value_enum, default_value = "stdio")]
     transport: Transport,
@@ -121,6 +133,9 @@ fn main() -> ExitCode {
             cli.read_low_memory,
             cli.fixture_schema,
             cli.read_chunk_size,
+            cli.cache_dir,
+            cli.cache_max_bytes,
+            cli.load_only,
         )) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {

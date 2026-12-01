@@ -68,6 +68,12 @@ fn fingerprint_of(path: &Path) -> std::io::Result<Fingerprint> {
     Ok(Fingerprint::Blake3(hasher.finalize().to_hex().to_string()))
 }
 
+/// Fingerprint a file so callers can validate/reuse a cached read without
+/// hashing the same source a second time when registering it with the coordinator.
+pub(crate) fn fingerprint_path(path: &Path) -> std::io::Result<Fingerprint> {
+    fingerprint_of(path)
+}
+
 #[derive(Debug, Default)]
 struct Inner {
     owners: HashMap<PathBuf, OwnerId>,
@@ -114,9 +120,15 @@ impl WriteCoordinator {
     pub fn remember(&self, path: &Path) -> Result<(), Error> {
         let key = atomic_write::normalize(path);
         let fp = fingerprint_of(&key)?;
+        self.remember_with_fingerprint(&key, fp);
+        Ok(())
+    }
+
+    /// Store an already computed fingerprint for a source file.
+    pub(crate) fn remember_with_fingerprint(&self, path: &Path, fp: Fingerprint) {
+        let key = atomic_write::normalize(path);
         let mut inner = self.inner.lock().expect("coordinator lock");
         inner.fingerprints.insert(key, fp);
-        Ok(())
     }
 
     /// Ghi atomic dưới quyền của `owner`.

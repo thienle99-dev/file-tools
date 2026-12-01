@@ -11,7 +11,9 @@ use polars::prelude::DataFrame;
 
 use crate::error::Error;
 use crate::features::csv::session::manager::{Session, SessionError, SessionManager};
-use crate::shared::file_io::write_coordinator::{OwnerId, WriteCoordinator, WriteTiming};
+use crate::shared::file_io::write_coordinator::{
+    Fingerprint, OwnerId, WriteCoordinator, WriteTiming,
+};
 
 /// Lỗi service CSV.
 #[derive(Debug, thiserror::Error)]
@@ -125,6 +127,18 @@ impl CsvService {
         frame: DataFrame,
         file_path: Option<PathBuf>,
     ) -> Result<(CommitResult, LoadTiming), ServiceError> {
+        self.load_with_timing_and_fingerprint(session_id, frame, file_path, None)
+            .await
+    }
+
+    /// Load using a fingerprint already computed while checking a read cache.
+    pub(crate) async fn load_with_timing_and_fingerprint(
+        &self,
+        session_id: &str,
+        frame: DataFrame,
+        file_path: Option<PathBuf>,
+        known_fingerprint: Option<Fingerprint>,
+    ) -> Result<(CommitResult, LoadTiming), ServiceError> {
         let started = Instant::now();
         let handle = self.sessions.get(session_id).await?;
         let lock = {
@@ -148,7 +162,12 @@ impl CsvService {
         // Ghi nhận fingerprint file nguồn để phát hiện sửa ngoài.
         let fingerprint_started = Instant::now();
         if let Some(path) = &file_path {
-            let _ = self.coordinator.remember(path);
+            if let Some(fingerprint) = known_fingerprint {
+                self.coordinator
+                    .remember_with_fingerprint(path, fingerprint);
+            } else {
+                let _ = self.coordinator.remember(path);
+            }
         }
         let timing = LoadTiming {
             session: session_time,

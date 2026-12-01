@@ -722,6 +722,7 @@ dependencies = [
  "clap",
  "libc",
  "polars",
+ "polars-io",
  "rmcp",
  "schemars",
  "serde",
