@@ -18,15 +18,19 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 
 #### Fixed
 
+- `baseline_patch.py`: eviction dùng `release_sync` dọn cả owner lẫn `_write_locks` (B-03, fixture R-11).
+- `baseline_patch.py`: `_create_session` dọn session hết TTL ngay tại chỗ và nhả owner — trước đây `cleanup_marked_sessions` không có caller nên session hết hạn không bao giờ bị dọn (B-01, fixture R-12).
+- `baseline_patch.py`: bỏ lần bọc `_wrap_load` trùng cho `load_csv_from_content` — trước đây auto-save chạy hai lần mỗi lần load content (B-02, fixture R-13).
+- `baseline_patch.py`: `_remove_session` chờ write_lock của đích rồi mới nhả owner — trước đây đóng session khi save đang chạy có thể nhả quyền sớm (F-18, fixture R-14). Test Rust `close_waits_for_running_write_before_releasing`.
+- `baseline_patch.py`: `write()` nhả owner trong `except CancelledError` — trước đây huỷ request khi save đang chạy rò quyền vĩnh viễn (F-17, fixture R-15).
 - `sort_data` dùng lazy thay eager `DataFrame::sort` (eager clone toàn bộ DataFrame): sort engine 500 MB giảm 1168 → 245 ms (4.8×), gần ngang Polars Python.
-- `baseline_patch.py`: eviction dùng `release_sync` dọn cả owner lẫn `_write_locks` (trước chỉ pop owner, rò rỉ lock); fixture R-11.
 - Test Rust `eviction_releases_write_owner` kiểm tra eviction nhả owner ghi (trước chỉ kiểm quota).
 - `benchmarks/multi_session.py`: viết lại client bằng asyncio (reader task dispatch theo id) — bản đầu dùng threading+lock khiến N session tuần tự hoá, cho throughput phẳng giả tạo. Số liệu nhiều session đo lại.
 
 #### Added
 
 - [Audit đối kháng harness Phase 1](docs/reviews/phase-1-harness-audit.md): 1 lỗi nghiêm trọng (lock tuần tự hoá) đã sửa, 4 giới hạn phương pháp còn mở.
-- [Audit đối kháng baseline patch lần hai](docs/reviews/phase-0-patch-second-audit.md): 3 lỗi thêm — TTL không dọn (B-01), double-wrap load content (B-02), eviction lock (B-03, đã sửa). Review độc lập lần hai đã xác nhận 2026-12-01; B-01/B-02 còn mở.
+- [Audit đối kháng baseline patch lần hai](docs/reviews/phase-0-patch-second-audit.md): 3 lỗi thêm — TTL không dọn (B-01), double-wrap load content (B-02), eviction lock (B-03) — đã sửa hết với fixture R-11/R-12/R-13. Review độc lập lần hai đã xác nhận 2026-12-01.
 
 #### Kết quả
 

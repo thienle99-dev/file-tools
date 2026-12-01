@@ -205,9 +205,12 @@ class WriteCoordinator:
         `temp_suffix` cho phép chọn phần mở rộng temp khớp định dạng (ví dụ
         `.xlsx` cho Excel), vì pandas suy engine từ phần mở rộng.
         """
-        key = await self.acquire(path, owner)
-        lock = self._write_lock(key)
+        key = None
+        acquired = False
         try:
+            key = await self.acquire(path, owner)
+            acquired = True
+            lock = self._write_lock(key)
             # Tuần tự hoá toàn bộ thao tác ghi theo key đích.
             async with lock:
                 self._check_unchanged(key)
@@ -242,8 +245,15 @@ class WriteCoordinator:
                 if inode is not None:
                     self._inode_index[inode] = key
                 return key
+        except asyncio.CancelledError:
+            # F-17: task bị huỷ giữa lúc ghi. Tác vụ đã acquire owner; phải nhả
+            # để không rò quyền vĩnh viễn. Ghi atomic đã xong hoặc chưa bắt đầu
+            # nên không có file dở dang (temp được dọn trong finally lồng).
+            if acquired and key is not None:
+                await self.release(path, owner)
+            raise
         finally:
-            if release_after:
+            if release_after and acquired and key is not None:
                 await self.release(path, owner)
 
 
@@ -1029,10 +1039,9 @@ def apply() -> dict[str, Any]:
     transformations.filter_rows = _wrap_mutation(
         transformations.filter_rows, _MUTATION_TOOLS["filter_rows"]
     )
-    io_operations.load_csv_from_content = _wrap_load(
-        io_operations.load_csv_from_content, "load"
-    )
-    changed.append("bọc lại filter_rows và load_csv_from_content")
+    # load_csv_from_content KHÔNG bọc ở đây: bước 4.12 thay hàm này một lần nữa
+    # rồi bọc ở 4.24. Bọc hai lần khiến trigger_auto_save chạy hai lần (B-02).
+    changed.append("bọc lại filter_rows")
 
     # =====================================================================
     # 4. Mở rộng: các bug còn lại trong fixture bắt buộc (F-31…F-58)
@@ -1498,9 +1507,16 @@ def apply() -> dict[str, Any]:
                 await session.auto_save_manager.stop_periodic_save()
             except Exception:  # noqa: BLE001
                 pass
-            # Nhả quyền ghi của session trên đích đã gắn.
+            # F-18: chờ thao tác ghi đang chạy trên đích của session kết thúc
+            # rồi mới nhả quyền. Nếu nhả sớm, session khác có thể acquire cùng
+            # đích trong khi write cũ còn chạy → hai writer cùng một file.
             target = session.file_path
             if target:
+                key = COORDINATOR._key(target)
+                lock = COORDINATOR._write_locks.get(key)
+                if lock is not None:
+                    async with lock:
+                        pass
                 await COORDINATOR.release_session(target, f"csv:{session_id}")
         return await _orig_remove_session(self, session_id)
 
@@ -1608,6 +1624,26 @@ def apply() -> dict[str, Any]:
     _orig_create_session = session_mod.SessionManager.create_session
 
     def _create_session(self):  # type: ignore[no-untyped-def]
+        # B-01: dọn session hết TTL ngay tại đây. `_cleanup_expired` gốc chỉ
+        # đánh dấu vào sessions_to_cleanup, và `cleanup_marked_sessions` không
+        # được gọi ở đâu, nên session hết hạn vẫn chiếm quota và giữ owner ghi.
+        expired = [sid for sid, s in self.sessions.items() if s.is_expired()]
+        for sid in expired:
+            evicted = self.sessions.pop(sid, None)
+            self.sessions_to_cleanup.discard(sid)
+            if evicted is None:
+                continue
+            try:
+                import asyncio as _aio
+
+                loop = _aio.get_event_loop()
+                if loop.is_running():
+                    loop.create_task(evicted.auto_save_manager.stop_periodic_save())
+            except Exception:  # noqa: BLE001
+                pass
+            target = evicted.file_path
+            if target:
+                COORDINATOR.release_sync(target, f"csv:{sid}")
         self._cleanup_expired()
         if len(self.sessions) >= self.max_sessions:
             oldest = min(self.sessions.values(), key=lambda s: s.last_accessed)

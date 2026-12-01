@@ -31,7 +31,7 @@ Prototype CSV Editor bằng Rust + Polars đã chạy end-to-end qua MCP; benchm
 
 | Phase | Tài liệu | Phụ thuộc | Trạng thái |
 | --- | --- | --- | --- |
-| 0 | [Contract và baseline](phases/phase-0-contract-baseline.md) | Source Python và commit tham chiếu | Review độc lập lần hai đã xác nhận (2026-12-01); còn 2 finding lifecycle mở (B-01 TTL, B-02 double-wrap) và fixture MCP/restart |
+| 0 | [Contract và baseline](phases/phase-0-contract-baseline.md) | Source Python và commit tham chiếu | Review độc lập lần hai đã xác nhận (2026-12-01); mọi finding đã sửa với fixture phủ; còn fixture MCP/restart (F-17, F-18, F-29) thuộc phase sau |
 | 1 | [Prototype một luồng hoàn chỉnh](phases/phase-1-prototype.md) | Phase 0 nghiệm thu | Prototype và benchmark một phần đã có; cổng quyết định còn đóng |
 | 2 | [Hoàn thiện engine và persistence](phases/phase-2-engine-persistence.md) | Phase 1 quyết định tiếp tục | Chưa bắt đầu |
 | 3 | [Analytics, validation và MCP parity](phases/phase-3-mcp-parity.md) | Phase 2 nghiệm thu | Chưa bắt đầu |

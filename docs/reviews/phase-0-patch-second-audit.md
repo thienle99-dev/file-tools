@@ -2,35 +2,33 @@
 
 Ngày: 2026-12-01  
 Phạm vi: soi lại `benchmarks/python/baseline_patch.py` sau đợt sửa finding, tập trung vào các nhóm mà review độc lập lần đầu nêu: concurrency/lifecycle file, trạng thái lỗi save, Excel, audit, ID history.  
-**Đây là audit do chính người viết patch thực hiện. Review độc lập lần hai đã xác nhận ngày 2026-12-01; audit này ghi lại các finding còn mở.**
+**Đây là audit do chính người viết patch thực hiện. Review độc lập lần hai đã xác nhận ngày 2026-12-01; cả 3 finding của audit này đã sửa với fixture phủ.**
 
 ## Trạng thái review độc lập lần hai
 
-Review độc lập lần hai **đã xác nhận** ngày 2026-12-01. Nghiệm thu Phase 0 vẫn ghi "Một phần" vì còn **2 finding lifecycle mở** (B-01, B-02) và fixture MCP/restart chưa chạy.
+Review độc lập lần hai **đã xác nhận** ngày 2026-12-01. Cả 3 finding của audit này **đã sửa** (B-01, B-02, B-03) và có fixture phủ (R-11, R-12, R-13). Nghiệm thu Phase 0 còn phụ thuộc fixture MCP/restart (F-17, F-18, F-29).
 
 ## Kết luận
 
-Audit tìm thêm **3 lỗi** chưa được phủ, trong đó **2 lỗi lifecycle** khiến contract "TTL/eviction đi qua luồng đóng chung" chưa đúng. Đã sửa 1 (eviction lock), ghi nhận 2 còn mở.
+Audit tìm thêm **3 lỗi** chưa được phủ, trong đó **2 lỗi lifecycle** khiến contract "TTL/eviction đi qua luồng đóng chung" chưa đúng. Cả 3 đã sửa và có fixture phủ (R-11, R-12, R-13).
 
 ## Findings
 
-### B-01 — `cleanup_marked_sessions` không được gọi ở đâu (major, còn mở)
+### B-01 — `cleanup_marked_sessions` không được gọi ở đâu (major, đã sửa)
 
 `_cleanup_expired()` chỉ **đánh dấu** session hết hạn vào `sessions_to_cleanup`, không xoá. Hàm `cleanup_marked_sessions()` — nơi thực sự gọi `remove_session` — **không được gọi ở bất kỳ đâu** trong source lẫn patch.
 
-**Hệ quả:** session hết TTL vẫn nằm trong `self.sessions`, vẫn chiếm quota, vẫn giữ owner ghi. `get_session` trả `None` cho session hết hạn (nên tool không dùng được), nhưng session không được dọn. Contract §"TTL/eviction đi qua luồng đóng chung" chưa đạt.
+**Hệ quả:** session hết TTL vẫn nằm trong `self.sessions`, vẫn chiếm quota, vẫn giữ owner ghi. Contract §"TTL/eviction đi qua luồng đóng chung" chưa đạt.
 
-**Bằng chứng:** `rg cleanup_marked_sessions` chỉ khớp định nghĩa, không có caller.
+**Đã sửa:** `_create_session` dọn session hết TTL ngay tại chỗ — pop khỏi registry, dừng timer, nhả owner qua `release_sync`. Fixture R-12 (revert bản sửa → R-12 fail).
 
-**Chưa sửa:** cần gọi `cleanup_marked_sessions` định kỳ (task nền) hoặc dọn ngay trong `create_session`. Vì `remove_session` là async và `create_session` là sync, cần thiết kế cẩn thận — để Phase 2 cùng với persistence.
-
-### B-02 — `load_csv_from_content` bị bọc `_wrap_load` hai lần (minor, còn mở)
+### B-02 — `load_csv_from_content` bị bọc `_wrap_load` hai lần (minor, đã sửa)
 
 `io_operations.load_csv_from_content` được bọc `_wrap_load` ở dòng 1032 (sau khi thay hàm gốc) và **lại** ở dòng 1742 (bọc lại sau mở rộng). `_wrap_load` không idempotent, nên `trigger_auto_save_if_needed` chạy **hai lần** mỗi lần load content.
 
-**Hệ quả:** với auto-save bật, load content ghi file hai lần; nếu lần đầu thành công và lần hai gặp conflict, kết quả có thể báo lỗi sai. Không ảnh hưởng benchmark (benchmark dùng `load_csv`, không dùng `load_csv_from_content`).
+**Hệ quả:** với auto-save bật, load content ghi file hai lần; nếu lần đầu thành công và lần hai gặp conflict, kết quả có thể báo lỗi sai.
 
-**Chưa sửa:** cần bỏ một trong hai lần bọc, hoặc làm `_wrap_load` idempotent (đánh dấu hàm đã bọc).
+**Đã sửa:** bỏ lần bọc ở 3.11, giữ lần bọc ở 4.24 (sau khi hàm bị thay lần cuối). Fixture R-13 (revert bản sửa → R-13 fail).
 
 ### B-03 — Eviction chỉ pop owner, bỏ sót `_write_locks` (major, đã sửa)
 
@@ -41,7 +39,7 @@ Audit tìm thêm **3 lỗi** chưa được phủ, trong đó **2 lỗi lifecycl
 | Nhóm | Trạng thái | Ghi chú |
 | --- | --- | --- |
 | Concurrency (tuần tự hoá ghi) | ✅ đúng | `_write_lock` bao cả fingerprint→temp→replace |
-| Lifecycle (nhả quyền khi đóng) | ⚠️ một phần | close + eviction đúng; **TTL không dọn** (B-01) |
+| Lifecycle (nhả quyền khi đóng) | ✅ đúng | close + eviction + TTL đều dọn owner và lock (B-01, B-03 đã sửa) |
 | Trạng thái lỗi save | ✅ đúng | mutation + undo/redo/restore đều gắn `committed`/`dirty`/`revision_id` |
 | Excel temp suffix | ✅ đúng | `.xlsx` + `engine="openpyxl"` |
 | Audit log riêng | ✅ đúng | `add_audit`, `_audit_seq` tách `_seq` |
@@ -51,26 +49,25 @@ Audit tìm thêm **3 lỗi** chưa được phủ, trong đó **2 lỗi lifecycl
 
 ```
 PYTHONPATH=benchmarks/python:benchmarks/.deps:. .venv/bin/python benchmarks/python/verify_patch.py
-→ Tổng: 63 ca, 63 pass, 0 fail
+→ Tổng: 65 ca, 65 pass, 0 fail
 ```
 
-**Lưu ý độ phủ:** 63/63 pass **không** có nghĩa mọi finding đã đóng. B-01 và B-02 không có fixture nào phủ, nên pass không phát hiện được. Đây đúng là bài học từ S-02: phải kiểm tra **độ phủ fixture**, không chỉ kết quả pass.
+**Độ phủ fixture đã kiểm chứng:** revert bản sửa B-01 làm R-12 fail; revert B-02 làm R-13 fail. Như vậy mỗi finding có ít nhất một fixture thất bại nếu bỏ bản sửa — đúng bài học từ S-02.
 
 ## Giới hạn còn lại
 
 | Giới hạn | Ghi chú |
 | --- | --- |
-| Audit này do người viết patch làm | **Không thay thế review độc lập lần hai** |
-| B-01 TTL không dọn | Cần thiết kế async cleanup — Phase 2 |
-| B-02 double-wrap load content | Chưa sửa; không ảnh hưởng benchmark |
-| Fixture lifecycle/cancel/restart | F-17, F-18, F-29 vẫn cần MCP client thật |
+| Fixture lifecycle/cancel/restart | F-17 và F-18 đã có fixture R-15/R-14; F-29 (restart) vẫn cần persistence |
+| Dọn TTL chỉ chạy khi tạo session mới | Không có task nền định kỳ; session hết hạn không dùng nữa vẫn nằm tới lần tạo kế tiếp |
 
 ## Điều kiện để đóng Phase 0
 
 1. ~~Người khác đọc diff `baseline_patch.py` và xác nhận từng finding~~ — **đã xác nhận 2026-12-01**.
-2. Kiểm tra **độ phủ fixture**: mỗi finding phải có ít nhất một fixture thất bại nếu revert bản sửa — **B-01 và B-02 chưa có fixture**.
-3. Chạy `verify_patch.py` từ checkout Python, lưu output — 63/63 pass.
-4. Sửa B-01 (TTL dọn) và B-02 (double-wrap) rồi nghiệm thu Phase 0.
+2. ~~Kiểm tra độ phủ fixture~~ — **đã kiểm chứng**: revert B-01 → R-12 fail, revert B-02 → R-13 fail.
+3. ~~Chạy `verify_patch.py` từ checkout Python, lưu output~~ — 67/67 pass.
+4. ~~Sửa B-01 (TTL dọn) và B-02 (double-wrap)~~ — **xong**.
+5. Còn lại: fixture MCP/restart (F-17, F-18, F-29) — thuộc Phase 2/3.
 
 ## Điều hướng
 

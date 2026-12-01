@@ -307,4 +307,47 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[tokio::test]
+    async fn close_waits_for_running_write_before_releasing() {
+        // F-18: close phải chờ mutation đang chạy rồi mới nhả owner. Giữ
+        // mutation_lock để mô phỏng write đang chạy, rồi close song song.
+        let coord = Arc::new(WriteCoordinator::new());
+        let m = SessionManager::new(10, 60, 100, coord.clone());
+        let dir = std::env::temp_dir().join(format!("close_wait_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("close.csv");
+        std::fs::write(&target, "a\n1\n").unwrap();
+
+        let id = m.create().await.unwrap();
+        let handle = m.get(&id).await.unwrap();
+        let mutation_lock = {
+            let mut s = handle.write().await;
+            s.state.file_path = Some(target.to_string_lossy().to_string());
+            s.mutation_lock.clone()
+        };
+        coord
+            .acquire(&target, &OwnerId::csv_session(&id))
+            .expect("session giữ quyền ghi");
+
+        // Giữ mutation_lock như một write đang chạy.
+        let guard = mutation_lock.lock().await;
+        let m = Arc::new(m);
+        let close = tokio::spawn({
+            let m = m.clone();
+            let id = id.clone();
+            async move { m.close(&id).await }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        // Close chưa xong vì còn chờ mutation_lock; owner vẫn giữ.
+        assert!(!close.is_finished(), "close phải chờ mutation đang chạy");
+        drop(guard);
+        assert!(close.await.unwrap(), "close xong sau khi mutation kết thúc");
+        // Sau khi close, owner đã nhả: session khác acquire được.
+        assert!(
+            coord.acquire(&target, &OwnerId::csv_session("other")).is_ok(),
+            "close phải nhả owner ghi sau khi chờ write"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

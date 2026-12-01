@@ -1,6 +1,6 @@
 # Báo cáo performance Phase 1 — lần đo 6 (đủ 4 cấu hình, có sort/group)
 
-Trạng thái: **đã đo đủ 10/100/500 MB cho cả bốn cấu hình tương đương chức năng, gồm baseline pandas; đo startup; đo luồng edit/undo/redo/save liên tục qua stdio; và đo sort nhiều cột + group count/sum/mean.** Cổng vs Python + Polars **đạt qua RSS**. Cổng vs pandas **đạt qua luồng liên tục qua stdio** (giảm 86–93% latency) và RSS (39–51%). Còn mở: review độc lập số liệu, review độc lập lần hai cho `baseline_patch.py`, và đo nhiều session.  
+Trạng thái: **đã đo đủ 10/100/500 MB cho cả bốn cấu hình tương đương chức năng, gồm baseline pandas; đo startup; đo luồng edit/undo/redo/save liên tục qua stdio; đo sort nhiều cột + group count/sum/mean; và đo nhiều session độc lập.** Cổng vs Python + Polars **đạt qua RSS**. Cổng vs pandas **đạt qua luồng liên tục qua stdio** (giảm 86–93% latency) và RSS (39–51%). Review độc lập lần hai cho `baseline_patch.py` đã xác nhận (2026-12-01). Còn mở: review độc lập số liệu/harness.  
 Tham chiếu: [Review 7 lỗi](../reviews/phase-1-benchmark-review.md) · [Artifact đóng băng lần 1](phase-1-frozen-artifact.md) · [Plan §4](../csv-rust-migration-plan.md#4-benchmark-trước-khi-quyết-định-port-toàn-bộ).
 
 ## 1. Kết luận ngắn
@@ -238,7 +238,7 @@ Sort 2 cột (`category` tăng, `amount` giảm) và group theo `category` với
 | Giới hạn | Ảnh hưởng |
 | --- | --- |
 | Chưa có review độc lập số liệu | Số liệu chưa kiểm chứng |
-| `baseline_patch.py` chưa review độc lập lần hai | Blocker Phase 0; patch chưa được nghiệm thu chính thức |
+| `baseline_patch.py` đã review độc lập lần hai (2026-12-01) | Mọi finding đã sửa với fixture phủ; còn fixture MCP/restart thuộc phase sau |
 | RSS engine đo trong một process cho cả 10 lượt | Không so trực tiếp được với MCP/Python |
 | Chưa đo nhiều session độc lập | Plan yêu cầu |
 | Server scale hạn chế theo session trong một process | `commit` giữ RwLock write + chạy Polars trong async task; cải thiện thuộc Phase 2 |
@@ -254,7 +254,7 @@ Sort 2 cột (`category` tăng, `amount` giảm) và group theo `category` với
 4. ~~Đo sort nhiều cột, group count/sum/mean~~ — **xong** (§5.4)
 5. ~~Đo nhiều session độc lập~~ — **xong** (§4.5): server scale hạn chế theo session trong một process
 6. **Review độc lập** số liệu và harness — còn mở
-7. **Review độc lập lần hai** cho `baseline_patch.py` (blocker Phase 0) — còn mở
+7. ~~Review độc lập lần hai cho `baseline_patch.py`~~ — **xong** (2026-12-01), mọi finding đã sửa với fixture phủ
 8. **Tăng lên ≥30 lượt** nếu báo p95 — còn mở
 9. ~~Điều tra sort Rust chậm hơn Polars Python~~ — **xong**: eager→lazy, 1168→245 ms
 10. **Cải thiện concurrency nhiều session** (spawn_blocking, giới hạn Polars thread pool) — Phase 2

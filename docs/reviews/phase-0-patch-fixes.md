@@ -23,6 +23,10 @@ Review độc lập kết luận **chưa chấp nhận** patch làm baseline tư
 | 9 | Default export đổi thành lỗi | Minor | **Đã sửa** | `ExportFormat(format or "csv")`; fixture R-09 |
 | 10 | Hard link chưa hợp nhất | Minor | **Đã sửa** | Chỉ mục inode → key; fixture R-10 |
 | 11 | Eviction chỉ pop owner, bỏ sót `_write_locks` | Major | **Đã sửa** | `release_sync` dọn cả owner lẫn lock; fixture R-11 |
+| 12 | Session hết TTL không được dọn (`cleanup_marked_sessions` không có caller) | Major | **Đã sửa** | `_create_session` dọn session hết hạn + nhả owner; fixture R-12 |
+| 13 | `load_csv_from_content` bị bọc `_wrap_load` hai lần | Minor | **Đã sửa** | Bỏ lần bọc ở 3.11, giữ 4.24; fixture R-13 |
+| 14 | Đóng session khi save đang chạy không chờ write (F-18) | Major | **Đã sửa** | `_remove_session` chờ write_lock rồi mới nhả owner; fixture R-14; test Rust `close_waits_for_running_write_before_releasing` |
+| 15 | Huỷ request khi save đang chạy rò owner (F-17) | Major | **Đã sửa** | `write()` nhả owner trong `except CancelledError`; fixture R-15 |
 
 ## Chi tiết sửa
 
@@ -97,10 +101,10 @@ Sau: `_inode_of` lấy `(st_dev, st_ino)`; `_inode_index` ánh xạ inode → ke
 
 ```
 PYTHONPATH=benchmarks/python:benchmarks/.deps:. .venv/bin/python benchmarks/python/verify_patch.py
-→ Tổng: 63 ca, 63 pass, 0 fail
+→ Tổng: 66 ca, 66 pass, 0 fail
 ```
 
-Trong đó 10 ca R-01…R-10 là fixture hồi quy cho đúng các finding của review, 6 ca S-01…S-06 cho self-review, và R-11 cho finding eviction dọn lock.
+Trong đó 15 ca R-01…R-15 là fixture hồi quy cho đúng các finding của review và audit, 6 ca S-01…S-06 cho self-review.
 
 ## Giới hạn còn lại
 

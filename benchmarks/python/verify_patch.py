@@ -689,6 +689,109 @@ async def main() -> int:
     check("R-11", lock_before and owner_gone and lock_gone,
           f"lock trước={lock_before}, owner dọn={owner_gone}, lock dọn={lock_gone}")
 
+    # ---- R-12: session hết TTL được dọn khi tạo session mới (B-01) ----
+    # Trước đây _cleanup_expired chỉ đánh dấu, cleanup_marked_sessions không
+    # được gọi → session hết hạn vẫn chiếm quota và giữ owner ghi.
+    tmp = tempfile.mkdtemp()
+    target = os.path.join(tmp, "ttl.csv")
+    pd.DataFrame({"a": [1]}).to_csv(target, index=False)
+    m = SessionManager(max_sessions=10)
+    s1 = CSVSession(enable_history=True)
+    s1.load_data(pd.DataFrame({"a": [1]}), target)
+    m.sessions[s1.session_id] = s1
+    await s1.enable_auto_save({"enabled": True, "mode": "after_operation",
+                               "strategy": "overwrite"})
+    await s1.trigger_auto_save_if_needed()
+    key = baseline_patch._path_key(target)
+    # Ép session hết hạn bằng cách lùi last_accessed quá TTL.
+    from datetime import datetime, timedelta
+
+    s1.last_accessed = datetime.utcnow() - timedelta(minutes=120)
+    expired_sid = s1.session_id
+    m.create_session()  # phải dọn session hết hạn
+    ttl_gone = expired_sid not in m.sessions
+    owner_gone = key not in baseline_patch.COORDINATOR._owners
+    check("R-12", ttl_gone and owner_gone,
+          f"session hết TTL dọn={ttl_gone}, owner dọn={owner_gone}")
+
+    # ---- R-13: load_csv_from_content không trigger auto-save hai lần (B-02) ----
+    # Đếm số lần _save_callback được gọi khi load content với auto-save bật.
+    tmp = tempfile.mkdtemp()
+    target = os.path.join(tmp, "content.csv")
+    pd.DataFrame({"a": [1]}).to_csv(target, index=False)
+    s = new_session(pd.DataFrame({"a": [1]}), target)
+    await s.enable_auto_save({"enabled": True, "mode": "after_operation",
+                              "strategy": "overwrite"})
+    calls = {"n": 0}
+    orig_cb = s._save_callback
+
+    async def counting_cb(file_path, fmt, enc):  # type: ignore[no-untyped-def]
+        calls["n"] += 1
+        return await orig_cb(file_path, fmt, enc)
+
+    s._save_callback = counting_cb  # type: ignore[method-assign]
+    await io_operations.load_csv_from_content("a\n1\n2\n", session_id=s.session_id)
+    check("R-13", calls["n"] <= 1,
+          f"auto-save gọi {calls['n']} lần khi load content (phải <= 1)")
+
+    # ---- R-14: đóng session khi save đang chạy (F-18) ------------------
+    # remove_session phải chờ write_lock của đích rồi mới nhả owner.
+    tmp = tempfile.mkdtemp()
+    target = os.path.join(tmp, "close_during_save.csv")
+    pd.DataFrame({"a": [1]}).to_csv(target, index=False)
+    m = SessionManager(max_sessions=10)
+    s1 = CSVSession(enable_history=True)
+    s1.load_data(pd.DataFrame({"a": [1]}), target)
+    m.sessions[s1.session_id] = s1
+    key = baseline_patch._path_key(target)
+    await baseline_patch.COORDINATOR.acquire(target, f"csv:{s1.session_id}")
+
+    import asyncio as _aio
+
+    # Giữ write_lock thủ công để mô phỏng một write đang chạy.
+    lock = baseline_patch.COORDINATOR._write_lock(key)
+    await lock.acquire()
+    close_task = _aio.create_task(m.remove_session(s1.session_id))
+    await _aio.sleep(0.05)
+    owner_held_during_write = key in baseline_patch.COORDINATOR._owners
+    close_done_early = close_task.done()
+    lock.release()
+    await close_task
+    owner_released_after = key not in baseline_patch.COORDINATOR._owners
+    check("R-14", owner_held_during_write and not close_done_early and owner_released_after,
+          f"owner giữ trong lúc write={owner_held_during_write}, "
+          f"close chờ lock={not close_done_early}, nhả sau={owner_released_after}")
+
+    # ---- R-15: huỷ request khi save đang chạy (F-17) -------------------
+    # Task bị huỷ tại await point sau acquire phải nhả owner, không rò quyền.
+    tmp = tempfile.mkdtemp()
+    target = os.path.join(tmp, "cancel_save.csv")
+    pd.DataFrame({"a": [1]}).to_csv(target, index=False)
+    key = baseline_patch._path_key(target)
+    await baseline_patch.COORDINATOR.acquire(target, "csv:cancel")
+    # Giữ write_lock để write() dừng tại `async with lock`, mô phỏng save đang chạy.
+    lock = baseline_patch.COORDINATOR._write_lock(key)
+    await lock.acquire()
+
+    async def do_write():  # type: ignore[no-untyped-def]
+        await baseline_patch.COORDINATOR.write(
+            target, "csv:cancel", lambda t: t.write_text("a\n1\n"), release_after=False
+        )
+
+    task = _aio.create_task(do_write())
+    await _aio.sleep(0.05)
+    owner_held_before_cancel = key in baseline_patch.COORDINATOR._owners
+    task.cancel()
+    try:
+        await task
+    except _aio.CancelledError:
+        pass
+    lock.release()
+    owner_released_after_cancel = key not in baseline_patch.COORDINATOR._owners
+    check("R-15", owner_held_before_cancel and owner_released_after_cancel,
+          f"owner giữ trước huỷ={owner_held_before_cancel}, "
+          f"nhả sau huỷ={owner_released_after_cancel}")
+
     print()
     failed = [r for r in RESULTS if not r[1]]
     print(f"Tổng: {len(RESULTS)} ca, {len(RESULTS) - len(failed)} pass, {len(failed)} fail")
