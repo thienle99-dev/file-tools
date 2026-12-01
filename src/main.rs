@@ -47,6 +47,26 @@ struct Cli {
     #[arg(long)]
     autosave: bool,
 
+    /// Số thread cho CSV reader trong `bench` (mặc định theo Polars).
+    #[arg(long)]
+    read_threads: Option<usize>,
+
+    /// Bật rechunk sau khi đọc CSV trong `bench`.
+    #[arg(long)]
+    read_rechunk: bool,
+
+    /// Bật chế độ low-memory của CSV reader trong `bench`.
+    #[arg(long)]
+    read_low_memory: bool,
+
+    /// Dùng schema cố định của fixture benchmark (chỉ để đo inference).
+    #[arg(long)]
+    fixture_schema: bool,
+
+    /// Kích thước chunk cho CSV reader trong `bench`.
+    #[arg(long)]
+    read_chunk_size: Option<usize>,
+
     /// Transport: stdio cho client cục bộ, http cho Streamable HTTP.
     #[arg(long, value_enum, default_value = "stdio")]
     transport: Transport,
@@ -96,6 +116,11 @@ fn main() -> ExitCode {
             cli.runs,
             cli.warmup,
             cli.autosave,
+            cli.read_threads,
+            cli.read_rechunk,
+            cli.read_low_memory,
+            cli.fixture_schema,
+            cli.read_chunk_size,
         )) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {

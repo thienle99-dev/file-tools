@@ -68,8 +68,32 @@ fn peak_rss_kb() -> u64 {
 }
 
 /// Đọc CSV từ đường dẫn.
-fn read_csv(path: &std::path::Path) -> Result<DataFrame, String> {
+fn read_csv(
+    path: &std::path::Path,
+    read_threads: Option<usize>,
+    read_rechunk: bool,
+    read_low_memory: bool,
+    fixture_schema: bool,
+    read_chunk_size: Option<usize>,
+) -> Result<DataFrame, String> {
     CsvReadOptions::default()
+        .with_n_threads(read_threads)
+        .with_rechunk(read_rechunk)
+        .with_low_memory(read_low_memory)
+        .with_chunk_size(read_chunk_size.unwrap_or(1 << 18))
+        .with_schema(fixture_schema.then(|| {
+            Arc::new(Schema::from_iter([
+                Field::new("id".into(), DataType::Int64),
+                Field::new("name".into(), DataType::String),
+                Field::new("category".into(), DataType::String),
+                Field::new("amount".into(), DataType::Float64),
+                Field::new("qty".into(), DataType::Int64),
+                Field::new("constant".into(), DataType::Int64),
+                Field::new("mixed".into(), DataType::String),
+                Field::new("emoji".into(), DataType::String),
+                Field::new("note".into(), DataType::String),
+            ]))
+        }))
         .try_into_reader_with_file_path(Some(path.to_path_buf()))
         .map_err(|e| e.to_string())?
         .finish()
@@ -81,6 +105,11 @@ async fn one_run(
     csv: &std::path::Path,
     work: &std::path::Path,
     autosave: bool,
+    read_threads: Option<usize>,
+    read_rechunk: bool,
+    read_low_memory: bool,
+    fixture_schema: bool,
+    read_chunk_size: Option<usize>,
 ) -> Result<Vec<CaseTiming>, String> {
     let coord = Arc::new(WriteCoordinator::new());
     let sessions = Arc::new(SessionManager::new(100, 60, 100, coord.clone()));
@@ -90,7 +119,14 @@ async fn one_run(
 
     // load: tách read_csv và svc.load để thấy chi phí từng phần.
     let t = Instant::now();
-    let df = read_csv(work)?;
+    let df = read_csv(
+        work,
+        read_threads,
+        read_rechunk,
+        read_low_memory,
+        fixture_schema,
+        read_chunk_size,
+    )?;
     let read_ms = t.elapsed().as_secs_f64() * 1000.0;
 
     let t = Instant::now();
@@ -240,7 +276,17 @@ pub async fn run(csv: PathBuf, runs: usize, warmup: usize, autosave: bool) -> Re
         let work = std::env::temp_dir().join(format!("bench_engine_work_{i}.csv"));
         std::fs::copy(&csv, &work).map_err(|e| e.to_string())?;
 
-        let timings = one_run(&csv, &work, autosave).await?;
+        let timings = one_run(
+            &csv,
+            &work,
+            autosave,
+            read_threads,
+            read_rechunk,
+            read_low_memory,
+            fixture_schema,
+            read_chunk_size,
+        )
+        .await?;
         let _ = std::fs::remove_file(&work);
 
         if i >= warmup {
@@ -324,6 +370,11 @@ pub async fn run(csv: PathBuf, runs: usize, warmup: usize, autosave: bool) -> Re
         serde_json::json!({
             "config": "rust_engine",
             "autosave": autosave,
+            "read_threads": read_threads,
+            "read_rechunk": read_rechunk,
+            "read_low_memory": read_low_memory,
+            "fixture_schema": fixture_schema,
+            "read_chunk_size": read_chunk_size,
             "peak_rss_kb": peak_rss_kb(),
             "rows_by_case": rows_by_case,
             "write_timings": write_timings,
