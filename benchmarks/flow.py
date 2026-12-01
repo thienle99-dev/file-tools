@@ -75,10 +75,15 @@ class Client:
         self.proc.stdin.flush()
 
     def _recv(self) -> dict:
-        line = self.proc.stdout.readline()
-        if not line:
-            raise McpError("server đóng stdout")
-        return json.loads(line)
+        # FastMCP gửi notifications/message (log) xen vào stdout; bỏ qua mọi
+        # message không phải phản hồi cho request (không có "id").
+        while True:
+            line = self.proc.stdout.readline()
+            if not line:
+                raise McpError("server đóng stdout")
+            msg = json.loads(line)
+            if "id" in msg:
+                return msg
 
     def call(self, name: str, args: dict) -> dict:
         i = self.next_id
@@ -123,13 +128,18 @@ def count_csv_rows(path: Path) -> int:
         return sum(1 for _ in csv.reader(fh)) - 1
 
 
-def one_flow(client: Client, work: Path, out: Path, autosave: bool) -> tuple[float, dict]:
-    """Chạy một luồng liên tục, trả (tổng ms, số liệu validation)."""
+def one_flow(client: Client, work: Path, out: Path, autosave: bool, config: str) -> tuple[float, dict]:
+    """Chạy một luồng liên tục, trả (tổng ms, số liệu validation).
+
+    Hai cấu hình trả schema khác nhau: Rust có `save_csv`/`rows`/`columns`;
+    pandas có `export_csv`/`data.rows_exported` và không trả số cột ở
+    `add_column`/`undo`/`redo`, nên đọc số cột qua `get_session_info`.
+    """
     t0 = time.perf_counter()
 
     load = client.call("load_csv", {"file_path": str(work)})
     sid = load["session_id"]
-    rows = load["rows"]
+    rows = load["rows"] if config == "rust" else load["rows_affected"]
 
     if autosave:
         client.call(
@@ -145,16 +155,23 @@ def one_flow(client: Client, work: Path, out: Path, autosave: bool) -> tuple[flo
     f = client.call("filter_rows", {"session_id": sid, "conditions": FILTER})
     rows_filtered = f["rows_after"]
 
-    a = client.call("add_column", {"session_id": sid, "name": "flag", "value": 1})
-    cols_after_add = a["columns"]
+    if config == "rust":
+        a = client.call("add_column", {"session_id": sid, "name": "flag", "value": 1})
+        cols_after_add = a["columns"]
+        u = client.call("undo", {"session_id": sid})
+        cols_after_undo = u["columns"]
+        r = client.call("redo", {"session_id": sid})
+        cols_after_redo = r["columns"]
+        client.call("save_csv", {"session_id": sid, "file_path": str(out)})
+    else:
+        client.call("add_column", {"session_id": sid, "name": "flag", "value": 1})
+        cols_after_add = client.call("get_session_info", {"session_id": sid})["data"]["column_count"]
+        client.call("undo", {"session_id": sid})
+        cols_after_undo = client.call("get_session_info", {"session_id": sid})["data"]["column_count"]
+        client.call("redo", {"session_id": sid})
+        cols_after_redo = client.call("get_session_info", {"session_id": sid})["data"]["column_count"]
+        client.call("export_csv", {"session_id": sid, "file_path": str(out), "format": "csv"})
 
-    u = client.call("undo", {"session_id": sid})
-    cols_after_undo = u["columns"]
-
-    r = client.call("redo", {"session_id": sid})
-    cols_after_redo = r["columns"]
-
-    client.call("save_csv", {"session_id": sid, "file_path": str(out)})
     total_ms = (time.perf_counter() - t0) * 1000
 
     saved_rows = count_csv_rows(out)
@@ -174,6 +191,7 @@ def bench_flow(
     warmup: int,
     autosave: bool,
     make_client,
+    config: str,
 ) -> dict:
     times: list[float] = []
     invalid = 0
@@ -183,7 +201,7 @@ def bench_flow(
         shutil.copyfile(csv, work)
         client = make_client()
         try:
-            total_ms, checks = one_flow(client, work, out, autosave)
+            total_ms, checks = one_flow(client, work, out, autosave, config)
             valid = all(checks.values())
         except (McpError, KeyError, OSError):
             valid = False
@@ -278,7 +296,7 @@ def main() -> int:
             label = "autosave_on" if autosave else "autosave_off"
             print(f"\n=== {size} MB, {label} (luồng liên tục qua stdio) ===")
             for name, make in configs:
-                data = bench_flow(csv, args.runs, args.warmup, autosave, make)
+                data = bench_flow(csv, args.runs, args.warmup, autosave, make, name)
                 r = summarize(name, size, autosave, data)
                 results.append(r)
                 med = f"{r['median_ms']:.2f}" if r["median_ms"] is not None else "n/a"

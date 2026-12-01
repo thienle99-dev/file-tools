@@ -10,12 +10,13 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 
 - `benchmarks/python/bench_worker_pandas.py`: worker baseline pandas tương đương chức năng, áp `baseline_patch.apply()` trong process riêng, chạy cùng workload `load → filter → add_column → undo → redo → save`; exact validation chạy ở process tách biệt để không làm phồng RSS đo.
 - `benchmarks/startup.py`: đo startup spawn → MCP `initialize` cho Rust và pandas.
+- `benchmarks/flow.py`: đo luồng edit/undo/redo/save liên tục qua stdio cho Rust và pandas; `benchmarks/python/pandas_server.py` chạy server pandas đã vá qua stdio (áp patch rồi reload server để tool binding trỏ hàm đã vá).
 - Harness `benchmarks/run.py` chạy 4 cấu hình (`rust_engine`, `python_pandas`, `python_polars`, `rust`) với preflight, provenance và exact-verify riêng cho pandas.
-- [Báo cáo performance Phase 1 lần 5](docs/benchmarks/phase-1-performance.md): đo 10/100/500 MB, auto-save bật/tắt, 0 invalid run. Artifact `phase-1-benchmark-2026-12-01T114809957605000.json` (SHA-256 `ae5082df…`) và `phase-1-startup-2026-12-01T114949.json` (SHA-256 `773b12a5…`).
+- [Báo cáo performance Phase 1 lần 5](docs/benchmarks/phase-1-performance.md): đo 10/100/500 MB, auto-save bật/tắt, 0 invalid run. Artifact `phase-1-benchmark-2026-12-01T114809957605000.json` (SHA-256 `ae5082df…`), `phase-1-startup-2026-12-01T114949.json` (SHA-256 `773b12a5…`) và `phase-1-flow-2026-12-01T135554.json` (SHA-256 `d05f44b5…`).
 
 #### Kết quả
 
-- vs pandas tương đương: RSS Rust MCP thấp hơn 48–51% ở 100 MB và 39–41% ở 500 MB; latency từng thao tác giảm ≥50% ở hầu hết ca. Cổng đạt theo dữ liệu từng thao tác, chờ phép đo luồng liên tục qua stdio.
+- vs pandas tương đương: luồng edit/undo/redo/save liên tục qua stdio giảm 86–93% latency ở 100/500 MB, auto-save bật/tắt; RSS Rust MCP thấp hơn 48–51% ở 100 MB và 39–41% ở 500 MB. Cổng đạt qua latency.
 - vs Python + Polars: RSS thấp hơn 49% ở 100 MB và 30% ở 500 MB — đạt ngưỡng qua RSS.
 - Startup: Rust 9.78 ms vs pandas 588.86 ms.
 

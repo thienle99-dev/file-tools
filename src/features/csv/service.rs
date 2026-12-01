@@ -5,6 +5,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use polars::prelude::DataFrame;
 
@@ -79,6 +80,13 @@ pub struct SaveStatus {
     pub write_timing: Option<WriteTiming>,
 }
 
+/// Internal breakdown for CSV load benchmarks.
+#[derive(Debug, Clone, Default)]
+pub struct LoadTiming {
+    pub session: Duration,
+    pub fingerprint: Duration,
+}
+
 /// Service CSV.
 #[derive(Debug)]
 pub struct CsvService {
@@ -105,6 +113,19 @@ impl CsvService {
         frame: DataFrame,
         file_path: Option<PathBuf>,
     ) -> Result<CommitResult, ServiceError> {
+        self.load_with_timing(session_id, frame, file_path)
+            .await
+            .map(|(result, _)| result)
+    }
+
+    /// Load CSV into a session and return internal timing breakdown for benchmarks.
+    pub async fn load_with_timing(
+        &self,
+        session_id: &str,
+        frame: DataFrame,
+        file_path: Option<PathBuf>,
+    ) -> Result<(CommitResult, LoadTiming), ServiceError> {
+        let started = Instant::now();
         let handle = self.sessions.get(session_id).await?;
         let lock = {
             let s = handle.read().await;
@@ -122,18 +143,27 @@ impl CsvService {
             frame,
         });
         session.state.file_path = file_path.as_ref().map(|p| p.to_string_lossy().to_string());
+        let session_time = started.elapsed();
 
         // Ghi nhận fingerprint file nguồn để phát hiện sửa ngoài.
+        let fingerprint_started = Instant::now();
         if let Some(path) = &file_path {
             let _ = self.coordinator.remember(path);
         }
+        let timing = LoadTiming {
+            session: session_time,
+            fingerprint: fingerprint_started.elapsed(),
+        };
 
-        Ok(CommitResult {
-            revision_id,
-            rows,
-            columns,
-            save: None,
-        })
+        Ok((
+            CommitResult {
+                revision_id,
+                rows,
+                columns,
+                save: None,
+            },
+            timing,
+        ))
     }
 
     /// Commit một mutation: cập nhật bảng, ghi revision, rồi auto-save.

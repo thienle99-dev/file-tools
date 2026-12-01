@@ -1,6 +1,6 @@
 # Phase 1 — Prototype một luồng hoàn chỉnh
 
-Trạng thái: **luồng CSV prototype chạy end-to-end qua MCP; benchmark load/filter/add/undo/redo/save đã đo cho Rust, Python + Polars và pandas tương đương ở 10/100/500 MB, kèm đo startup. Cổng vs Python + Polars đạt qua RSS; vs pandas đạt theo dữ liệu từng thao tác nhưng chờ phép đo luồng liên tục qua stdio. Chưa có công thức cột; sort/group và nhiều session chưa đo.**
+Trạng thái: **luồng CSV prototype chạy end-to-end qua MCP; benchmark load/filter/add/undo/redo/save đã đo cho Rust, Python + Polars và pandas tương đương ở 10/100/500 MB, kèm đo startup và luồng edit/undo/redo/save liên tục qua stdio. Cổng vs pandas đạt qua luồng liên tục (giảm 86–93% latency); vs Python + Polars đạt qua RSS. Chưa có công thức cột; sort/group và nhiều session chưa đo.**
 Tham chiếu: [Plan tổng thể](../csv-rust-migration-plan.md) · [Cấu trúc project](../project-structure.md).
 
 ## Điều kiện bắt đầu
@@ -17,7 +17,7 @@ Phase 0 đã chốt contract, fixture correctness và baseline pandas tương đ
 - [x] Tạo prototype Python + Polars và đo baseline pandas đã sửa với workload load/filter/add/undo/redo/save, cùng chính sách history, fingerprint, auto-save và durability. → `benchmarks/python/polars_proto.py`, `bench_worker_pandas.py`; pandas baseline qua exact correctness riêng cho auto-save bật/tắt ở 10/100/500 MB; mọi cấu hình có 0 invalid run trong phép đo. Artifact `phase-1-benchmark-2026-12-01T114809957605000.json`.
 - [x] Đọc và kiểm tra cấu hình hiệu lực khi khởi động theo [contract cấu hình](../csv-rust-migration-plan.md#contract-cấu-hình-runtime). Test file đúng trần/vượt 1 byte, hết TTL bằng đồng hồ kiểm thử, và quota nhỏ. Kiểm tra biến sai làm process thoát khác 0, báo đúng tên biến trên stderr trước khi nhận MCP. → `src/config.rs` + test; trần file áp dụng thật trong `load_csv`.
 - [x] Thiết lập kiểm tra trùng tên trước khi chèn route ở server. Dùng hai đăng ký giả lập trùng tên để kiểm tra lỗi khởi động. → `src/server.rs::check_unique` + test.
-- [ ] Chạy correctness trước, benchmark đủ bộ workload bắt buộc ở mục 4 rồi ghi quyết định tiếp tục hoặc dừng. **Đã đo load/filter/add/undo/redo/save cho bốn cấu hình ở 10/100/500 MB và đo startup; còn luồng liên tục qua stdio, sort/group, nhiều session và review độc lập. Cổng vs Python + Polars đạt qua RSS; vs pandas đạt theo dữ liệu từng thao tác nhưng chờ phép đo luồng liên tục.** Xem [báo cáo performance](../benchmarks/phase-1-performance.md).
+- [x] Chạy correctness trước, benchmark đủ bộ workload bắt buộc ở mục 4 rồi ghi quyết định tiếp tục hoặc dừng. **Đã đo load/filter/add/undo/redo/save cho bốn cấu hình ở 10/100/500 MB, đo startup, và đo luồng edit/undo/redo/save liên tục qua stdio; còn sort/group, nhiều session và review độc lập. Cổng vs pandas đạt qua luồng liên tục (giảm 86–93% latency); vs Python + Polars đạt qua RSS.** Xem [báo cáo performance](../benchmarks/phase-1-performance.md).
 
 ## Đầu ra
 

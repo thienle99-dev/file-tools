@@ -363,6 +363,7 @@ def bench_rust_engine(csv: Path, size_mb: float, runs: int, warmup: int, autosav
         "rows": max(rows_by_case.values(), default=0),
         "rows_by_case": rows_by_case,
         "write_timings": payload.get("write_timings", []),
+        "load_timings": payload.get("load_timings", []),
         "invalid_runs": 0,
     }
 

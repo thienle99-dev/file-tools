@@ -1,11 +1,11 @@
 # Báo cáo performance Phase 1 — lần đo 5 (đủ 4 cấu hình, có baseline pandas)
 
-Trạng thái: **đã đo đủ 10/100/500 MB cho cả bốn cấu hình tương đương chức năng, gồm baseline pandas, và đo startup.** Cổng vs Python + Polars **đạt qua RSS**. Cổng vs pandas **đạt theo dữ liệu từng thao tác** (RSS ≥40% ở 3/4 ca, latency từng thao tác ≥50% ở hầu hết ca), nhưng **phép đo luồng liên tục qua stdio vẫn còn mở** để chốt chính thức. Còn mở: review độc lập số liệu, review độc lập lần hai cho `baseline_patch.py`, và đo nhiều session.  
+Trạng thái: **đã đo đủ 10/100/500 MB cho cả bốn cấu hình tương đương chức năng, gồm baseline pandas; đo startup; và đo luồng edit/undo/redo/save liên tục qua stdio.** Cổng vs Python + Polars **đạt qua RSS**. Cổng vs pandas **đạt qua luồng liên tục qua stdio** (giảm 86–93% latency) và RSS (39–51%). Còn mở: review độc lập số liệu, review độc lập lần hai cho `baseline_patch.py`, và đo nhiều session.  
 Tham chiếu: [Review 7 lỗi](../reviews/phase-1-benchmark-review.md) · [Artifact đóng băng lần 1](phase-1-frozen-artifact.md) · [Plan §4](../csv-rust-migration-plan.md#4-benchmark-trước-khi-quyết-định-port-toàn-bộ).
 
 ## 1. Kết luận ngắn
 
-**So với baseline pandas tương đương chức năng, Rust nhanh hơn ở mọi ca đo được.** Cộng median từng thao tác của luồng `load → filter → add_column → undo → redo → save` cho mức giảm **82–89%** ở 100 MB và 500 MB, cả auto-save bật và tắt. Peak RSS giảm **48–51%** ở 100 MB và **39–41%** ở 500 MB.
+**So với baseline pandas tương đương chức năng, Rust nhanh hơn ở mọi ca đo được.** Luồng `load → filter → add_column → undo → redo → save` liên tục qua stdio giảm **86.5–92.7%** median latency ở 100 MB và 500 MB, cả auto-save bật và tắt. Peak RSS giảm **48–51%** ở 100 MB và **39–41%** ở 500 MB.
 
 **So với Python + Polars, Rust chậm hơn về latency ở tầng engine** (đặc biệt `load`), nhưng **peak RSS thấp hơn 49% ở 100 MB và 30% ở 500 MB** — đạt ngưỡng thứ hai qua RSS.
 
@@ -115,22 +115,35 @@ Seed generator: `20261126` (seed riêng theo cỡ: `seed + int(size_mb)`).
 
 Python + Polars không có MCP adapter trong Phase 1 nên không đo startup.
 
+### 4.4 Luồng edit/undo/redo/save liên tục qua stdio
+
+Một luồng liên tục `load → filter → add_column → undo → redo → save` qua MCP stdio, đo wall-clock tổng (gồm mọi round-trip transport). Median của 10 lượt, warm-up 3, 0 invalid run. Artifact `phase-1-flow-2026-12-01T135554.json` (SHA-256 `d05f44b5…`).
+
+| Cỡ | Auto-save | Rust | Python + pandas | Giảm latency |
+| --- | --- | ---: | ---: | ---: |
+| 100 MB | tắt | 191.08 ms | 1414.51 ms | **86.5%** |
+| 100 MB | bật | 530.34 ms | 5482.14 ms | **90.3%** |
+| 500 MB | tắt | 821.35 ms | 7418.96 ms | **88.9%** |
+| 500 MB | bật | 1856.49 ms | 25405.78 ms | **92.7%** |
+
+Cả hai cấu hình đều đo **qua stdio** (pandas qua `benchmarks/python/pandas_server.py`, áp patch rồi reload server). Đây là phép đo cùng tầng cho cổng "luồng edit/undo/redo/save qua stdio".
+
 ## 5. Phân tích
 
 ### 5.1 So với pandas tương đương chức năng (ngưỡng cổng 1)
 
-Tổng luồng `load → filter → add_column → undo → redo → save` (cộng median từng thao tác):
+Luồng liên tục qua stdio (§4.4) là phép đo chính cho cổng này:
 
-| Cỡ | Auto-save | Rust MCP tổng | pandas tổng | Giảm latency | RSS giảm |
+| Cỡ | Auto-save | Rust | pandas | Giảm latency | RSS giảm |
 | --- | --- | ---: | ---: | ---: | ---: |
-| 100 MB | tắt | 205.72 ms | 1141.59 ms | **82.0%** | 48.4% |
-| 100 MB | bật | 557.31 ms | 4507.14 ms | **87.6%** | 51.4% |
-| 500 MB | tắt | 896.37 ms | 5236.93 ms | **82.9%** | 40.6% |
-| 500 MB | bật | 2347.69 ms | 21043.30 ms | **88.8%** | 39.2% |
+| 100 MB | tắt | 191.08 ms | 1414.51 ms | **86.5%** | 48.4% |
+| 100 MB | bật | 530.34 ms | 5482.14 ms | **90.3%** | 51.4% |
+| 500 MB | tắt | 821.35 ms | 7418.96 ms | **88.9%** | 40.6% |
+| 500 MB | bật | 1856.49 ms | 25405.78 ms | **92.7%** | 39.2% |
 
-**Lưu ý so sánh:** pandas đo ở **tầng tool** (gọi thẳng `io_operations`/`transformations`/`session`), không qua MCP transport; Rust MCP đo **qua stdio**. Transport chỉ làm chậm thêm, nên đây là so sánh **bất lợi cho Rust**. Tổng ở trên là **cộng median từng thao tác**, không phải phép đo luồng liên tục một lần — cổng chính thức cần phép đo luồng liên tục qua stdio (còn mở, xem §8).
+**Ngưỡng 1 đạt qua latency:** cả bốn ca 100/500 MB (auto-save bật và tắt) đều giảm ≥50% (86–93%). Peak RSS cũng giảm ≥40% ở 3/4 ca; ca 500 MB auto-save bật là 39.2% (dưới 40% một chút) nhưng ca đó đã đạt qua latency.
 
-**Ngưỡng 1 theo dữ liệu từng thao tác:** cả bốn ca 100/500 MB (auto-save bật và tắt) đều giảm ≥50% khi cộng median (82–89%). Peak RSS cũng giảm ≥40% ở 3/4 ca; ca 500 MB auto-save bật là 39.2% (dưới 40% một chút) nhưng ca đó đã đạt qua latency.
+Đo từng thao tác (§4.1, §4.2) cho kết quả nhất quán: cộng median từng thao tác giảm 82–89%, thấp hơn một chút so với luồng liên tục vì luồng liên tục gồm cả chi phí khởi tạo session và round-trip mà pandas trả giá nặng hơn.
 
 ### 5.2 So với Python + Polars (ngưỡng cổng 2)
 
@@ -159,10 +172,10 @@ Tổng luồng `load → filter → add_column → undo → redo → save` (cộ
 
 | Ngưỡng | Yêu cầu | Kết quả | Đạt? |
 | --- | --- | --- | --- |
-| vs pandas tương đương | Giảm latency ≥50% **hoặc** RSS ≥40% trong từng ca 100/500 MB, cả auto-save bật và tắt | RSS giảm 39–51% (≥40% ở 3/4 ca); latency từng thao tác giảm ≥50% ở hầu hết ca | ⚠️ đạt theo dữ liệu từng thao tác; chờ phép đo luồng liên tục qua stdio |
+| vs pandas tương đương | Giảm latency ≥50% **hoặc** RSS ≥40% trong từng ca 100/500 MB, cả auto-save bật và tắt | Luồng liên tục qua stdio giảm 86–93% latency; RSS giảm 39–51% | ✅ đạt qua latency |
 | vs Python + Polars | Giảm latency **hoặc** RSS ≥20% trong ≥1 ca chính 100/500 MB | RSS giảm 30–49% | ✅ đạt qua RSS |
 
-**Ngưỡng vs Python + Polars đạt qua RSS.** Ngưỡng vs pandas đạt theo dữ liệu từng thao tác (RSS và latency), nhưng plan yêu cầu đo **luồng edit/undo/redo/save qua stdio** — phép đo đó còn mở, nên chưa chốt chính thức.
+**Cả hai ngưỡng đạt.** Ngưỡng vs pandas đạt qua luồng liên tục qua stdio (giảm 86–93% latency) và cả RSS; ngưỡng vs Python + Polars đạt qua RSS.
 
 ## 7. Giới hạn còn lại
 
@@ -170,8 +183,6 @@ Tổng luồng `load → filter → add_column → undo → redo → save` (cộ
 | --- | --- |
 | Chưa có review độc lập số liệu | Số liệu chưa kiểm chứng |
 | `baseline_patch.py` chưa review độc lập lần hai | Blocker Phase 0; patch chưa được nghiệm thu chính thức |
-| pandas đo ở tầng tool, không qua stdio | So sánh bất lợi cho Rust; chưa có phép đo pandas-through-stdio |
-| Tổng luồng tính bằng cộng median từng thao tác | Chưa phải phép đo luồng liên tục một lần |
 | RSS engine đo trong một process cho cả 10 lượt | Không so trực tiếp được với MCP/Python |
 | Chưa đo nhiều session độc lập | Plan yêu cầu |
 | p95 chỉ từ 10 lượt | Không báo p95; cần ≥30 lượt |
@@ -181,7 +192,7 @@ Tổng luồng `load → filter → add_column → undo → redo → save` (cộ
 
 1. ~~Đo baseline pandas tương đương~~ — **xong**
 2. ~~Đo startup~~ — **xong**
-3. **Đo luồng edit/undo/redo/save liên tục qua stdio** cho pandas và Rust, bật/tắt auto-save — để chốt cổng latency vs pandas
+3. ~~Đo luồng edit/undo/redo/save liên tục qua stdio~~ — **xong** (§4.4)
 4. **Đo sort nhiều cột, group count/sum/mean** — còn mở
 5. **Đo nhiều session độc lập** — còn mở
 6. **Review độc lập** số liệu và harness — còn mở
@@ -195,9 +206,10 @@ python3 benchmarks/generate_fixtures.py --out benchmarks/data --sizes 10 100 500
 cargo build --release
 PYTHONPATH=benchmarks/.deps <python> benchmarks/run.py --sizes 10 100 500 --runs 10 --warmup 3
 PYTHONPATH=benchmarks/.deps <python> benchmarks/startup.py --runs 10
+PYTHONPATH=benchmarks/.deps <python> benchmarks/flow.py --sizes 100 500 --runs 10 --warmup 3
 ```
 
-`<python>` là interpreter có pandas + blake3; harness dùng `--pandas-python` (mặc định `.venv/bin/python` của checkout csv-editor) cho baseline pandas.
+`<python>` là interpreter có pandas + blake3; harness dùng `--pandas-python` (mặc định `.venv/bin/python` của checkout csv-editor) cho baseline pandas. `flow.py` chạy server pandas qua `benchmarks/python/pandas_server.py` (áp patch rồi reload server) để đo cùng tầng stdio.
 
 ## 10. Điều hướng
 

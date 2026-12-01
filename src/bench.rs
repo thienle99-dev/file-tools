@@ -25,6 +25,14 @@ pub struct CaseTiming {
     pub ms: f64,
     pub rows: usize,
     pub write_timing: Option<WriteTiming>,
+    pub load_timing: Option<LoadBreakdown>,
+}
+
+#[derive(Debug, Clone)]
+pub struct LoadBreakdown {
+    pub csv_read_ms: f64,
+    pub session_ms: f64,
+    pub fingerprint_ms: f64,
 }
 
 /// Peak RSS của process hiện tại, tính bằng KB.
@@ -86,12 +94,17 @@ async fn one_run(
     let read_ms = t.elapsed().as_secs_f64() * 1000.0;
 
     let t = Instant::now();
-    let loaded = svc
-        .load(&sid, df, Some(work.to_path_buf()))
+    let (loaded, service_load_timing) = svc
+        .load_with_timing(&sid, df, Some(work.to_path_buf()))
         .await
         .map_err(|e| e.to_string())?;
     let commit_ms = t.elapsed().as_secs_f64() * 1000.0;
     let load_ms = read_ms + commit_ms;
+    let load_timing = Some(LoadBreakdown {
+        csv_read_ms: read_ms,
+        session_ms: service_load_timing.session.as_secs_f64() * 1000.0,
+        fingerprint_ms: service_load_timing.fingerprint.as_secs_f64() * 1000.0,
+    });
 
     if autosave {
         let handle = sessions.get(&sid).await.map_err(|e| e.to_string())?;
@@ -177,36 +190,42 @@ async fn one_run(
             ms: load_ms,
             rows: loaded.rows,
             write_timing: None,
+            load_timing,
         },
         CaseTiming {
             case: "filter",
             ms: filter_ms,
             rows: filtered.rows,
             write_timing: filter_write_timing,
+            load_timing: None,
         },
         CaseTiming {
             case: "add_column",
             ms: edit_ms,
             rows: added.rows,
             write_timing: edit_write_timing,
+            load_timing: None,
         },
         CaseTiming {
             case: "undo",
             ms: undo_ms,
             rows: undone.rows,
             write_timing: undo_write_timing,
+            load_timing: None,
         },
         CaseTiming {
             case: "redo",
             ms: redo_ms,
             rows: redone.rows,
             write_timing: redo_write_timing,
+            load_timing: None,
         },
         CaseTiming {
             case: "save",
             ms: save_ms,
             rows: save_rows,
             write_timing: Some(save_write_timing),
+            load_timing: None,
         },
     ])
 }
@@ -248,6 +267,18 @@ pub async fn run(csv: PathBuf, runs: usize, warmup: usize, autosave: bool) -> Re
                     "replace_ms": write.replace.as_secs_f64() * 1000.0,
                     "directory_sync_ms": write.directory_sync.as_secs_f64() * 1000.0,
                     "fingerprint_after_ms": write.fingerprint_after.as_secs_f64() * 1000.0,
+                })
+            })
+        })
+        .collect();
+    let load_timings: Vec<serde_json::Value> = all
+        .iter()
+        .filter_map(|timing| {
+            timing.load_timing.as_ref().map(|load| {
+                serde_json::json!({
+                    "csv_read_ms": load.csv_read_ms,
+                    "session_ms": load.session_ms,
+                    "fingerprint_ms": load.fingerprint_ms,
                 })
             })
         })
@@ -296,6 +327,7 @@ pub async fn run(csv: PathBuf, runs: usize, warmup: usize, autosave: bool) -> Re
             "peak_rss_kb": peak_rss_kb(),
             "rows_by_case": rows_by_case,
             "write_timings": write_timings,
+            "load_timings": load_timings,
             "results": out,
             "samples_ms": raw,
         })

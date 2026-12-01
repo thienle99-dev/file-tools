@@ -1,0 +1,91 @@
+{
+  "command": "/Users/thienlvc/Documents/mcp/csv-editor/.venv/bin/python benchmarks/flow.py --sizes 100 500 --runs 10 --warmup 3",
+  "runs": 10,
+  "warmup": 3,
+  "sizes_mb": [
+    100.0,
+    500.0
+  ],
+  "results": [
+    {
+      "config": "rust",
+      "size_mb": 100.0,
+      "autosave": false,
+      "runs": 10,
+      "median_ms": 191.08,
+      "min_ms": 180.43,
+      "max_ms": 209.81,
+      "invalid_runs": 0
+    },
+    {
+      "config": "python_pandas",
+      "size_mb": 100.0,
+      "autosave": false,
+      "runs": 10,
+      "median_ms": 1414.51,
+      "min_ms": 1275.16,
+      "max_ms": 1769.21,
+      "invalid_runs": 0
+    },
+    {
+      "config": "rust",
+      "size_mb": 100.0,
+      "autosave": true,
+      "runs": 10,
+      "median_ms": 530.34,
+      "min_ms": 491.24,
+      "max_ms": 566.64,
+      "invalid_runs": 0
+    },
+    {
+      "config": "python_pandas",
+      "size_mb": 100.0,
+      "autosave": true,
+      "runs": 10,
+      "median_ms": 5482.14,
+      "min_ms": 4869.05,
+      "max_ms": 8091.9,
+      "invalid_runs": 0
+    },
+    {
+      "config": "rust",
+      "size_mb": 500.0,
+      "autosave": false,
+      "runs": 10,
+      "median_ms": 821.35,
+      "min_ms": 802.69,
+      "max_ms": 1435.0,
+      "invalid_runs": 0
+    },
+    {
+      "config": "python_pandas",
+      "size_mb": 500.0,
+      "autosave": false,
+      "runs": 10,
+      "median_ms": 7418.96,
+      "min_ms": 6216.5,
+      "max_ms": 10770.59,
+      "invalid_runs": 0
+    },
+    {
+      "config": "rust",
+      "size_mb": 500.0,
+      "autosave": true,
+      "runs": 10,
+      "median_ms": 1856.49,
+      "min_ms": 1782.0,
+      "max_ms": 2341.44,
+      "invalid_runs": 0
+    },
+    {
+      "config": "python_pandas",
+      "size_mb": 500.0,
+      "autosave": true,
+      "runs": 10,
+      "median_ms": 25405.78,
+      "min_ms": 24625.35,
+      "max_ms": 28461.3,
+      "invalid_runs": 0
+    }
+  ]
+}
