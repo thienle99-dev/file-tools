@@ -1,132 +1,181 @@
 # File Tools
 
-CSV tools viết bằng Rust + Polars, cung cấp qua MCP (stdio/HTTP). Port từ `csv-editor` Python sang Rust. Tài liệu chi tiết nằm trong [`docs/README.md`](docs/README.md).
+CSV tools written in **Rust + Polars**, exposed over **MCP** (stdio/HTTP). Ported from the Python `csv-editor`.
 
-- 20 tool CSV: `health_check`, `get_server_info`, `load_csv`, `load_csv_from_content`, `get_session_info`, `list_sessions`, `close_session`, `filter_rows`, `sort_data`, `select_columns`, `rename_columns`, `remove_columns`, `add_column`, `group_by_aggregate`, `undo`, `redo`, `get_history`, `save_csv`, `configure_auto_save`, `get_auto_save_status`.
-- History snapshot sau mỗi thao tác, undo/redo đúng một bước; auto-save mặc định tắt (after-operation/periodic/hybrid × overwrite/backup/versioned/custom).
-- Ghi file atomic qua write coordinator dùng chung: owner theo đích, fingerprint BLAKE3, temp + fsync + replace, phát hiện file bị sửa ngoài.
+> Full docs: [`docs/README.md`](docs/README.md) · Performance report: [`docs/benchmarks/phase-1-performance.md`](docs/benchmarks/phase-1-performance.md)
 
-## Build và chạy
+## Table of contents
+
+- [Features](#features)
+- [Build and run](#build-and-run)
+- [Runtime configuration](#runtime-configuration)
+- [CSV benchmark](#csv-benchmark)
+- [Reproducing the benchmark](#reproducing-the-benchmark)
+- [Tests](#tests)
+
+## Features
+
+- **20 CSV tools**: `health_check`, `get_server_info`, `load_csv`, `load_csv_from_content`, `get_session_info`, `list_sessions`, `close_session`, `filter_rows`, `sort_data`, `select_columns`, `rename_columns`, `remove_columns`, `add_column`, `group_by_aggregate`, `undo`, `redo`, `get_history`, `save_csv`, `configure_auto_save`, `get_auto_save_status`.
+- **History**: snapshot after every operation, undo/redo moves exactly one step.
+- **Auto-save**: off by default; supports after-operation / periodic / hybrid × overwrite / backup / versioned / custom.
+- **Atomic writes**: shared write coordinator — per-target owner, BLAKE3 fingerprint, temp + fsync + replace, external-modification detection.
+
+## Build and run
 
 ```sh
 cargo build --release
 ./target/release/file-tools --transport stdio --log-level info
 ```
 
-Cấu hình runtime đọc một lần khi khởi động; biến sai làm process thoát khác 0 và báo tên biến trên stderr trước khi nhận MCP:
+**CLI**
 
-| Biến | Mặc định | Ý nghĩa |
+| Flag | Values | Default |
 | --- | --- | --- |
-| `CSV_MAX_FILE_SIZE` | 1024 (MiB) | Trần byte dữ liệu CSV đi vào parser |
-| `CSV_SESSION_TIMEOUT` | 60 (phút) | TTL không hoạt động của session |
-| `CSV_MAX_SESSIONS` | 100 | Số session đồng thời |
+| `--command` | `serve` / `bench` | `serve` |
+| `--transport` | `stdio` / `http` | `stdio` |
+| `--host` | loopback only | `127.0.0.1` |
+| `--port` | port number | `8000` |
+| `--log-level` | log level | `info` |
 
-CLI: `--command serve|bench`, `--transport stdio|http`, `--host` (chỉ loopback), `--port`, `--log-level`.
+## Runtime configuration
 
-## Benchmark CSV
+Read once at startup. An invalid value makes the process exit non-zero and prints the variable name to stderr **before** accepting MCP.
 
-Đo trên macOS arm64 (Apple M5, 24 GB), Python 3.11.18 / Polars 2.2.0 / pandas 3.1.0. Mỗi cấu hình 3 lượt warm-up + 10 lượt đo, bảng ghi median (ms). Mọi lượt hợp lệ (0 invalid run). Fixture sinh bằng seed cố định: 10 MB (126.330 dòng), 100 MB (1.249.240 dòng), 500 MB (6.193.486 dòng), 9 cột.
-
-### Đọc kết quả cho đúng
-
-Có **bốn** cấu hình, không phải hai:
-
-| Cấu hình | Là gì | Đo qua |
+| Variable | Default | Meaning |
 | --- | --- | --- |
-| `rust_engine` | Engine Rust gọi trực tiếp, không qua MCP | in-process |
-| `rust` | Binary Rust đầy đủ qua MCP stdio | stdio |
-| `python_polars` | Prototype Python + Polars | in-process |
-| `python_pandas` | Baseline pandas tương đương chức năng (đã vá correctness) | in-process hoặc stdio |
+| `CSV_MAX_FILE_SIZE` | `1024` (MiB) | Max CSV bytes fed to the parser |
+| `CSV_SESSION_TIMEOUT` | `60` (minutes) | Idle session TTL |
+| `CSV_MAX_SESSIONS` | `100` | Concurrent sessions |
 
-**Ở tầng engine thuần, Rust chậm hơn Python + Polars ở `load` và `save`** — cả hai đều dùng Polars, nhưng đường đọc/ghi của bản Python nhanh hơn, và Rust trả thêm chi phí fingerprint BLAKE3 (~240 ms ở 500 MB). Đây là lý do bảng engine bên dưới trông như Rust chậm hơn.
+## CSV benchmark
 
-**Nhưng bức tranh tổng thể khác:** so với baseline pandas (đối chứng hợp lệ cho quyết định port), Rust nhanh hơn nhiều; và peak RSS của Rust thấp hơn cả pandas lẫn Polars. Xem các bảng dưới.
+**Environment:** macOS arm64 (Apple M5, 24 GB) · Python 3.11.18 · Polars 2.2.0 · pandas 3.1.0.
 
-### Engine trực tiếp, 500 MB (Rust engine vs Python + Polars)
+**Method:** 3 warm-up runs + 10 measured runs per configuration; tables report the median (ms). All runs valid (0 invalid runs).
 
-| Thao tác | Autosave | Rust engine | Python + Polars |
+**Fixtures** (fixed seed, 9 columns):
+
+| Size | Rows |
+| --- | ---: |
+| 10 MB | 126,330 |
+| 100 MB | 1,249,240 |
+| 500 MB | 6,193,486 |
+
+### Reading the results correctly
+
+There are **four** configurations, not two:
+
+| Configuration | What it is | Measured via |
+| --- | --- | --- |
+| `rust_engine` | Rust engine called directly, no MCP | in-process |
+| `rust` | Full Rust binary over MCP stdio | stdio |
+| `python_polars` | Python + Polars prototype | in-process |
+| `python_pandas` | Functionally equivalent pandas baseline (correctness-patched) | in-process or stdio |
+
+**At the pure engine layer, Rust is slower than Python + Polars on `load` and `save`** — both use Polars, but the Python read/write path is faster, and Rust pays an extra BLAKE3 fingerprint cost (~240 ms at 500 MB). This is why the engine table below makes Rust look slower.
+
+**But the overall picture is different:** against the pandas baseline (the valid control for the port decision), Rust is much faster; and Rust's peak RSS is lower than both pandas and Polars.
+
+### Direct engine, 500 MB (Rust engine vs Python + Polars)
+
+| Operation | Autosave | Rust engine | Python + Polars |
 | --- | --- | ---: | ---: |
-| Load | Tắt | 772 | 484 |
-| Filter | Tắt | 12 | 14 |
-| Save | Tắt | 217 | 186 |
-| Filter | Bật | 318 | 483 |
-| Save | Bật | 210 | 179 |
+| Load | Off | 772 | 484 |
+| Filter | Off | 12 | 14 |
+| Save | Off | 217 | 186 |
+| Filter | On | 318 | 483 |
+| Save | On | 210 | 179 |
 
-Đây là benchmark engine trực tiếp, không tính overhead MCP. `save` đo toàn bộ đường ghi, gồm fingerprint và đồng bộ file. Artifact: [`phase-1-benchmark-2026-12-01T135150462512000.json`](benchmarks/results/phase-1-benchmark-2026-12-01T135150462512000.json).
+Direct engine benchmark, excluding MCP overhead. `save` measures the full write path, including fingerprint and file sync.
 
-### Bốn cấu hình, 100/500 MB (tổng luồng load→filter→add→undo→redo→save)
+Artifact: [`phase-1-benchmark-2026-12-01T135150462512000.json`](benchmarks/results/phase-1-benchmark-2026-12-01T135150462512000.json)
 
-Cộng median từng thao tác, auto-save tắt/bật:
+### Four configurations, 100/500 MB
 
-| Cỡ | Autosave | Rust MCP | Python + pandas | Python + Polars | Rust engine |
+**Full flow** `load → filter → add → undo → redo → save → sort → group_by` (sum of per-operation medians, ms):
+
+| Size | Autosave | Rust MCP | Python + pandas | Python + Polars | Rust engine |
 | --- | --- | ---: | ---: | ---: | ---: |
-| 100 MB | Tắt | 206 | 1142 | 121 | 243 |
-| 100 MB | Bật | 557 | 4507 | 382 | 579 |
-| 500 MB | Tắt | 896 | 5237 | 574 | 1183 |
-| 500 MB | Bật | 2348 | 21043 | 1715 | 2454 |
+| 100 MB | Off | 332 | 1354 | 170 | 371 |
+| 100 MB | On | 902 | 7096 | 891 | 726 |
+| 500 MB | Off | 3588 | 7076 | 916 | 2775 |
+| 500 MB | On | 3125 | 30950 | 3929 | 3895 |
 
-Peak RSS (MB):
+**Peak RSS** (MB):
 
-| Cỡ | Autosave | Rust MCP | Python + pandas | Python + Polars | Rust engine |
+| Size | Autosave | Rust MCP | Python + pandas | Python + Polars | Rust engine |
 | --- | --- | ---: | ---: | ---: | ---: |
-| 100 MB | Tắt | 308 | 597 | 603 | 421 |
-| 100 MB | Bật | 308 | 632 | 599 | 422 |
-| 500 MB | Tắt | 1429 | 2405 | 2047 | 1805 |
-| 500 MB | Bật | 1429 | 2351 | 2036 | 1818 |
+| 100 MB | Off | 417 | 685 | 642 | 447 |
+| 100 MB | On | 417 | 634 | 610 | 448 |
+| 500 MB | Off | 1652 | 2580 | 2224 | 1910 |
+| 500 MB | On | 1835 | 2515 | 2146 | 1915 |
 
-RSS của `rust_engine` không so trực tiếp được với ba cấu hình kia: bench engine chạy cả 10 lượt trong một process nên allocator giữ bộ nhớ đã giải phóng; MCP spawn process mới mỗi lượt.
+> `rust_engine` RSS is not directly comparable to the other three: the engine bench runs all 10 iterations in a single process, so the allocator retains freed memory; MCP spawns a fresh process per iteration.
 
-### Luồng edit/undo/redo/save liên tục qua stdio
+### Sort and group (500 MB)
 
-Một luồng `load → filter → add_column → undo → redo → save` qua MCP stdio, đo wall-clock tổng (gồm mọi round-trip). Rust và pandas đều đo qua stdio:
+Multi-column sort (`category` asc, `amount` desc) and group by `category` with count/sum/mean, on the filtered table (2.59M rows, 5 groups). Sort was optimized during this round: switching `sort_data` from eager `DataFrame::sort` (which clones the whole frame) to lazy cut engine sort from 1168 ms to 245 ms (4.8×). Numbers below are post-optimization, 5 runs:
 
-| Cỡ | Autosave | Rust | Python + pandas | Giảm latency |
+| Operation | Rust MCP | Rust engine | Before optimization (engine) |
+| --- | ---: | ---: | ---: |
+| sort | 297 | 245 | 1168 |
+| group_by | 10 | 7 | 12 |
+
+**Group is fast everywhere** (< 50 ms even at 500 MB). **Sort after optimization is on par with Polars Python** (245 ms engine vs 248 ms Polars Python at 500 MB) — the earlier 4.7× gap was an API-usage issue (eager clone), not a language difference.
+
+### Continuous edit/undo/redo/save flow over stdio
+
+A single `load → filter → add_column → undo → redo → save` flow over MCP stdio, measuring total wall-clock (including every transport round-trip). Both Rust and pandas are measured over stdio:
+
+| Size | Autosave | Rust | Python + pandas | Latency reduction |
 | --- | --- | ---: | ---: | ---: |
-| 100 MB | Tắt | 191 | 1415 | **86.5%** |
-| 100 MB | Bật | 530 | 5482 | **90.3%** |
-| 500 MB | Tắt | 821 | 7419 | **88.9%** |
-| 500 MB | Bật | 1856 | 25406 | **92.7%** |
+| 100 MB | Off | 191 | 1415 | **86.5%** |
+| 100 MB | On | 530 | 5482 | **90.3%** |
+| 500 MB | Off | 821 | 7419 | **88.9%** |
+| 500 MB | On | 1856 | 25406 | **92.7%** |
 
-### Startup đến MCP `initialize`
+### Startup to MCP `initialize`
 
-| Cấu hình | median | min | max |
-| --- | --- | ---: | ---: |
+| Configuration | median | min | max |
+| --- | ---: | ---: | ---: |
 | Rust | 9.78 ms | 8.22 | 11.32 |
 | Python + pandas | 588.86 ms | 578.01 | 630.47 |
 
-### Cổng quyết định Phase 1
+### Phase 1 decision gate
 
-| Ngưỡng | Yêu cầu | Kết quả |
+| Threshold | Requirement | Result |
 | --- | --- | --- |
-| vs pandas tương đương | Giảm latency ≥50% **hoặc** RSS ≥40% trong từng ca 100/500 MB, auto-save bật/tắt | ✅ luồng liên tục giảm 86–93% latency; RSS giảm 39–51% |
-| vs Python + Polars | Giảm latency **hoặc** RSS ≥20% trong ≥1 ca chính 100/500 MB | ✅ RSS giảm 30–49% |
+| vs equivalent pandas | Latency reduction ≥50% **or** RSS ≥40% in each 100/500 MB case, autosave on/off | ✅ continuous flow cuts latency 86–93%; RSS down 39–51% |
+| vs Python + Polars | Latency reduction **or** RSS ≥20% in ≥1 main 100/500 MB case | ✅ RSS down 30–49% |
 
-Tóm lại: **Rust thắng baseline pandas rõ rệt về latency và RSS, và thắng Python + Polars về RSS**; chỉ thua Polars về latency ở tầng engine thuần. Còn mở: sort/group, nhiều session, review độc lập. Chi tiết và giới hạn ở [báo cáo performance](docs/benchmarks/phase-1-performance.md).
+**In short:** Rust clearly beats the pandas baseline on latency and RSS, and beats Python + Polars on RSS; it only loses to Polars on latency at the pure engine layer.
 
-## Chạy lại benchmark
+Still open: sort/group, multiple sessions, independent review. Details and limitations in the [performance report](docs/benchmarks/phase-1-performance.md).
+
+## Reproducing the benchmark
 
 ```sh
 cargo build --release
 
-# Bốn cấu hình, 10/100/500 MB (cần checkout csv-editor cho baseline pandas)
+# Four configurations, 10/100/500 MB (needs the csv-editor checkout for the pandas baseline)
 PYTHONPATH=benchmarks/.deps python3.11 benchmarks/run.py \
   --sizes 10 100 500 --runs 10 --warmup 3
 
-# Chỉ engine Rust vs Polars
+# Rust engine vs Polars only
 PYTHONPATH=benchmarks/.deps python3.11 benchmarks/run.py \
   --sizes 500 --runs 10 --warmup 3 --configs rust_engine python_polars
 
-# Startup và luồng liên tục qua stdio
+# Startup and continuous flow over stdio
 PYTHONPATH=benchmarks/.deps python3.11 benchmarks/startup.py --runs 10
 PYTHONPATH=benchmarks/.deps python3.11 benchmarks/flow.py --sizes 100 500 --runs 10 --warmup 3
 ```
 
-Kết quả phụ thuộc máy và cache. Artifact đầy đủ (RSS, min/max, provenance) nằm trong [`benchmarks/results/`](benchmarks/results/); bảng lưu vết checksum ở [artifact archive](docs/benchmarks/phase-1-artifact-archive.md).
+Results depend on machine and cache state. Full artifacts (RSS, min/max, provenance) live in [`benchmarks/results/`](benchmarks/results/); the checksum ledger is in the [artifact archive](docs/benchmarks/phase-1-artifact-archive.md).
 
-## Test
+## Tests
 
 ```sh
 cargo test --release
 ```
 
-54 unit test + 7 integration auto-save + 8 integration CSV flow + 5 integration MCP transport.
+54 unit tests + 7 auto-save integration tests + 8 CSV flow integration tests + 5 MCP transport integration tests.

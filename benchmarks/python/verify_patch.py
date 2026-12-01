@@ -669,6 +669,26 @@ async def main() -> int:
     n1 = len(baseline_patch.COORDINATOR._write_locks)
     check("S-06", n1 - n0 <= 1, f"write_locks {n0} -> {n1} (không tăng theo số file)")
 
+    # ---- R-11: eviction dọn cả write_lock, không chỉ owner -----------
+    # Eviction trước đây chỉ pop _owners, bỏ sót _write_locks → rò rỉ lock.
+    tmp = tempfile.mkdtemp()
+    target = os.path.join(tmp, "evict_lock.csv")
+    pd.DataFrame({"a": [1]}).to_csv(target, index=False)
+    m = SessionManager(max_sessions=1)
+    s1 = CSVSession(enable_history=True)
+    s1.load_data(pd.DataFrame({"a": [1]}), target)
+    m.sessions[s1.session_id] = s1
+    await s1.enable_auto_save({"enabled": True, "mode": "after_operation",
+                               "strategy": "overwrite"})
+    await s1.trigger_auto_save_if_needed()
+    key = baseline_patch._path_key(target)
+    lock_before = key in baseline_patch.COORDINATOR._write_locks
+    m.create_session()  # evict s1
+    owner_gone = key not in baseline_patch.COORDINATOR._owners
+    lock_gone = key not in baseline_patch.COORDINATOR._write_locks
+    check("R-11", lock_before and owner_gone and lock_gone,
+          f"lock trước={lock_before}, owner dọn={owner_gone}, lock dọn={lock_gone}")
+
     print()
     failed = [r for r in RESULTS if not r[1]]
     print(f"Tổng: {len(RESULTS)} ca, {len(RESULTS) - len(failed)} pass, {len(failed)} fail")

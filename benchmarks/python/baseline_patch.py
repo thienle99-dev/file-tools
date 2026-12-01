@@ -152,6 +152,18 @@ class WriteCoordinator:
         """Giải phóng quyền của session khi đóng session hoặc chuyển đích."""
         await self.release(path, owner)
 
+    def release_sync(self, path: str, owner: str) -> None:
+        """Như `release()` nhưng sync, cho đường eviction không await được.
+
+        Dọn cả owner lẫn write_lock, để không rò rỉ lock khi session bị evict.
+        """
+        key = self._key(path)
+        if self._owners.get(key) == owner:
+            del self._owners[key]
+            lock = self._write_locks.get(key)
+            if lock is not None and not lock.locked():
+                del self._write_locks[key]
+
     # -- fingerprint -------------------------------------------------------
 
     def remember(self, path: str) -> None:
@@ -1612,8 +1624,9 @@ def apply() -> dict[str, Any]:
                 pass
             target = evicted.file_path
             if target:
-                key = COORDINATOR._key(target)
-                COORDINATOR._owners.pop(key, None)
+                # Dùng release_sync để dọn cả owner lẫn write_lock, không chỉ pop
+                # owner (trước đây bỏ sót _write_locks → rò rỉ lock).
+                COORDINATOR.release_sync(target, f"csv:{evicted.session_id}")
         session = session_mod.CSVSession(ttl_minutes=self.ttl_minutes)
         self.sessions[session.session_id] = session
         return session.session_id

@@ -280,4 +280,31 @@ mod tests {
         m.close_all().await;
         assert!(m.is_empty().await);
     }
+
+    #[tokio::test]
+    async fn eviction_releases_write_owner() {
+        let coord = Arc::new(WriteCoordinator::new());
+        let m = SessionManager::new(1, 60, 100, coord.clone());
+        let dir = std::env::temp_dir().join(format!("evict_owner_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("evict.csv");
+        std::fs::write(&target, "a\n1\n").unwrap();
+
+        let a = m.create().await.unwrap();
+        {
+            let h = m.get(&a).await.unwrap();
+            let mut s = h.write().await;
+            s.state.file_path = Some(target.to_string_lossy().to_string());
+        }
+        coord
+            .acquire(&target, &OwnerId::csv_session(&a))
+            .expect("session a giữ quyền ghi");
+
+        let b = m.create().await.unwrap(); // evict a
+        assert!(
+            coord.acquire(&target, &OwnerId::csv_session(&b)).is_ok(),
+            "eviction phải nhả owner ghi để session mới acquire được"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

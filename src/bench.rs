@@ -499,6 +499,45 @@ async fn one_run(
     let save_ms = t.elapsed().as_secs_f64() * 1000.0;
     let save_rows = svc.frame(&sid).await.map_err(|e| e.to_string())?.height();
     let _ = std::fs::remove_file(&out);
+
+    // sort: nhiều cột (category tăng, amount giảm) trên bảng sau flow.
+    let t = Instant::now();
+    let sorted = svc
+        .commit(&sid, "sort", |d| {
+            tf::sort_data(
+                d,
+                &[
+                    ("category".to_string(), true),
+                    ("amount".to_string(), false),
+                ],
+            )
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+    let sort_ms = t.elapsed().as_secs_f64() * 1000.0;
+    let sort_write_timing = sorted
+        .save
+        .as_ref()
+        .and_then(|status| status.write_timing.clone());
+
+    // group: count/sum/mean theo category.
+    let mut aggs = std::collections::BTreeMap::new();
+    aggs.insert("id".to_string(), "count".to_string());
+    aggs.insert("amount".to_string(), "sum".to_string());
+    aggs.insert("qty".to_string(), "mean".to_string());
+    let t = Instant::now();
+    let grouped = svc
+        .commit(&sid, "group_by", move |d| {
+            tf::group_by_aggregate(d, &["category".to_string()], &aggs)
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+    let group_ms = t.elapsed().as_secs_f64() * 1000.0;
+    let group_write_timing = grouped
+        .save
+        .as_ref()
+        .and_then(|status| status.write_timing.clone());
+
     sessions.close(&sid).await;
 
     let _ = csv;
@@ -543,6 +582,20 @@ async fn one_run(
             ms: save_ms,
             rows: save_rows,
             write_timing: Some(save_write_timing),
+            load_timing: None,
+        },
+        CaseTiming {
+            case: "sort",
+            ms: sort_ms,
+            rows: sorted.rows,
+            write_timing: sort_write_timing,
+            load_timing: None,
+        },
+        CaseTiming {
+            case: "group_by",
+            ms: group_ms,
+            rows: grouped.rows,
+            write_timing: group_write_timing,
             load_timing: None,
         },
     ])
@@ -656,7 +709,16 @@ pub async fn run(
             })
         })
         .collect();
-    for case in ["load", "filter", "add_column", "undo", "redo", "save"] {
+    for case in [
+        "load",
+        "filter",
+        "add_column",
+        "undo",
+        "redo",
+        "save",
+        "sort",
+        "group_by",
+    ] {
         let mut times: Vec<f64> = all
             .iter()
             .filter(|t| t.case == case)

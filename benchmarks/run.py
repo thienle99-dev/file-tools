@@ -38,7 +38,7 @@ PYTHON = sys.executable
 sys.path.insert(0, str(Path(__file__).parent))
 sys.path.insert(0, str(Path(__file__).parent / "python"))
 
-CASES = ("load", "filter", "add_column", "undo", "redo", "save")
+CASES = ("load", "filter", "add_column", "undo", "redo", "save", "sort", "group_by")
 
 
 # ---------------------------------------------------------------------------
@@ -293,6 +293,34 @@ def bench_rust_mcp(csv: Path, size_mb: float, runs: int, warmup: int, autosave: 
             saved_rows = count_csv_rows(out)
             out.unlink(missing_ok=True)
 
+            # sort: nhiều cột (category tăng, amount giảm).
+            t0 = time.perf_counter()
+            s = client.call(
+                "sort_data",
+                {
+                    "session_id": sid,
+                    "columns": [
+                        {"column": "category", "ascending": True},
+                        {"column": "amount", "ascending": False},
+                    ],
+                },
+            )
+            timings["sort"] = (time.perf_counter() - t0) * 1000
+            rows_sorted = s["rows"]
+
+            # group: count/sum/mean theo category.
+            t0 = time.perf_counter()
+            g = client.call(
+                "group_by_aggregate",
+                {
+                    "session_id": sid,
+                    "group_by": ["category"],
+                    "aggregations": {"id": "count", "amount": "sum", "qty": "mean"},
+                },
+            )
+            timings["group_by"] = (time.perf_counter() - t0) * 1000
+            rows_grouped = g["rows"]
+
             # Validation bất biến.
             valid = (
                 rows > 0
@@ -300,6 +328,8 @@ def bench_rust_mcp(csv: Path, size_mb: float, runs: int, warmup: int, autosave: 
                 and cols_after_add == cols_after_undo + 1
                 and cols_after_redo == cols_after_add
                 and saved_rows == rows_filtered
+                and rows_sorted == rows_filtered
+                and rows_grouped == 5
             )
         except (McpError, KeyError, OSError):
             valid = False
@@ -326,6 +356,8 @@ def bench_rust_mcp(csv: Path, size_mb: float, runs: int, warmup: int, autosave: 
             "undo": rows_filtered,
             "redo": rows_filtered,
             "save": saved_rows,
+            "sort": rows_sorted,
+            "group_by": rows_grouped,
         },
         "invalid_runs": invalid,
     }

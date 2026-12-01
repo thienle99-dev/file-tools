@@ -28,7 +28,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import polars_proto as pp
 from rss import peak_rss_kb_self
 
-CASES = ("load", "filter", "add_column", "undo", "redo", "save")
+CASES = ("load", "filter", "add_column", "undo", "redo", "save", "sort", "group_by")
 
 
 def frame_sha256(frame: pl.DataFrame) -> str:
@@ -113,6 +113,8 @@ def one_run(csv: str, work: str, autosave: bool, run_idx: int, exact: bool) -> d
     add_result = svc.commit(sid, "add_column", lambda d: pp.add_constant_column(d, "flag", 1))
     edit_ms = (time.perf_counter() - t0) * 1000
     cols_after_add = len(svc.sessions[sid].frame().columns)
+    # Chụp frame ngay sau add: sort/group phía dưới sẽ đổi frame hiện tại.
+    frame_after_add = svc.sessions[sid].frame()
 
     t0 = time.perf_counter()
     undo_result = svc.undo(sid)
@@ -123,6 +125,10 @@ def one_run(csv: str, work: str, autosave: bool, run_idx: int, exact: bool) -> d
     redo_result = svc.redo(sid)
     redo_ms = (time.perf_counter() - t0) * 1000
     cols_after_redo = len(svc.sessions[sid].frame().columns)
+    frame_after_redo = svc.sessions[sid].frame()
+    # Chụp hash file nguồn ngay sau redo: sort/group phía dưới cũng trigger
+    # autosave và ghi đè file nguồn bằng kết quả group.
+    work_hash_after_redo = file_sha256(work) if autosave else None
 
     out = os.path.join(tempfile.gettempdir(), f"bench_py_out_{run_idx}.csv")
     t0 = time.perf_counter()
@@ -132,6 +138,28 @@ def one_run(csv: str, work: str, autosave: bool, run_idx: int, exact: bool) -> d
     saved_rows = count_csv_rows(out)
     saved_hash = file_sha256(out)
     Path(out).unlink(missing_ok=True)
+
+    # sort: nhiều cột (category tăng, amount giảm).
+    t0 = time.perf_counter()
+    sort_result = svc.commit(
+        sid,
+        "sort",
+        lambda d: pp.sort_data(d, [("category", True), ("amount", False)]),
+    )
+    sort_ms = (time.perf_counter() - t0) * 1000
+    rows_sorted = sort_result.rows
+
+    # group: count/sum/mean theo category.
+    t0 = time.perf_counter()
+    group_result = svc.commit(
+        sid,
+        "group_by",
+        lambda d: pp.group_by_aggregate(
+            d, ["category"], {"id": "count", "amount": "sum", "qty": "mean"}
+        ),
+    )
+    group_ms = (time.perf_counter() - t0) * 1000
+    rows_grouped = group_result.rows
 
     # Validation: các bất biến phải giữ, nếu không lượt này không hợp lệ.
     # Kiểm tra rẻ chạy ở mọi lượt; so khớp từng ô chỉ ở lượt validate riêng.
@@ -151,12 +179,12 @@ def one_run(csv: str, work: str, autosave: bool, run_idx: int, exact: bool) -> d
         checks.update(
             {
                 "filter_exact_frame": filtered_frame.equals(expected_filter),
-                "add_exact_frame": svc.sessions[sid].frame().equals(expected_add),
+                "add_exact_frame": frame_after_add.equals(expected_add),
                 "undo_exact_frame": undo_result.rows == expected_filter.height,
-                "redo_exact_frame": redo_result.rows == expected_add.height,
+                "redo_exact_frame": frame_after_redo.equals(expected_add),
                 "save_bytes_match_frame": saved_hash == frame_sha256(expected_add),
                 "autosave_final_bytes_match": not autosave
-                or file_sha256(work) == frame_sha256(expected_add),
+                or work_hash_after_redo == frame_sha256(expected_add),
             }
         )
 
@@ -168,6 +196,8 @@ def one_run(csv: str, work: str, autosave: bool, run_idx: int, exact: bool) -> d
             "undo": undo_ms,
             "redo": redo_ms,
             "save": save_ms,
+            "sort": sort_ms,
+            "group_by": group_ms,
         },
         "rows": rows_loaded,
         "rows_by_case": {
@@ -177,6 +207,8 @@ def one_run(csv: str, work: str, autosave: bool, run_idx: int, exact: bool) -> d
             "undo": rows_filtered,
             "redo": rows_filtered,
             "save": saved_rows,
+            "sort": rows_sorted,
+            "group_by": rows_grouped,
         },
         "checks": checks,
         "valid": all(checks.values()),

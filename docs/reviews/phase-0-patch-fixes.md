@@ -22,6 +22,7 @@ Review độc lập kết luận **chưa chấp nhận** patch làm baseline tư
 | 8 | Key sentinel null va chạm dữ liệu | Major | **Đã sửa** | Thêm `value_counts_typed` có tag kiểu; fixture R-08 |
 | 9 | Default export đổi thành lỗi | Minor | **Đã sửa** | `ExportFormat(format or "csv")`; fixture R-09 |
 | 10 | Hard link chưa hợp nhất | Minor | **Đã sửa** | Chỉ mục inode → key; fixture R-10 |
+| 11 | Eviction chỉ pop owner, bỏ sót `_write_locks` | Major | **Đã sửa** | `release_sync` dọn cả owner lẫn lock; fixture R-11 |
 
 ## Chi tiết sửa
 
@@ -96,10 +97,10 @@ Sau: `_inode_of` lấy `(st_dev, st_ino)`; `_inode_index` ánh xạ inode → ke
 
 ```
 PYTHONPATH=benchmarks/python:benchmarks/.deps:. .venv/bin/python benchmarks/python/verify_patch.py
-→ Tổng: 56 ca, 56 pass, 0 fail
+→ Tổng: 63 ca, 63 pass, 0 fail
 ```
 
-Trong đó 10 ca R-01…R-10 là fixture hồi quy cho đúng các finding của review.
+Trong đó 10 ca R-01…R-10 là fixture hồi quy cho đúng các finding của review, 6 ca S-01…S-06 cho self-review, và R-11 cho finding eviction dọn lock.
 
 ## Giới hạn còn lại
 

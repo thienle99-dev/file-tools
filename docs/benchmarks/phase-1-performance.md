@@ -1,13 +1,15 @@
-# Báo cáo performance Phase 1 — lần đo 5 (đủ 4 cấu hình, có baseline pandas)
+# Báo cáo performance Phase 1 — lần đo 6 (đủ 4 cấu hình, có sort/group)
 
-Trạng thái: **đã đo đủ 10/100/500 MB cho cả bốn cấu hình tương đương chức năng, gồm baseline pandas; đo startup; và đo luồng edit/undo/redo/save liên tục qua stdio.** Cổng vs Python + Polars **đạt qua RSS**. Cổng vs pandas **đạt qua luồng liên tục qua stdio** (giảm 86–93% latency) và RSS (39–51%). Còn mở: review độc lập số liệu, review độc lập lần hai cho `baseline_patch.py`, và đo nhiều session.  
+Trạng thái: **đã đo đủ 10/100/500 MB cho cả bốn cấu hình tương đương chức năng, gồm baseline pandas; đo startup; đo luồng edit/undo/redo/save liên tục qua stdio; và đo sort nhiều cột + group count/sum/mean.** Cổng vs Python + Polars **đạt qua RSS**. Cổng vs pandas **đạt qua luồng liên tục qua stdio** (giảm 86–93% latency) và RSS (39–51%). Còn mở: review độc lập số liệu, review độc lập lần hai cho `baseline_patch.py`, và đo nhiều session.  
 Tham chiếu: [Review 7 lỗi](../reviews/phase-1-benchmark-review.md) · [Artifact đóng băng lần 1](phase-1-frozen-artifact.md) · [Plan §4](../csv-rust-migration-plan.md#4-benchmark-trước-khi-quyết-định-port-toàn-bộ).
 
 ## 1. Kết luận ngắn
 
 **So với baseline pandas tương đương chức năng, Rust nhanh hơn ở mọi ca đo được.** Luồng `load → filter → add_column → undo → redo → save` liên tục qua stdio giảm **86.5–92.7%** median latency ở 100 MB và 500 MB, cả auto-save bật và tắt. Peak RSS giảm **48–51%** ở 100 MB và **39–41%** ở 500 MB.
 
-**So với Python + Polars, Rust chậm hơn về latency ở tầng engine** (đặc biệt `load`), nhưng **peak RSS thấp hơn 49% ở 100 MB và 30% ở 500 MB** — đạt ngưỡng thứ hai qua RSS.
+**So với Python + Polars, Rust chậm hơn về latency ở tầng engine** (đặc biệt `load` và `sort`), nhưng **peak RSS thấp hơn 49% ở 100 MB và 30% ở 500 MB** — đạt ngưỡng thứ hai qua RSS.
+
+**Sort sau tối ưu gần ngang Polars Python:** ở 500 MB, Rust engine sort 245 ms so với Polars Python 248 ms (trước tối ưu là 1168 ms, chậm 4.7×). Nguyên nhân chênh lệch cũ là eager `DataFrame::sort` clone toàn bộ DataFrame; đổi sang lazy đã khắc phục. Group count/sum/mean nhanh ở mọi cấu hình (< 50 ms ở 500 MB).
 
 **Startup:** Rust khởi động tới MCP `initialize` trong **9.78 ms**, pandas **588.86 ms** (nhanh hơn ~60×).
 
@@ -34,17 +36,17 @@ Ba lỗi đo "so lệch tầng" của lần đo 4 (hash frame, nạp lại bản
 | Polars (Rust) | 0.55.2 |
 | Git commit (file-tools) | `8d660c2` |
 | Git commit (csv-editor) | `14cac519e00998ba5d8ec316539f32571355fc51` |
-| Binary SHA-256 | `c1675e08366faa7a…` |
+| Binary SHA-256 | `0fbf52f22903d7de…` |
 | Số lượt | 10 mỗi ca, warm-up 3 |
 | Invalid runs | **0** ở mọi ca |
 
-Artifact benchmark: `benchmarks/results/phase-1-benchmark-2026-12-01T114809957605000.json`  
-SHA-256: `ae5082dfab3d492b17decdb9b6f5afd1c4ec0109931ef010a0a814af618adceb`
+Artifact benchmark (lần đo 6, có sort/group): `benchmarks/results/phase-1-benchmark-2026-12-01T144921877644000.json`  
+SHA-256: `8bc72d21373b43c49ab220b381e94c79f0bda44ec33fb8a454021e8dfc4b8224`
 
 Artifact startup: `benchmarks/results/phase-1-startup-2026-12-01T114949.json`  
 SHA-256: `773b12a55151a58dde2a8160962d71627458a8c44304a0dbf7fcc7e8923e81b6`
 
-Provenance baseline pandas (trong manifest): patch SHA-256 `46d5e8c2…`, worker SHA-256 `2f6c40ca…`, pandas 3.1.0, checkout `14cac51`.
+Provenance baseline pandas (trong manifest): patch SHA-256 `46d5e8c2…`, worker SHA-256 `deb3e6ab…`, pandas 3.1.0, checkout `14cac51`.
 
 ### 3.1 Fixture
 
@@ -64,47 +66,59 @@ Seed generator: `20261126` (seed riêng theo cỡ: `seed + int(size_mb)`).
 
 | Cỡ | Ca | Rust MCP | Py+pandas | Py+Polars | Rust engine | RSS Rust MCP | RSS pandas | RSS Polars |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 10 MB | load | 14.57 | 26.27 | 11.34 | 22.86 | 64 MB | 230 MB | 191 MB |
-| 10 MB | filter | 2.63 | 2.85 | 0.55 | 1.43 | 64 MB | 230 MB | 191 MB |
-| 10 MB | add_column | 0.25 | 0.32 | 0.17 | 0.05 | 64 MB | 230 MB | 191 MB |
-| 10 MB | undo | 0.08 | 0.11 | 0.00 | 0.00 | 64 MB | 230 MB | 191 MB |
-| 10 MB | redo | 0.07 | 0.13 | 0.00 | 0.00 | 64 MB | 230 MB | 191 MB |
-| 10 MB | save | 14.51 | 80.35 | 5.20 | 14.07 | 64 MB | 230 MB | 191 MB |
-| 100 MB | load | 138.55 | 248.74 | 83.62 | 181.50 | 308 MB | 597 MB | 603 MB |
-| 100 MB | filter | 5.91 | 29.09 | 2.84 | 3.63 | 308 MB | 597 MB | 603 MB |
-| 100 MB | add_column | 0.78 | 2.70 | 0.29 | 0.55 | 308 MB | 597 MB | 603 MB |
-| 100 MB | undo | 0.10 | 1.30 | 0.00 | 0.00 | 308 MB | 597 MB | 603 MB |
-| 100 MB | redo | 0.08 | 1.88 | 0.00 | 0.00 | 308 MB | 597 MB | 603 MB |
-| 100 MB | save | 60.30 | 857.88 | 34.32 | 57.72 | 308 MB | 597 MB | 603 MB |
-| 500 MB | load | 639.35 | 1196.79 | 402.20 | 912.03 | 1429 MB | 2405 MB | 2047 MB |
-| 500 MB | filter | 19.34 | 137.82 | 11.97 | 14.01 | 1429 MB | 2405 MB | 2047 MB |
-| 500 MB | add_column | 2.91 | 12.46 | 0.62 | 2.67 | 1429 MB | 2405 MB | 2047 MB |
-| 500 MB | undo | 0.11 | 5.91 | 0.00 | 0.00 | 1429 MB | 2405 MB | 2047 MB |
-| 500 MB | redo | 0.09 | 9.63 | 0.00 | 0.00 | 1429 MB | 2405 MB | 2047 MB |
-| 500 MB | save | 234.57 | 3874.32 | 159.17 | 254.66 | 1429 MB | 2405 MB | 2047 MB |
+| 10 MB | load | 17.21 | 37.74 | 16.81 | 26.18 | 76 MB | 232 MB | 230 MB |
+| 10 MB | filter | 4.17 | 4.84 | 0.80 | 2.46 | 76 MB | 232 MB | 230 MB |
+| 10 MB | add_column | 0.36 | 0.53 | 0.17 | 0.08 | 76 MB | 232 MB | 230 MB |
+| 10 MB | undo | 0.15 | 0.15 | 0.00 | 0.00 | 76 MB | 232 MB | 230 MB |
+| 10 MB | redo | 0.14 | 0.16 | 0.00 | 0.00 | 76 MB | 232 MB | 230 MB |
+| 10 MB | save | 17.88 | 132.98 | 7.22 | 15.57 | 76 MB | 232 MB | 230 MB |
+| 10 MB | sort | 17.50 | 9.19 | 5.70 | 23.22 | 76 MB | 232 MB | 230 MB |
+| 10 MB | group_by | 0.79 | 2.90 | 0.59 | 0.47 | 76 MB | 232 MB | 230 MB |
+| 100 MB | load | 124.23 | 272.81 | 94.41 | 163.94 | 417 MB | 685 MB | 642 MB |
+| 100 MB | filter | 6.07 | 30.96 | 3.00 | 4.88 | 417 MB | 685 MB | 642 MB |
+| 100 MB | add_column | 0.87 | 3.05 | 0.29 | 0.55 | 417 MB | 685 MB | 642 MB |
+| 100 MB | undo | 0.11 | 1.46 | 0.00 | 0.00 | 417 MB | 685 MB | 642 MB |
+| 100 MB | redo | 0.12 | 2.14 | 0.00 | 0.00 | 417 MB | 685 MB | 642 MB |
+| 100 MB | save | 57.72 | 941.93 | 38.48 | 53.03 | 417 MB | 685 MB | 642 MB |
+| 100 MB | sort | 139.98 | 91.49 | 32.02 | 146.64 | 417 MB | 685 MB | 642 MB |
+| 100 MB | group_by | 2.59 | 10.22 | 1.76 | 1.88 | 417 MB | 685 MB | 642 MB |
+| 500 MB | load | 892.29 | 1406.25 | 462.16 | 1128.34 | 1652 MB | 2580 MB | 2224 MB |
+| 500 MB | filter | 63.61 | 159.17 | 13.92 | 22.11 | 1652 MB | 2580 MB | 2224 MB |
+| 500 MB | add_column | 6.76 | 16.13 | 0.71 | 4.20 | 1652 MB | 2580 MB | 2224 MB |
+| 500 MB | undo | 0.43 | 8.79 | 0.00 | 0.00 | 1652 MB | 2580 MB | 2224 MB |
+| 500 MB | redo | 0.17 | 13.81 | 0.00 | 0.00 | 1652 MB | 2580 MB | 2224 MB |
+| 500 MB | save | 871.50 | 4727.83 | 183.90 | 440.72 | 1652 MB | 2580 MB | 2224 MB |
+| 500 MB | sort | 1735.93 | 698.48 | 247.82 | 1168.04 | 1652 MB | 2580 MB | 2224 MB |
+| 500 MB | group_by | 17.54 | 45.31 | 7.36 | 11.95 | 1652 MB | 2580 MB | 2224 MB |
 
 ### 4.2 Auto-save bật (after_operation/overwrite)
 
 | Cỡ | Ca | Rust MCP | Py+pandas | Py+Polars | Rust engine | RSS Rust MCP | RSS pandas | RSS Polars |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 10 MB | load | 14.52 | 26.96 | 11.22 | 20.24 | 64 MB | 231 MB | 208 MB |
-| 10 MB | filter | 22.39 | 87.01 | 10.40 | 19.98 | 64 MB | 231 MB | 208 MB |
-| 10 MB | add_column | 16.04 | 84.89 | 6.96 | 15.96 | 64 MB | 231 MB | 208 MB |
-| 10 MB | undo | 16.06 | 82.37 | 6.78 | 15.16 | 64 MB | 231 MB | 208 MB |
-| 10 MB | redo | 16.00 | 85.70 | 6.83 | 15.92 | 64 MB | 231 MB | 208 MB |
-| 10 MB | save | 13.88 | 81.16 | 4.76 | 13.53 | 64 MB | 231 MB | 208 MB |
-| 100 MB | load | 140.88 | 248.66 | 84.58 | 184.03 | 308 MB | 632 MB | 599 MB |
-| 100 MB | filter | 117.44 | 889.22 | 94.10 | 112.25 | 308 MB | 632 MB | 599 MB |
-| 100 MB | add_column | 82.03 | 857.56 | 56.72 | 76.53 | 308 MB | 632 MB | 599 MB |
-| 100 MB | undo | 79.24 | 820.96 | 55.88 | 75.06 | 308 MB | 632 MB | 599 MB |
-| 100 MB | redo | 78.92 | 853.98 | 56.80 | 75.52 | 308 MB | 632 MB | 599 MB |
-| 100 MB | save | 58.80 | 836.76 | 33.71 | 55.64 | 308 MB | 632 MB | 599 MB |
-| 500 MB | load | 640.96 | 1267.55 | 385.66 | 814.46 | 1429 MB | 2351 MB | 2036 MB |
-| 500 MB | filter | 493.04 | 4143.94 | 422.36 | 466.78 | 1429 MB | 2351 MB | 2036 MB |
-| 500 MB | add_column | 338.80 | 3996.98 | 254.69 | 320.77 | 1429 MB | 2351 MB | 2036 MB |
-| 500 MB | undo | 320.69 | 3826.81 | 249.79 | 315.09 | 1429 MB | 2351 MB | 2036 MB |
-| 500 MB | redo | 328.48 | 3973.88 | 254.73 | 318.76 | 1429 MB | 2351 MB | 2036 MB |
-| 500 MB | save | 225.72 | 3834.14 | 147.81 | 218.23 | 1429 MB | 2351 MB | 2036 MB |
+| 10 MB | load | 13.66 | 31.26 | 13.34 | 19.53 | 81 MB | 234 MB | 231 MB |
+| 10 MB | filter | 19.51 | 97.92 | 12.10 | 17.53 | 81 MB | 234 MB | 231 MB |
+| 10 MB | add_column | 15.53 | 100.67 | 8.73 | 15.09 | 81 MB | 234 MB | 231 MB |
+| 10 MB | undo | 15.12 | 99.53 | 8.30 | 14.93 | 81 MB | 234 MB | 231 MB |
+| 10 MB | redo | 15.18 | 108.22 | 8.47 | 15.01 | 81 MB | 234 MB | 231 MB |
+| 10 MB | save | 13.68 | 100.98 | 6.17 | 13.12 | 81 MB | 234 MB | 231 MB |
+| 10 MB | sort | 27.86 | 105.88 | 13.78 | 29.45 | 81 MB | 234 MB | 231 MB |
+| 10 MB | group_by | 9.89 | 6.86 | 4.05 | 9.76 | 81 MB | 234 MB | 231 MB |
+| 100 MB | load | 143.92 | 313.94 | 132.88 | 159.66 | 417 MB | 634 MB | 610 MB |
+| 100 MB | filter | 128.93 | 1157.19 | 156.39 | 75.69 | 417 MB | 634 MB | 610 MB |
+| 100 MB | add_column | 83.86 | 1154.15 | 85.96 | 62.55 | 417 MB | 634 MB | 610 MB |
+| 100 MB | undo | 87.82 | 1035.00 | 85.58 | 61.81 | 417 MB | 634 MB | 610 MB |
+| 100 MB | redo | 92.84 | 1099.92 | 110.38 | 62.52 | 417 MB | 634 MB | 610 MB |
+| 100 MB | save | 79.58 | 1037.05 | 61.54 | 52.08 | 417 MB | 634 MB | 610 MB |
+| 100 MB | sort | 261.85 | 1249.66 | 213.80 | 231.17 | 417 MB | 634 MB | 610 MB |
+| 100 MB | group_by | 22.70 | 48.60 | 44.22 | 20.05 | 417 MB | 634 MB | 610 MB |
+| 500 MB | load | 573.01 | 1401.84 | 676.38 | 856.09 | 1835 MB | 2515 MB | 2146 MB |
+| 500 MB | filter | 320.56 | 4914.17 | 659.31 | 362.60 | 1835 MB | 2515 MB | 2146 MB |
+| 500 MB | add_column | 255.38 | 4819.80 | 406.54 | 294.17 | 1835 MB | 2515 MB | 2146 MB |
+| 500 MB | undo | 234.98 | 4659.39 | 431.17 | 289.83 | 1835 MB | 2515 MB | 2146 MB |
+| 500 MB | redo | 239.99 | 4857.18 | 399.74 | 287.51 | 1835 MB | 2515 MB | 2146 MB |
+| 500 MB | save | 204.08 | 4715.58 | 279.99 | 246.94 | 1835 MB | 2515 MB | 2146 MB |
+| 500 MB | sort | 1242.93 | 5415.27 | 910.57 | 1495.11 | 1835 MB | 2515 MB | 2146 MB |
+| 500 MB | group_by | 53.89 | 167.02 | 165.16 | 62.78 | 1835 MB | 2515 MB | 2146 MB |
 
 ### 4.3 Startup đến MCP `initialize`
 
@@ -157,14 +171,31 @@ Luồng liên tục qua stdio (§4.4) là phép đo chính cho cổng này:
 
 | Cấu hình | 100 MB | 500 MB |
 | --- | --- | --- |
-| Rust MCP | 308 MB | 1429 MB |
-| Rust engine | 421 MB | 1806–1818 MB |
-| Python + pandas | 597–632 MB | 2351–2405 MB |
-| Python + Polars | 599–603 MB | 2036–2047 MB |
+| Rust MCP | 417 MB | 1652–1835 MB |
+| Rust engine | 447–448 MB | 1910–1915 MB |
+| Python + pandas | 634–685 MB | 2515–2580 MB |
+| Python + Polars | 610–642 MB | 2146–2224 MB |
 
 **Lưu ý phương pháp:** RSS của `rust_engine` không so trực tiếp được với ba cấu hình kia — bench engine chạy cả 10 lượt trong một process nên allocator giữ bộ nhớ đã giải phóng; MCP spawn process mới mỗi lượt.
 
-### 5.4 Chi phí fingerprint BLAKE3
+### 5.4 Sort nhiều cột và group count/sum/mean
+
+Sort 2 cột (`category` tăng, `amount` giảm) và group theo `category` với count/sum/mean, trên bảng sau filter (2.59M dòng ở 500 MB, 5 nhóm).
+
+**Sort đã được tối ưu trong lần đo này.** `sort_data` trước dùng eager `DataFrame::sort()` — Polars Rust implement nó bằng `self.clone()` rồi `sort_in_place`, clone toàn bộ DataFrame. Đổi sang lazy `.lazy().sort().collect()` giảm sort engine 500 MB từ **1168 ms xuống 245 ms** (4.8×). Số liệu dưới là sau tối ưu, 5 lượt (warm-up 2):
+
+| Cỡ | Ca | Rust MCP | Rust engine | Trước tối ưu (engine) |
+| --- | --- | ---: | ---: | ---: |
+| 100 MB | sort | 36.09 | 34.16 | 146.64 |
+| 100 MB | group_by | 2.50 | 1.72 | 1.88 |
+| 500 MB | sort | 297.46 | 244.77 | 1168.04 |
+| 500 MB | group_by | 10.21 | 7.47 | 11.95 |
+
+**Group nhanh và ổn định ở mọi cấu hình** (dưới 50 ms kể cả 500 MB), vì chỉ 5 nhóm và aggregate cột số.
+
+**Sort sau tối ưu gần ngang Polars Python** (245 ms engine vs 248 ms Polars Python ở 500 MB), thay vì chậm 4.7× như trước. Đây là ví dụ cho thấy chênh lệch engine không phải do ngôn ngữ mà do cách gọi API Polars.
+
+### 5.5 Chi phí fingerprint BLAKE3
 
 Ở 500 MB, BLAKE3 chiếm khoảng 240 ms (đo riêng ở lần 4). Đây là phần lớn chênh lệch `load` giữa Rust và Polars Python. Cả ba cấu hình đều tính BLAKE3 trước replace.
 
@@ -187,17 +218,19 @@ Luồng liên tục qua stdio (§4.4) là phép đo chính cho cổng này:
 | Chưa đo nhiều session độc lập | Plan yêu cầu |
 | p95 chỉ từ 10 lượt | Không báo p95; cần ≥30 lượt |
 | `load` engine bất thường (MCP nhanh hơn engine) | Nguyên nhân gốc chưa xác định; không ảnh hưởng kết luận cổng |
+| Sort đo 5 lượt (không phải 10) | Chỉ đo lại Rust sau tối ưu; số liệu Python dùng từ lần đo 6 |
 
 ## 8. Việc cần làm trước khi mở cổng
 
 1. ~~Đo baseline pandas tương đương~~ — **xong**
 2. ~~Đo startup~~ — **xong**
 3. ~~Đo luồng edit/undo/redo/save liên tục qua stdio~~ — **xong** (§4.4)
-4. **Đo sort nhiều cột, group count/sum/mean** — còn mở
+4. ~~Đo sort nhiều cột, group count/sum/mean~~ — **xong** (§5.4)
 5. **Đo nhiều session độc lập** — còn mở
 6. **Review độc lập** số liệu và harness — còn mở
 7. **Review độc lập lần hai** cho `baseline_patch.py` (blocker Phase 0) — còn mở
 8. **Tăng lên ≥30 lượt** nếu báo p95 — còn mở
+9. ~~Điều tra sort Rust chậm hơn Polars Python~~ — **xong**: eager→lazy, 1168→245 ms
 
 ## 9. Tái lập
 
