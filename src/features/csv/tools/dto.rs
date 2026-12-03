@@ -207,6 +207,28 @@ pub struct UpdateColumnParams {
     pub replacement: Option<String>,
 }
 
+/// `restore_to_operation`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct RestoreParams {
+    pub session_id: String,
+    /// Target revision ID.
+    pub operation_id: String,
+}
+
+/// `export_history`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ExportHistoryParams {
+    pub session_id: String,
+    pub file_path: String,
+    /// `json` (default) or `csv`.
+    #[serde(default = "default_json")]
+    pub format: String,
+}
+
+fn default_json() -> String {
+    "json".to_string()
+}
+
 /// `configure_auto_save`.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ConfigureAutoSaveParams {

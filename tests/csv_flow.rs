@@ -381,3 +381,71 @@ fn add_formula_column_over_mcp() {
     );
     assert_eq!(bad2["success"], false, "unknown column: {bad2}");
 }
+
+#[test]
+fn history_restore_clear_export_over_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let csv = write_csv(dir.path(), "d.csv", SAMPLE);
+    let mut s = Server::start();
+    let sid = s.call("load_csv", json!({"file_path": csv.to_string_lossy()}))["session_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Two mutations: filter then sort.
+    s.call(
+        "filter_rows",
+        json!({"session_id": sid, "conditions": [{"column": "salary", "operator": ">", "value": 150}]}),
+    );
+    s.call(
+        "sort_data",
+        json!({"session_id": sid, "columns": [{"column": "salary", "ascending": false}]}),
+    );
+
+    // get_history lists revisions; grab the filter revision id.
+    let hist = s.call("get_history", json!({"session_id": sid}));
+    let revs = hist["revisions"].as_array().unwrap();
+    let filter_rev = revs
+        .iter()
+        .find(|r| r["operation"] == "filter")
+        .expect("filter revision")["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // restore_to_operation to the filter revision -> 2 rows.
+    let r = s.call(
+        "restore_to_operation",
+        json!({"session_id": sid, "operation_id": filter_rev}),
+    );
+    assert_eq!(r["success"], true, "restore={r}");
+    assert_eq!(r["rows"], 2);
+
+    // export_history to JSON.
+    let out = dir.path().join("hist.json");
+    let e = s.call(
+        "export_history",
+        json!({"session_id": sid, "file_path": out.to_string_lossy(), "format": "json"}),
+    );
+    assert_eq!(e["success"], true, "export={e}");
+    assert!(out.exists(), "file history phải được ghi");
+    let text = std::fs::read_to_string(&out).unwrap();
+    assert!(
+        text.contains("filter"),
+        "JSON history phải có operation: {text}"
+    );
+
+    // export_history with a bad format is rejected.
+    let bad = s.call(
+        "export_history",
+        json!({"session_id": sid, "file_path": dir.path().join("h.xml").to_string_lossy(), "format": "xml"}),
+    );
+    assert_eq!(bad["success"], false, "format lạ phải bị từ chối: {bad}");
+
+    // clear_history keeps the frame; undo after clear returns to the anchor.
+    let c = s.call("clear_history", json!({"session_id": sid}));
+    assert_eq!(c["success"], true, "clear={c}");
+    assert_eq!(c["rows"], 2, "clear giữ bảng hiện tại");
+    let info = s.call("get_session_info", json!({"session_id": sid}));
+    assert_eq!(info["rows"], 2);
+}

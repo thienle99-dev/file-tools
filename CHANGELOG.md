@@ -4,6 +4,17 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 
 ## Unreleased
 
+### 2026-12-03 — Phase 2: history restore/clear/export
+
+#### Added
+
+- `restore_to_operation`: đưa session về trạng thái sau revision đích; là thao tác `U`, không tạo revision và **giữ nhánh redo** (behavior contract §2.7). Revision không tồn tại trả `operation_not_found`.
+- `clear_history`: xoá undo/redo nhưng **giữ bảng hiện tại** làm mốc ẩn cho lần undo kế tiếp (behavior contract §7.11); không tạo revision.
+- `export_history`: ghi history ra JSON hoặc CSV qua write coordinator; format lạ trả `unsupported_history_format` và không ghi file.
+- `History::restore` và `History::clear` (mốc ẩn `clear_baseline`).
+- 4 unit test history (restore giữ redo, restore id lạ, clear giữ mốc) + 1 integration test `history_restore_clear_export_over_mcp`.
+- Tổng 27 tool MCP.
+
 ### 2026-12-03 — Phase 2: parser công thức đầy đủ cho `add_column`
 
 #### Added

@@ -826,6 +826,69 @@ impl CsvServer {
         }))
     }
 
+    /// Restore the session to a specific revision.
+    #[tool(description = "Restore the session to the state after a specific revision.")]
+    async fn restore_to_operation(
+        &self,
+        Parameters(p): Parameters<RestoreParams>,
+    ) -> Json<serde_json::Value> {
+        match self
+            .service
+            .restore_to_operation(&p.session_id, &p.operation_id)
+            .await
+        {
+            Ok(r) => Json(serde_json::json!({
+                "success": true,
+                "session_id": p.session_id,
+                "revision_id": r.revision_id,
+                "rows": r.rows,
+                "columns": r.columns,
+                "save": save_info(r.save),
+            })),
+            Err(e) => Json(err(e)),
+        }
+    }
+
+    /// Clear undo/redo while keeping the current frame.
+    #[tool(description = "Clear undo/redo history while keeping the current data.")]
+    async fn clear_history(
+        &self,
+        Parameters(p): Parameters<SessionIdParams>,
+    ) -> Json<serde_json::Value> {
+        match self.service.clear_history(&p.session_id).await {
+            Ok(r) => Json(serde_json::json!({
+                "success": true,
+                "session_id": p.session_id,
+                "revision_id": r.revision_id,
+                "rows": r.rows,
+                "columns": r.columns,
+            })),
+            Err(e) => Json(err(e)),
+        }
+    }
+
+    /// Export the session history to JSON or CSV.
+    #[tool(description = "Export the session history to a JSON or CSV file.")]
+    async fn export_history(
+        &self,
+        Parameters(p): Parameters<ExportHistoryParams>,
+    ) -> Json<serde_json::Value> {
+        let path = std::path::PathBuf::from(&p.file_path);
+        match self
+            .service
+            .export_history(&p.session_id, &path, &p.format)
+            .await
+        {
+            Ok(key) => Json(serde_json::json!({
+                "success": true,
+                "session_id": p.session_id,
+                "file_path": key.to_string_lossy(),
+                "format": p.format,
+            })),
+            Err(e) => Json(err(e)),
+        }
+    }
+
     /// Writes the frame to CSV.
     #[tool(description = "Save session data to a CSV file.")]
     async fn save_csv(&self, Parameters(p): Parameters<SaveCsvParams>) -> Json<serde_json::Value> {
@@ -1063,6 +1126,9 @@ mod tests {
             "undo",
             "redo",
             "get_history",
+            "restore_to_operation",
+            "clear_history",
+            "export_history",
             "save_csv",
             "configure_auto_save",
             "get_auto_save_status",

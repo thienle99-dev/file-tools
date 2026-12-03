@@ -122,6 +122,43 @@ impl History {
         self.revisions.get(self.current_index as usize)
     }
 
+    /// Restore the cursor to the revision with `id`. Returns the frame to restore
+    /// and the target revision ID, or `None` if no such revision is held.
+    ///
+    /// Restore is a `U` operation: it does not create a revision and does not cut
+    /// the redo branch (behavior contract §2.7).
+    pub fn restore(&mut self, id: &str) -> Option<Step> {
+        let idx = self.revisions.iter().position(|r| r.id == id)?;
+        self.current_index = idx as isize;
+        let target = &self.revisions[idx];
+        Some(Step {
+            operation: target.operation.clone(),
+            frame: target.frame.clone(),
+            revision_id: target.id.clone(),
+        })
+    }
+
+    /// Clear undo/redo while keeping the current frame as the hidden anchor for
+    /// the next edit (behavior contract §7.11). Returns the anchor frame, if any.
+    pub fn clear(&mut self) -> Option<Arc<DataFrame>> {
+        let anchor = self.current().map(|r| r.frame.clone());
+        self.revisions.clear();
+        self.current_index = -1;
+        if let Some(frame) = &anchor {
+            // Keep a hidden baseline revision so the first undo after clear returns
+            // to the pre-clear state.
+            self.seq += 1;
+            let id = format!("{}_{:06}", self.session_id, self.seq);
+            self.revisions.push(Revision {
+                id,
+                operation: "clear_baseline".to_string(),
+                frame: frame.clone(),
+            });
+            self.current_index = 0;
+        }
+        anchor
+    }
+
     /// Current revision ID.
     pub fn current_id(&self) -> Option<&str> {
         self.current().map(|r| r.id.as_str())
@@ -225,5 +262,40 @@ mod tests {
         let ids: Vec<String> = h.list(None).into_iter().map(|r| r.id).collect();
         let unique: std::collections::HashSet<_> = ids.iter().collect();
         assert_eq!(ids.len(), unique.len(), "ID phải duy nhất sau retention");
+    }
+
+    #[test]
+    fn restore_moves_cursor_without_cutting_redo() {
+        let mut h = History::new("s", 100);
+        h.push("load", frame(5));
+        let id2 = h.push("filter", frame(4));
+        h.push("sort", frame(3));
+        // Restore to the middle revision.
+        let step = h.restore(&id2).expect("restore");
+        assert_eq!(step.frame.height(), 4);
+        // Redo branch is preserved: can still redo to the sort revision.
+        assert!(h.can_redo(), "restore không được cắt nhánh redo");
+        let step = h.redo().expect("redo");
+        assert_eq!(step.frame.height(), 3);
+    }
+
+    #[test]
+    fn restore_unknown_id_returns_none() {
+        let mut h = History::new("s", 100);
+        h.push("load", frame(5));
+        assert!(h.restore("nope").is_none());
+    }
+
+    #[test]
+    fn clear_keeps_frame_as_anchor() {
+        let mut h = History::new("s", 100);
+        h.push("load", frame(5));
+        h.push("filter", frame(4));
+        let anchor = h.clear().expect("anchor");
+        assert_eq!(anchor.height(), 4, "clear giữ bảng hiện tại");
+        // The hidden baseline is the anchor; a new mutation then undo returns to it.
+        h.push("sort", frame(2));
+        let step = h.undo().expect("undo sau clear");
+        assert_eq!(step.frame.height(), 4, "undo sau clear về mốc ẩn");
     }
 }
