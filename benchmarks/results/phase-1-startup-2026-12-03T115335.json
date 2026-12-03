@@ -1,0 +1,56 @@
+{
+  "manifest": {
+    "command": "/opt/homebrew/opt/python@3.11/bin/python3.11 benchmarks/startup.py --runs 10",
+    "commit": "7ddcabce96552e73d6c600160ce56c39e12ae792",
+    "working_tree_dirty": true,
+    "binary_sha256": "775e219f86e411c047b82f638975559a807c6f863ea5e597a83d2525766ad777",
+    "fixture_sha256": {},
+    "python_executable": "/opt/homebrew/opt/python@3.11/bin/python3.11",
+    "python_version": "3.11.18",
+    "os": "Darwin 27.2.0",
+    "machine": "arm64",
+    "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13) (Homebrew)",
+    "cargo": "cargo 1.99.1 (5f94df478 2026-08-27) (Homebrew)"
+  },
+  "runs": 10,
+  "results": [
+    {
+      "config": "rust",
+      "runs": 10,
+      "median_ms": 6.4,
+      "min_ms": 6.05,
+      "max_ms": 8.01,
+      "samples_ms": [
+        6.41,
+        6.26,
+        6.05,
+        6.53,
+        7.63,
+        8.01,
+        6.41,
+        6.4,
+        6.19,
+        6.36
+      ]
+    },
+    {
+      "config": "python_pandas",
+      "runs": 10,
+      "median_ms": 785.55,
+      "min_ms": 765.6,
+      "max_ms": 904.05,
+      "samples_ms": [
+        809.45,
+        904.05,
+        787.11,
+        783.98,
+        782.78,
+        795.79,
+        775.29,
+        789.77,
+        765.6,
+        772.84
+      ]
+    }
+  ]
+}

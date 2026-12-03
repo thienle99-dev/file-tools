@@ -62,6 +62,14 @@ def count_csv_rows(path: Path) -> int:
         return sum(1 for _ in csv.reader(fh)) - 1  # trừ header
 
 
+def csv_header(path: Path) -> list[str]:
+    """Return the header row of a CSV file."""
+    import csv
+
+    with open(path, newline="", encoding="utf-8") as fh:
+        return next(csv.reader(fh))
+
+
 def git_commit() -> str:
     try:
         return subprocess.run(
@@ -286,6 +294,18 @@ def bench_rust_mcp(csv: Path, size_mb: float, runs: int, warmup: int, autosave: 
             timings["redo"] = (time.perf_counter() - t0) * 1000
             cols_after_redo = r["columns"]
 
+            # With auto-save on, the source file must have been overwritten with the
+            # current frame after each mutation. Snapshot it right after redo (before
+            # sort/group mutate the session and trigger further auto-saves) so we can
+            # verify auto-save actually wrote the expected content, not just succeeded.
+            autosave_ok = True
+            if autosave:
+                autosave_rows = count_csv_rows(work)
+                autosave_cols = len(csv_header(work))
+                autosave_ok = (
+                    autosave_rows == rows_filtered and autosave_cols == cols_after_redo
+                )
+
             out = Path(tempfile.gettempdir()) / f"bench_rust_out_{i}.csv"
             t0 = time.perf_counter()
             client.call("save_csv", {"session_id": sid, "file_path": str(out)})
@@ -330,6 +350,7 @@ def bench_rust_mcp(csv: Path, size_mb: float, runs: int, warmup: int, autosave: 
                 and saved_rows == rows_filtered
                 and rows_sorted == rows_filtered
                 and rows_grouped == 5
+                and autosave_ok
             )
         except (McpError, KeyError, OSError):
             valid = False

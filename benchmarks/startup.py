@@ -29,6 +29,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 BIN = ROOT / "target" / "release" / "file-tools"
 
+sys.path.insert(0, str(Path(__file__).parent))
+import provenance  # noqa: E402
+
 INITIALIZE = {
     "jsonrpc": "2.0",
     "id": 0,
@@ -85,6 +88,7 @@ def summarize(name: str, times: list[float]) -> dict:
         "median_ms": round(statistics.median(s), 2),
         "min_ms": round(s[0], 2),
         "max_ms": round(s[-1], 2),
+        "samples_ms": [round(t, 2) for t in times],
     }
 
 
@@ -100,8 +104,8 @@ def main() -> int:
     ap.add_argument("--out", default="benchmarks/results")
     args = ap.parse_args()
 
-    if args.runs < 10:
-        ap.error("--runs phải >= 10 để báo median")
+    if args.runs < 5:
+        ap.error("--runs phải >= 5 để báo median")
 
     pandas_source = args.pandas_source.resolve()
     pandas_python = args.pandas_python or str(pandas_source / ".venv" / "bin" / "python")
@@ -117,17 +121,21 @@ def main() -> int:
 
     if pandas_source.is_dir() and Path(pandas_python).is_file():
         env = os.environ.copy()
+        # Same PYTHONPATH as flow.py: patched pandas server needs the checkout,
+        # the benchmark python dir (baseline_patch) and .deps (blake3).
         env["PYTHONPATH"] = os.pathsep.join(
-            [str(pandas_source), env.get("PYTHONPATH", "")]
+            [str(pandas_source), str(ROOT / "benchmarks" / "python"),
+             str(ROOT / "benchmarks" / ".deps"), env.get("PYTHONPATH", "")]
         )
         env["CSV_EDITOR_CSV_HISTORY_DIR"] = str(
             Path(os.environ.get("TMPDIR", "/tmp")) / "csv_startup_history"
         )
+        # Measure the same functionally-equivalent (patched) baseline as flow.py,
+        # not the unpatched csv_editor.server.
         configs.append(
             (
                 "python_pandas",
-                [pandas_python, "-m", "csv_editor.server", "--transport", "stdio",
-                 "--log-level", "ERROR"],
+                [pandas_python, str(ROOT / "benchmarks" / "python" / "pandas_server.py")],
                 env,
             )
         )
@@ -155,7 +163,7 @@ def main() -> int:
     stamp = time.strftime("%Y-%m-%dT%H%M%S")
     out_file = out_dir / f"phase-1-startup-{stamp}.json"
     payload = {
-        "command": " ".join([sys.executable, *sys.argv]),
+        "manifest": provenance.manifest(),
         "runs": args.runs,
         "results": results,
     }

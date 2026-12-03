@@ -37,6 +37,9 @@ ROOT = Path(__file__).resolve().parents[1]
 BIN = ROOT / "target" / "release" / "file-tools"
 FILTER = [{"column": "amount", "operator": ">", "value": 5000}]
 
+sys.path.insert(0, str(Path(__file__).parent))
+import provenance  # noqa: E402
+
 
 class McpError(RuntimeError):
     pass
@@ -185,13 +188,19 @@ async def bench_shared(csv: Path, n: int, runs: int, warmup: int) -> dict:
         valid = True
         try:
             await client.startup()
-            # Load sequentially to separate load cost from the concurrent part.
-            sids = []
-            rows_by_session = []
-            for w in works:
-                load = await client.call("load_csv", {"file_path": str(w)})
-                sids.append(load["session_id"])
-                rows_by_session.append(load["rows"])
+            # Both modes measure the same workload: load → filter → add_column →
+            # undo → redo → save. Loads fire concurrently (asyncio.gather) so the
+            # shared mode does not pay N sequential loads while the processes mode
+            # pays N concurrent loads — otherwise load dominates and the comparison
+            # is unfair (audit H-3).
+            t0 = time.perf_counter()
+
+            async def load_one(w: Path) -> dict:
+                return await client.call("load_csv", {"file_path": str(w)})
+
+            loads = await asyncio.gather(*(load_one(w) for w in works))
+            sids = [ld["session_id"] for ld in loads]
+            rows_by_session = [ld["rows"] for ld in loads]
 
             async def one(k: int) -> dict:
                 sid = sids[k]
@@ -208,7 +217,6 @@ async def bench_shared(csv: Path, n: int, runs: int, warmup: int) -> dict:
                     "cols_redo": r["columns"],
                 }
 
-            t0 = time.perf_counter()
             results = await asyncio.gather(*(one(k) for k in range(n)))
             elapsed = (time.perf_counter() - t0) * 1000
             valid = all(check(r) for r in results)
@@ -278,6 +286,7 @@ def summarize(mode: str, n: int, size: float, data: dict) -> dict:
         "throughput_sessions_per_s": round(n / (med / 1000), 2) if med else 0.0,
         "peak_rss_mb": round(data["peak_rss_kb"] / 1024, 1),
         "invalid_runs": data["invalid_runs"],
+        "samples_ms": data["samples_ms"],
     }
 
 
@@ -308,7 +317,7 @@ async def main_async(args) -> int:
     stamp = time.strftime("%Y-%m-%dT%H%M%S")
     out_file = out_dir / f"phase-1-multisession-{stamp}.json"
     payload = {
-        "command": " ".join([sys.executable, *sys.argv]),
+        "manifest": provenance.manifest([csv]),
         "size_mb": args.size,
         "runs": args.runs,
         "warmup": args.warmup,

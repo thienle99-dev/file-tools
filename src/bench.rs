@@ -699,12 +699,18 @@ pub async fn run(
         } else {
             times[n / 2]
         };
-        let p95 = times[((0.95 * (n as f64 - 1.0)).round() as usize).min(n - 1)];
+        // A p95 from fewer than 30 observations is not decision-grade; leave it
+        // absent (null) instead of implying precision, matching the harness policy.
+        let p95 = if n >= 30 {
+            Some(times[((0.95 * (n as f64 - 1.0)).round() as usize).min(n - 1)])
+        } else {
+            None
+        };
         out.insert(
             case.to_string(),
             serde_json::json!({
                 "median_ms": (median * 100.0).round() / 100.0,
-                "p95_ms": (p95 * 100.0).round() / 100.0,
+                "p95_ms": p95.map(|v| (v * 100.0).round() / 100.0),
                 "min_ms": (times[0] * 100.0).round() / 100.0,
                 "max_ms": (times[n - 1] * 100.0).round() / 100.0,
                 "runs": n,

@@ -37,6 +37,9 @@ ROOT = Path(__file__).resolve().parents[1]
 BIN = ROOT / "target" / "release" / "file-tools"
 FILTER = [{"column": "amount", "operator": ">", "value": 5000}]
 
+sys.path.insert(0, str(Path(__file__).parent))
+import provenance  # noqa: E402
+
 
 class McpError(RuntimeError):
     pass
@@ -230,6 +233,7 @@ def summarize(name: str, size: float, autosave: bool, data: dict) -> dict:
         "min_ms": round(s[0], 2) if n else None,
         "max_ms": round(s[-1], 2) if n else None,
         "invalid_runs": data["invalid_runs"],
+        "samples_ms": data["samples_ms"],
     }
 
 
@@ -248,8 +252,8 @@ def main() -> int:
     ap.add_argument("--pandas-python", default="")
     args = ap.parse_args()
 
-    if args.runs < 10:
-        ap.error("--runs phải >= 10 để báo median")
+    if args.runs < 5:
+        ap.error("--runs phải >= 5 để báo median")
 
     pandas_source = args.pandas_source.resolve()
     pandas_python = args.pandas_python or str(pandas_source / ".venv" / "bin" / "python")
@@ -310,8 +314,9 @@ def main() -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y-%m-%dT%H%M%S")
     out_file = out_dir / f"phase-1-flow-{stamp}.json"
+    fixture_paths = [fixtures / f"fixture_{int(size)}mb.csv" for size in args.sizes]
     payload = {
-        "command": " ".join([sys.executable, *sys.argv]),
+        "manifest": provenance.manifest(fixture_paths),
         "runs": args.runs,
         "warmup": args.warmup,
         "sizes_mb": args.sizes,

@@ -1,0 +1,202 @@
+{
+  "manifest": {
+    "command": "/opt/homebrew/opt/python@3.11/bin/python3.11 benchmarks/flow.py --sizes 100 500 --runs 10 --warmup 3",
+    "commit": "7ddcabce96552e73d6c600160ce56c39e12ae792",
+    "working_tree_dirty": true,
+    "binary_sha256": "775e219f86e411c047b82f638975559a807c6f863ea5e597a83d2525766ad777",
+    "fixture_sha256": {
+      "fixture_100mb.csv": "d818447cd4e61b2fc6fd10eaff7b409bdf9e33363203676272287c890f569eed",
+      "fixture_500mb.csv": "bc4ad8dbc6f4dd40e1a6b7d9cfd3fffdf9d95863295299371923cddef5a8a1d6"
+    },
+    "python_executable": "/opt/homebrew/opt/python@3.11/bin/python3.11",
+    "python_version": "3.11.18",
+    "os": "Darwin 27.2.0",
+    "machine": "arm64",
+    "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13) (Homebrew)",
+    "cargo": "cargo 1.99.1 (5f94df478 2026-08-27) (Homebrew)"
+  },
+  "runs": 10,
+  "warmup": 3,
+  "sizes_mb": [
+    100.0,
+    500.0
+  ],
+  "results": [
+    {
+      "config": "rust",
+      "size_mb": 100.0,
+      "autosave": false,
+      "runs": 10,
+      "median_ms": 179.31,
+      "min_ms": 174.36,
+      "max_ms": 185.21,
+      "invalid_runs": 0,
+      "samples_ms": [
+        177.04,
+        174.36,
+        181.14,
+        175.79,
+        183.15,
+        175.45,
+        185.21,
+        181.68,
+        178.77,
+        179.86
+      ]
+    },
+    {
+      "config": "python_pandas",
+      "size_mb": 100.0,
+      "autosave": false,
+      "runs": 10,
+      "median_ms": 1306.93,
+      "min_ms": 1286.12,
+      "max_ms": 1446.71,
+      "invalid_runs": 0,
+      "samples_ms": [
+        1294.4,
+        1286.12,
+        1305.72,
+        1446.71,
+        1305.18,
+        1314.78,
+        1317.95,
+        1310.6,
+        1298.62,
+        1308.13
+      ]
+    },
+    {
+      "config": "rust",
+      "size_mb": 100.0,
+      "autosave": true,
+      "runs": 10,
+      "median_ms": 431.77,
+      "min_ms": 416.66,
+      "max_ms": 446.17,
+      "invalid_runs": 0,
+      "samples_ms": [
+        434.51,
+        430.54,
+        446.17,
+        433.67,
+        425.42,
+        431.11,
+        434.88,
+        416.66,
+        432.44,
+        421.98
+      ]
+    },
+    {
+      "config": "python_pandas",
+      "size_mb": 100.0,
+      "autosave": true,
+      "runs": 10,
+      "median_ms": 5022.6,
+      "min_ms": 4974.43,
+      "max_ms": 5159.33,
+      "invalid_runs": 0,
+      "samples_ms": [
+        4974.43,
+        4976.65,
+        5019.38,
+        5159.33,
+        4999.94,
+        5030.27,
+        4998.42,
+        5025.82,
+        5055.73,
+        5053.19
+      ]
+    },
+    {
+      "config": "rust",
+      "size_mb": 500.0,
+      "autosave": false,
+      "runs": 10,
+      "median_ms": 804.54,
+      "min_ms": 792.37,
+      "max_ms": 815.17,
+      "invalid_runs": 0,
+      "samples_ms": [
+        815.17,
+        799.68,
+        807.13,
+        805.43,
+        808.85,
+        805.7,
+        803.66,
+        798.79,
+        792.37,
+        799.34
+      ]
+    },
+    {
+      "config": "python_pandas",
+      "size_mb": 500.0,
+      "autosave": false,
+      "runs": 10,
+      "median_ms": 6650.67,
+      "min_ms": 6158.82,
+      "max_ms": 7178.96,
+      "invalid_runs": 0,
+      "samples_ms": [
+        6211.09,
+        6847.85,
+        7080.56,
+        6725.89,
+        6875.29,
+        6575.45,
+        6403.8,
+        6218.35,
+        6158.82,
+        7178.96
+      ]
+    },
+    {
+      "config": "rust",
+      "size_mb": 500.0,
+      "autosave": true,
+      "runs": 10,
+      "median_ms": 1859.38,
+      "min_ms": 1798.85,
+      "max_ms": 1934.39,
+      "invalid_runs": 0,
+      "samples_ms": [
+        1934.39,
+        1899.33,
+        1865.58,
+        1853.17,
+        1825.25,
+        1873.54,
+        1824.69,
+        1849.1,
+        1798.85,
+        1932.77
+      ]
+    },
+    {
+      "config": "python_pandas",
+      "size_mb": 500.0,
+      "autosave": true,
+      "runs": 10,
+      "median_ms": 25540.1,
+      "min_ms": 24673.16,
+      "max_ms": 26963.79,
+      "invalid_runs": 0,
+      "samples_ms": [
+        25120.41,
+        26963.79,
+        25527.14,
+        25553.06,
+        26843.87,
+        26646.8,
+        24722.29,
+        26572.06,
+        24673.16,
+        25487.78
+      ]
+    }
+  ]
+}

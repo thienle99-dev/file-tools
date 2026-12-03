@@ -1,6 +1,6 @@
 # Tài liệu File Tools
 
-Prototype CSV Editor bằng Rust + Polars đã chạy end-to-end qua MCP; benchmark Phase 1 đã đo workload load/filter/edit/history/save cho Rust MCP, Rust engine, Python + Polars và baseline pandas tương đương. Cổng Phase 1 vẫn đóng trong khi hoàn tất các workload còn thiếu và review độc lập.
+Prototype CSV Editor bằng Rust + Polars đã chạy end-to-end qua MCP; benchmark Phase 1 đã đo workload load/filter/edit/history/save cho Rust MCP, Rust engine, Python + Polars và baseline pandas tương đương. Lần đo 7 (2026-12-03) thay lần đo 6 sau review độc lập: cổng vs pandas đạt qua latency (86–93%); cổng vs Python + Polars đạt qua RSS ở 100 MB (34–37%) nhưng không đạt ở 500 MB (16%). Còn mở: review độc lập lần đo 7 và quyết định cổng 2 ở 500 MB.
 
 ## Tài liệu chính
 

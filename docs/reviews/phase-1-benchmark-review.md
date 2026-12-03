@@ -105,6 +105,21 @@ Artifact xác nhận **24/24 dòng `rust_engine` có `min == median == max == p9
 - Artifact tái lập được
 - Các metric dùng trong ngưỡng quyết định đã được đo đúng
 
+## Cập nhật — lần đo 7 (2026-12-03)
+
+Review độc lập lần đo 6 tìm thêm lỗi toàn vẹn dữ liệu (RSS-reduction lấy từ lần đo khác, sort "sau tối ưu" không có artifact, provenance tự mâu thuẫn, startup đo pandas chưa patch, nhiều session lệch workload). Lần đo 7 đã sửa và đo lại:
+
+| Lỗi | Trạng thái lần đo 7 |
+| --- | --- |
+| Provenance tự mâu thuẫn | **Đã sửa** — manifest và env cùng commit `7ddcabc`, cùng binary hash |
+| RSS-reduction lấy từ lần đo khác | **Đã sửa** — tính từ chính artifact lần đo 7 |
+| Sort "sau tối ưu" không có artifact | **Đã sửa** — artifact lần đo 7 có mẫu sort thật (500 MB engine 255.62 ms) |
+| Startup đo pandas chưa patch | **Đã sửa** — startup chạy `pandas_server.py` (đã patch) |
+| Nhiều session lệch workload | **Đã sửa** — cả hai mode gồm load, load song song |
+| Rust MCP chưa xác thực auto-save | **Đã sửa** — kiểm file nguồn sau redo khi auto-save bật |
+
+Kết quả lần đo 7: cổng vs pandas đạt qua latency (86–93%); cổng vs Python + Polars đạt qua RSS ở 100 MB (34–37%) nhưng **không đạt ở 500 MB** (16%). Xem [báo cáo performance](../benchmarks/phase-1-performance.md).
+
 ## Điều hướng
 
 [Mục lục](../README.md) · [Artifact đóng băng](../benchmarks/phase-1-frozen-artifact.md) · [Báo cáo performance](../benchmarks/phase-1-performance.md)

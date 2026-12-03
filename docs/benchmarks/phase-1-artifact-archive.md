@@ -20,6 +20,19 @@ Các file dưới đây đã tồn tại trước khi cập nhật harness ngày
 
 Artifact mới phải dùng tên duy nhất, chứa samples thô và manifest provenance. Thay đổi hoặc xóa artifact cần tạo artifact mới, không cập nhật file lịch sử.
 
+## Lần đo 7 (2026-12-03) — thay thế lần đo 6 sau review độc lập
+
+Lần đo 7 sửa các lỗi review lần đo 6: provenance nhất quán, RSS-reduction tính từ đúng artifact, sort sau tối ưu có artifact thật, startup đo pandas đã patch, nhiều session cùng workload. Dùng cho [báo cáo performance](phase-1-performance.md).
+
+| Artifact | SHA-256 | Trạng thái |
+| --- | --- | --- |
+| `benchmarks/results/phase-1-benchmark-2026-12-03T115325810463000.json` | `993a4e6e54cdc4c95c7e78661ab0a7d8dd92eae573754905598d0a78df7c1035` | **Lần đo 7** — 4 cấu hình, 10/100/500 MB, autosave bật/tắt, 10 samples + 3 warm-up; pandas exact validation đạt cả 6 block, 0 invalid run; sort sau tối ưu |
+| `benchmarks/results/phase-1-startup-2026-12-03T115335.json` | `a6ed69b3450d7bf68b248a610c6671a93c85be937baeeda6c0356f7b32275939` | Startup Rust vs pandas **đã patch** (qua `pandas_server.py`), có manifest + raw samples |
+| `benchmarks/results/phase-1-flow-2026-12-03T120531.json` | `0816b631dbb31f24f109d89248d684937edc575b33d689c3d6104e4e0f5c2edb` | Luồng edit/undo/redo/save liên tục qua stdio, có manifest + raw samples |
+| `benchmarks/results/phase-1-multisession-2026-12-03T120811.json` | `67afbf1609d57f470a65e2748b298023abcaa7779886c6fa5518a6d3b90dd32e` | Nhiều session, **cùng workload** (cả hai mode gồm load, load song song), có manifest + raw samples |
+
+Manifest lần đo 7 ghi Rust source commit `7ddcabce96552e73d6c600160ce56c39e12ae792`, binary SHA-256 `775e219f86e411c047b82f638975559a807c6f863ea5e597a83d2525766ad777`, pandas source commit `14cac519e00998ba5d8ec316539f32571355fc51`, pandas `3.1.0`, hash patch/worker và fixture. Manifest và env cùng commit và cùng binary hash (không còn mâu thuẫn như lần đo 6).
+
 ## Artifact bổ sung sau khi thêm baseline pandas
 
 | Artifact | SHA-256 | Trạng thái |

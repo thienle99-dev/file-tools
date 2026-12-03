@@ -1,6 +1,6 @@
 # Phase 1 — Prototype một luồng hoàn chỉnh
 
-Trạng thái: **luồng CSV prototype chạy end-to-end qua MCP; benchmark load/filter/add/undo/redo/save/sort/group đã đo cho Rust, Python + Polars và pandas tương đương ở 10/100/500 MB, kèm đo startup, luồng edit/undo/redo/save liên tục qua stdio và nhiều session độc lập. Cổng vs pandas đạt qua luồng liên tục (giảm 86–93% latency); vs Python + Polars đạt qua RSS. Chưa có công thức cột; server chưa scale theo session trong một process.**
+Trạng thái: **luồng CSV prototype chạy end-to-end qua MCP; benchmark load/filter/add/undo/redo/save/sort/group đã đo cho Rust, Python + Polars và pandas tương đương ở 10/100/500 MB, kèm đo startup, luồng edit/undo/redo/save liên tục qua stdio và nhiều session độc lập. Lần đo 7 (2026-12-03) thay lần đo 6 sau review độc lập: provenance nhất quán, RSS-reduction tính từ đúng artifact, sort sau tối ưu có artifact thật (500 MB engine 255.62 ms), startup đo pandas đã patch, nhiều session cùng workload. Cổng vs pandas đạt qua luồng liên tục (giảm 86–93% latency); vs Python + Polars đạt qua RSS ở 100 MB (34–37%) nhưng không đạt ở 500 MB (16%). Chưa có công thức cột; server chưa scale theo session trong một process.**
 Tham chiếu: [Plan tổng thể](../csv-rust-migration-plan.md) · [Cấu trúc project](../project-structure.md).
 
 ## Điều kiện bắt đầu

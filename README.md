@@ -80,15 +80,15 @@ There are **four** configurations, not two:
 
 | Operation | Autosave | Rust engine | Python + Polars |
 | --- | --- | ---: | ---: |
-| Load | Off | 772 | 484 |
-| Filter | Off | 12 | 14 |
-| Save | Off | 217 | 186 |
-| Filter | On | 318 | 483 |
-| Save | On | 210 | 179 |
+| Load | Off | 772 | 453 |
+| Filter | Off | 16 | 14 |
+| Save | Off | 207 | 178 |
+| Filter | On | 304 | 518 |
+| Save | On | 207 | 175 |
 
 Direct engine benchmark, excluding MCP overhead. `save` measures the full write path, including fingerprint and file sync.
 
-Artifact: [`phase-1-benchmark-2026-12-01T135150462512000.json`](benchmarks/results/phase-1-benchmark-2026-12-01T135150462512000.json)
+Artifact: [`phase-1-benchmark-2026-12-03T115325810463000.json`](benchmarks/results/phase-1-benchmark-2026-12-03T115325810463000.json)
 
 ### Four configurations, 100/500 MB
 
@@ -96,32 +96,32 @@ Artifact: [`phase-1-benchmark-2026-12-01T135150462512000.json`](benchmarks/resul
 
 | Size | Autosave | Rust MCP | Python + pandas | Python + Polars | Rust engine |
 | --- | --- | ---: | ---: | ---: | ---: |
-| 100 MB | Off | 332 | 1354 | 170 | 371 |
-| 100 MB | On | 902 | 7096 | 891 | 726 |
-| 500 MB | Off | 3588 | 7076 | 916 | 2775 |
-| 500 MB | On | 3125 | 30950 | 3929 | 3895 |
+| 100 MB | Off | 228 | 1396 | 168 | 254 |
+| 100 MB | On | 581 | 6405 | 548 | 573 |
+| 500 MB | Off | 1118 | 7128 | 916 | 1263 |
+| 500 MB | On | 2480 | 31758 | 2843 | 2715 |
 
 **Peak RSS** (MB):
 
 | Size | Autosave | Rust MCP | Python + pandas | Python + Polars | Rust engine |
 | --- | --- | ---: | ---: | ---: | ---: |
-| 100 MB | Off | 417 | 685 | 642 | 447 |
-| 100 MB | On | 417 | 634 | 610 | 448 |
-| 500 MB | Off | 1652 | 2580 | 2224 | 1910 |
-| 500 MB | On | 1835 | 2515 | 2146 | 1915 |
+| 100 MB | Off | 417 | 687 | 635 | 447 |
+| 100 MB | On | 417 | 686 | 661 | 448 |
+| 500 MB | Off | 1834 | 2517 | 2190 | 1910 |
+| 500 MB | On | 1835 | 2476 | 2190 | 1925 |
 
-> `rust_engine` RSS is not directly comparable to the other three: the engine bench runs all 10 iterations in a single process, so the allocator retains freed memory; MCP spawns a fresh process per iteration.
+> `rust_engine` RSS is not directly comparable to the other three: the engine bench runs all 10 iterations in a single process, so the allocator retains freed memory; MCP spawns a fresh process per iteration. Python (polars/pandas) also runs all 13 iterations in one process, so its RSS is a peak accumulated across runs — this tends to push Python RSS higher than Rust MCP.
 
 ### Sort and group (500 MB)
 
-Multi-column sort (`category` asc, `amount` desc) and group by `category` with count/sum/mean, on the filtered table (2.59M rows, 5 groups). Sort was optimized during this round: switching `sort_data` from eager `DataFrame::sort` (which clones the whole frame) to lazy cut engine sort from 1168 ms to 245 ms (4.8×). Numbers below are post-optimization, 5 runs:
+Multi-column sort (`category` asc, `amount` desc) and group by `category` with count/sum/mean, on the filtered table (2.59M rows, 5 groups). Sort was optimized: switching `sort_data` from eager `DataFrame::sort` (which clones the whole frame) to lazy cut engine sort from 1168 ms to 256 ms (4.6×). Numbers below are from the current artifact, 10 runs:
 
-| Operation | Rust MCP | Rust engine | Before optimization (engine) |
-| --- | ---: | ---: | ---: |
-| sort | 297 | 245 | 1168 |
-| group_by | 10 | 7 | 12 |
+| Operation | Rust MCP | Rust engine | Python + Polars | Before optimization (engine) |
+| --- | ---: | ---: | ---: | ---: |
+| sort | 272 | 256 | 261 | 1168 |
+| group_by | 11 | 8 | 11 | 12 |
 
-**Group is fast everywhere** (< 50 ms even at 500 MB). **Sort after optimization is on par with Polars Python** (245 ms engine vs 248 ms Polars Python at 500 MB) — the earlier 4.7× gap was an API-usage issue (eager clone), not a language difference.
+**Group is fast when autosave is off** (< 50 ms even at 500 MB; with autosave on it rises to 53–175 ms because each operation rewrites the whole file). **Sort after optimization is on par with Polars Python** (256 ms engine vs 261 ms Polars Python at 500 MB) — the earlier 4.7× gap was an API-usage issue (eager clone), not a language difference.
 
 ### Continuous edit/undo/redo/save flow over stdio
 
@@ -129,43 +129,45 @@ A single `load → filter → add_column → undo → redo → save` flow over M
 
 | Size | Autosave | Rust | Python + pandas | Latency reduction |
 | --- | --- | ---: | ---: | ---: |
-| 100 MB | Off | 191 | 1415 | **86.5%** |
-| 100 MB | On | 530 | 5482 | **90.3%** |
-| 500 MB | Off | 821 | 7419 | **88.9%** |
-| 500 MB | On | 1856 | 25406 | **92.7%** |
+| 100 MB | Off | 179 | 1307 | **86.3%** |
+| 100 MB | On | 432 | 5023 | **91.4%** |
+| 500 MB | Off | 805 | 6651 | **87.9%** |
+| 500 MB | On | 1859 | 25540 | **92.7%** |
 
 ### Startup to MCP `initialize`
 
 | Configuration | median | min | max |
 | --- | ---: | ---: | ---: |
-| Rust | 9.78 ms | 8.22 | 11.32 |
-| Python + pandas | 588.86 ms | 578.01 | 630.47 |
+| Rust | 6.40 ms | 6.05 | 8.01 |
+| Python + pandas (patched) | 785.55 ms | 765.60 | 904.05 |
 
 ### Multiple independent sessions (100 MB)
 
-Each session loads its own copy, then runs `filter → add_column → undo → redo → save`. `shared` = one process with N concurrent sessions; `processes` = N separate processes. 5 runs, 0 invalid:
+Each session loads its own copy, then runs `load → filter → add_column → undo → redo → save`. `shared` = one process with N concurrent sessions; `processes` = N separate processes. Both modes include load, and loads run concurrently. 5 runs, 0 invalid:
 
 | Mode | N | median | throughput | peak RSS |
 | --- | ---: | ---: | ---: | ---: |
-| shared | 1 | 68 ms | 14.7 sess/s | 330 MB |
-| shared | 2 | 103 ms | 19.5 sess/s | 631 MB |
-| shared | 4 | 215 ms | 18.6 sess/s | 1201 MB |
-| shared | 8 | 509 ms | 15.7 sess/s | 2310 MB |
-| processes | 1 | 193 ms | 5.2 sess/s | 330 MB |
-| processes | 8 | 927 ms | 8.6 sess/s | 2654 MB |
+| shared | 1 | 182 ms | 5.5 sess/s | 330 MB |
+| shared | 2 | 349 ms | 5.7 sess/s | 632 MB |
+| shared | 4 | 494 ms | 8.1 sess/s | 1229 MB |
+| shared | 8 | 1060 ms | 7.6 sess/s | 2347 MB |
+| processes | 1 | 188 ms | 5.3 sess/s | 330 MB |
+| processes | 2 | 241 ms | 8.3 sess/s | 659 MB |
+| processes | 4 | 456 ms | 8.8 sess/s | 1328 MB |
+| processes | 8 | 844 ms | 9.5 sess/s | 2645 MB |
 
-**The server scales only weakly with session count within one process:** `shared` throughput peaks at N=2 (19.5 sess/s) then falls back to ~15.7 at N=8, while wall-clock grows near-linearly. `CsvService::commit` holds the session's write lock while running the Polars transform directly in the async task (no `spawn_blocking`), and Polars uses its own thread pool, so N sessions compete for CPU. Improving this belongs to Phase 2.
+**At N=1 the two models are on par** (182 vs 188 ms), confirming the same workload. At larger N, `processes` scales better than `shared` (9.5 vs 7.6 sess/s at N=8): `shared` saturates around 8 sess/s because one process competes for CPU/allocator internally — `CsvService::commit` holds the session's write lock while running the Polars transform directly in the async task (no `spawn_blocking`), and Polars uses its own thread pool. `processes` gets OS-level parallelism. Improving this belongs to Phase 2.
 
 ### Phase 1 decision gate
 
 | Threshold | Requirement | Result |
 | --- | --- | --- |
-| vs equivalent pandas | Latency reduction ≥50% **or** RSS ≥40% in each 100/500 MB case, autosave on/off | ✅ continuous flow cuts latency 86–93%; RSS down 39–51% |
-| vs Python + Polars | Latency reduction **or** RSS ≥20% in ≥1 main 100/500 MB case | ✅ RSS down 30–49% |
+| vs equivalent pandas | Latency reduction ≥50% **or** RSS ≥40% in each 100/500 MB case, autosave on/off | ✅ continuous flow cuts latency 86–93%; RSS down 26–39% |
+| vs Python + Polars | Latency reduction **or** RSS ≥20% in ≥1 main 100/500 MB case | ✅ at 100 MB (RSS down 34–37%); ❌ at 500 MB (RSS down 16%) |
 
-**In short:** Rust clearly beats the pandas baseline on latency and RSS, and beats Python + Polars on RSS; it only loses to Polars on latency at the pure engine layer.
+**In short:** Rust clearly beats the pandas baseline on latency and RSS. Against Python + Polars it beats on RSS at 100 MB (34–37%) but not at 500 MB (16%); it only loses to Polars on latency at the pure engine layer.
 
-Still open: sort/group, multiple sessions, independent review. Details and limitations in the [performance report](docs/benchmarks/phase-1-performance.md).
+Details and limitations in the [performance report](docs/benchmarks/phase-1-performance.md).
 
 ## Reproducing the benchmark
 
@@ -183,6 +185,10 @@ PYTHONPATH=benchmarks/.deps python3.11 benchmarks/run.py \
 # Startup and continuous flow over stdio
 PYTHONPATH=benchmarks/.deps python3.11 benchmarks/startup.py --runs 10
 PYTHONPATH=benchmarks/.deps python3.11 benchmarks/flow.py --sizes 100 500 --runs 10 --warmup 3
+
+# Multiple independent sessions
+PYTHONPATH=benchmarks/.deps python3.11 benchmarks/multi_session.py \
+  --size 100 --sessions 1 2 4 8 --runs 5 --warmup 2
 ```
 
 Results depend on machine and cache state. Full artifacts (RSS, min/max, provenance) live in [`benchmarks/results/`](benchmarks/results/); the checksum ledger is in the [artifact archive](docs/benchmarks/phase-1-artifact-archive.md).
@@ -193,4 +199,4 @@ Results depend on machine and cache state. Full artifacts (RSS, min/max, provena
 cargo test --release
 ```
 
-54 unit tests + 7 auto-save integration tests + 8 CSV flow integration tests + 5 MCP transport integration tests.
+56 unit tests + 7 auto-save integration tests + 8 CSV flow integration tests + 5 MCP transport integration tests.

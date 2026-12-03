@@ -1,0 +1,174 @@
+{
+  "manifest": {
+    "command": "/opt/homebrew/opt/python@3.11/bin/python3.11 benchmarks/multi_session.py --size 100 --sessions 1 2 4 8 --runs 5 --warmup 2",
+    "commit": "7ddcabce96552e73d6c600160ce56c39e12ae792",
+    "working_tree_dirty": true,
+    "binary_sha256": "775e219f86e411c047b82f638975559a807c6f863ea5e597a83d2525766ad777",
+    "fixture_sha256": {
+      "fixture_100mb.csv": "d818447cd4e61b2fc6fd10eaff7b409bdf9e33363203676272287c890f569eed"
+    },
+    "python_executable": "/opt/homebrew/opt/python@3.11/bin/python3.11",
+    "python_version": "3.11.18",
+    "os": "Darwin 27.2.0",
+    "machine": "arm64",
+    "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13) (Homebrew)",
+    "cargo": "cargo 1.99.1 (5f94df478 2026-08-27) (Homebrew)"
+  },
+  "size_mb": 100.0,
+  "runs": 5,
+  "warmup": 2,
+  "results": [
+    {
+      "mode": "shared",
+      "sessions": 1,
+      "size_mb": 100.0,
+      "runs": 5,
+      "median_ms": 182.32,
+      "min_ms": 181.43,
+      "max_ms": 193.71,
+      "throughput_sessions_per_s": 5.48,
+      "peak_rss_mb": 330.1,
+      "invalid_runs": 0,
+      "samples_ms": [
+        182.32,
+        183.93,
+        181.43,
+        193.71,
+        181.87
+      ]
+    },
+    {
+      "mode": "shared",
+      "sessions": 2,
+      "size_mb": 100.0,
+      "runs": 5,
+      "median_ms": 348.56,
+      "min_ms": 253.5,
+      "max_ms": 688.24,
+      "throughput_sessions_per_s": 5.74,
+      "peak_rss_mb": 631.9,
+      "invalid_runs": 0,
+      "samples_ms": [
+        688.24,
+        653.75,
+        253.5,
+        283.37,
+        348.56
+      ]
+    },
+    {
+      "mode": "shared",
+      "sessions": 4,
+      "size_mb": 100.0,
+      "runs": 5,
+      "median_ms": 493.86,
+      "min_ms": 435.43,
+      "max_ms": 704.88,
+      "throughput_sessions_per_s": 8.1,
+      "peak_rss_mb": 1229.0,
+      "invalid_runs": 0,
+      "samples_ms": [
+        643.1,
+        442.38,
+        435.43,
+        493.86,
+        704.88
+      ]
+    },
+    {
+      "mode": "shared",
+      "sessions": 8,
+      "size_mb": 100.0,
+      "runs": 5,
+      "median_ms": 1059.65,
+      "min_ms": 871.58,
+      "max_ms": 1141.37,
+      "throughput_sessions_per_s": 7.55,
+      "peak_rss_mb": 2347.0,
+      "invalid_runs": 0,
+      "samples_ms": [
+        1141.37,
+        1139.12,
+        1059.65,
+        884.34,
+        871.58
+      ]
+    },
+    {
+      "mode": "processes",
+      "sessions": 1,
+      "size_mb": 100.0,
+      "runs": 5,
+      "median_ms": 188.33,
+      "min_ms": 183.83,
+      "max_ms": 194.1,
+      "throughput_sessions_per_s": 5.31,
+      "peak_rss_mb": 329.9,
+      "invalid_runs": 0,
+      "samples_ms": [
+        187.38,
+        183.83,
+        188.33,
+        190.58,
+        194.1
+      ]
+    },
+    {
+      "mode": "processes",
+      "sessions": 2,
+      "size_mb": 100.0,
+      "runs": 5,
+      "median_ms": 240.78,
+      "min_ms": 235.46,
+      "max_ms": 252.63,
+      "throughput_sessions_per_s": 8.31,
+      "peak_rss_mb": 659.4,
+      "invalid_runs": 0,
+      "samples_ms": [
+        235.46,
+        238.83,
+        245.46,
+        240.78,
+        252.63
+      ]
+    },
+    {
+      "mode": "processes",
+      "sessions": 4,
+      "size_mb": 100.0,
+      "runs": 5,
+      "median_ms": 456.18,
+      "min_ms": 446.89,
+      "max_ms": 483.0,
+      "throughput_sessions_per_s": 8.77,
+      "peak_rss_mb": 1328.2,
+      "invalid_runs": 0,
+      "samples_ms": [
+        446.89,
+        482.38,
+        456.18,
+        450.64,
+        483.0
+      ]
+    },
+    {
+      "mode": "processes",
+      "sessions": 8,
+      "size_mb": 100.0,
+      "runs": 5,
+      "median_ms": 843.68,
+      "min_ms": 831.79,
+      "max_ms": 883.61,
+      "throughput_sessions_per_s": 9.48,
+      "peak_rss_mb": 2645.1,
+      "invalid_runs": 0,
+      "samples_ms": [
+        860.98,
+        883.61,
+        831.79,
+        843.68,
+        836.96
+      ]
+    }
+  ]
+}
