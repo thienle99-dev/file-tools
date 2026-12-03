@@ -61,6 +61,12 @@ uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", features = ["serde"] }
 tempfile = "3"
 blake3 = { version = "1", features = ["rayon"] }
+# Phase 2: load CSV from URL. rustls avoids a native-TLS build chain.
+reqwest = { version = "0.12", default-features = false, features = [
+    "rustls-tls",
+    "stream",
+] }
+futures-util = "0.3"
 
 # Đọc peak RSS qua getrusage trong bench.
 [target.'cfg(unix)'.dependencies]

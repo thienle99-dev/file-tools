@@ -500,3 +500,37 @@ fn export_csv_formats_over_mcp() {
     assert_eq!(r["success"], false, "format lạ phải bị từ chối: {r}");
     assert!(!out_bad.exists(), "không được ghi file khi format lạ");
 }
+
+#[test]
+fn load_csv_from_url_over_mcp() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    // Serve one CSV response from a local TCP listener.
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let addr = listener.local_addr().unwrap();
+    let body = "name,dept,salary\nAn,Eng,100\nBinh,Eng,200\n";
+    let server = std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut buf = [0u8; 1024];
+            let _ = stream.read(&mut buf);
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/csv\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = stream.write_all(resp.as_bytes());
+        }
+    });
+
+    let url = format!("http://{addr}/data.csv");
+    let mut s = Server::start();
+    let r = s.call("load_csv_from_url", json!({"url": url}));
+    server.join().ok();
+
+    assert_eq!(r["success"], true, "load url={r}");
+    assert_eq!(r["rows"], 2);
+    assert_eq!(r["columns"], 3);
+    assert_eq!(r["source_url"], url);
+    assert_eq!(r["preview"].as_array().unwrap().len(), 2);
+}

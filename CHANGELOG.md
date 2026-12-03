@@ -4,6 +4,20 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 
 ## Unreleased
 
+### 2026-12-03 — Phase 2: load CSV từ URL
+
+#### Added
+
+- `load_csv_from_url`: tải CSV qua `reqwest` (rustls-tls), trần byte kiểm theo **chunk thực nhận** nên response không có `Content-Length` vẫn bị chặn (behavior contract §7.7). Nạp xong mới ghi session; bỏ đích overwrite cũ (contract §7.10). Session ID không tồn tại trả lỗi, không tự tạo.
+- `fetch_url_text`: helper streaming với timeout 60s và trần `CSV_MAX_FILE_SIZE`.
+- Thêm dependency `reqwest` (rustls-tls, stream) và `futures-util` theo [technical stack](../docs/technical-stack.md).
+- 1 integration test `load_csv_from_url_over_mcp` (server TCP cục bộ, không phụ thuộc mạng ngoài).
+- Tổng 29 tool MCP.
+
+#### Ghi chú
+
+- Còn lại của IO: export `excel`/`parquet`/`html`/`markdown`, encoding utf-16/BOM.
+
 ### 2026-12-03 — Phase 2: export CSV/TSV/JSON
 
 #### Added

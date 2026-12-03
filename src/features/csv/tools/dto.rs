@@ -41,6 +41,19 @@ pub struct LoadContentParams {
     pub has_header: bool,
 }
 
+/// `load_csv_from_url`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct LoadUrlParams {
+    /// URL of the CSV to download.
+    pub url: String,
+    /// Delimiter. Defaults to comma.
+    #[serde(default)]
+    pub delimiter: Option<String>,
+    /// Target session.
+    #[serde(default)]
+    pub session_id: Option<String>,
+}
+
 fn default_true() -> bool {
     true
 }

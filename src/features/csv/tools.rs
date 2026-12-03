@@ -109,6 +109,43 @@ fn read_csv_content(
         .map_err(|e| ServiceError::Engine(e.to_string()))
 }
 
+/// Fetch a URL body as text, enforcing a byte ceiling while streaming.
+///
+/// The ceiling is checked against bytes actually received, so a response without
+/// `Content-Length` is still bounded (behavior contract §7.7 / plan §5).
+async fn fetch_url_text(url: &str, max_bytes: u64) -> Result<String, ServiceError> {
+    use futures_util::StreamExt;
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(60))
+        .build()
+        .map_err(|e| ServiceError::Engine(format!("http_client: {e}")))?;
+    let resp = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| ServiceError::Engine(format!("http_request: {e}")))?;
+    if !resp.status().is_success() {
+        return Err(ServiceError::Engine(format!(
+            "http_status: {}",
+            resp.status()
+        )));
+    }
+
+    let mut body = Vec::new();
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| ServiceError::Engine(format!("http_body: {e}")))?;
+        if body.len() as u64 + chunk.len() as u64 > max_bytes {
+            return Err(ServiceError::Engine(format!(
+                "file_too_large: vượt trần {max_bytes} byte"
+            )));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    String::from_utf8(body).map_err(|e| ServiceError::Engine(format!("utf8: {e}")))
+}
+
 #[tool_router]
 impl CsvServer {
     /// Creates a server with the effective config and a shared coordinator.
@@ -275,6 +312,59 @@ impl CsvServer {
                 columns: r.columns,
                 column_names,
                 preview,
+            })),
+            Err(e) => Json(err(e)),
+        }
+    }
+
+    /// Loads CSV from a URL.
+    #[tool(description = "Load CSV data from a URL.")]
+    async fn load_csv_from_url(
+        &self,
+        Parameters(p): Parameters<LoadUrlParams>,
+    ) -> Json<serde_json::Value> {
+        let delimiter = p.delimiter.unwrap_or_else(|| ",".to_string());
+
+        // A session ID that is given but does not exist must return an error.
+        let session_id = match p.session_id {
+            Some(id) => match self.sessions.get(&id).await {
+                Ok(_) => id,
+                Err(e) => return Json(err(ServiceError::Session(e))),
+            },
+            None => match self.sessions.create().await {
+                Ok(id) => id,
+                Err(e) => return Json(err(ServiceError::Session(e))),
+            },
+        };
+
+        // Fetch first (bounded by the size ceiling), then parse; only write into
+        // the session after both succeed.
+        let text = match fetch_url_text(&p.url, self.info.max_file_size_bytes).await {
+            Ok(t) => t,
+            Err(e) => return Json(err(e)),
+        };
+        let frame = match read_csv_content(&text, &delimiter, true) {
+            Ok(f) => f,
+            Err(e) => return Json(err(e)),
+        };
+        let column_names: Vec<String> = frame
+            .get_column_names()
+            .iter()
+            .map(|c| c.to_string())
+            .collect();
+        let preview = tf::preview(&frame, 5);
+
+        // Loading from a URL drops any previous overwrite target (contract §7.10).
+        match self.service.load(&session_id, frame, None).await {
+            Ok(r) => Json(serde_json::json!({
+                "success": true,
+                "session_id": session_id,
+                "revision_id": r.revision_id,
+                "rows": r.rows,
+                "columns": r.columns,
+                "column_names": column_names,
+                "source_url": p.url,
+                "preview": preview,
             })),
             Err(e) => Json(err(e)),
         }
@@ -1131,6 +1221,7 @@ mod tests {
             "get_server_info",
             "load_csv",
             "load_csv_from_content",
+            "load_csv_from_url",
             "get_session_info",
             "list_sessions",
             "close_session",
