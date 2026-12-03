@@ -489,7 +489,8 @@ impl CsvService {
         self.write_frame(path, &owner, &frame)
     }
 
-    /// Export the current frame to `path` in `format` (`csv`, `tsv`, `json`).
+    /// Export the current frame to `path` in `format` (`csv`, `tsv`, `json`,
+    /// `html`, `markdown`).
     ///
     /// `F` operation: writes through the shared write coordinator. An unsupported
     /// format is rejected before any file is touched.
@@ -506,7 +507,7 @@ impl CsvService {
 
         // Validate the format before acquiring the write.
         let fmt = format.to_ascii_lowercase();
-        if !matches!(fmt.as_str(), "csv" | "tsv" | "json") {
+        if !matches!(fmt.as_str(), "csv" | "tsv" | "json" | "html" | "markdown") {
             return Err(ServiceError::FormatMismatch(format.to_string()));
         }
 
@@ -514,6 +515,7 @@ impl CsvService {
             .coordinator
             .write_profiled(path, &owner, true, |file| {
                 use polars::prelude::SerWriter;
+                use std::io::Write;
                 let mut clone = (*frame).clone();
                 match fmt.as_str() {
                     "csv" => polars::prelude::CsvWriter::new(file)
@@ -529,6 +531,16 @@ impl CsvService {
                         .with_json_format(polars::prelude::JsonFormat::Json)
                         .finish(&mut clone)
                         .map_err(std::io::Error::other),
+                    "html" => {
+                        let text = render_html(&clone);
+                        file.write_all(text.as_bytes())
+                            .map_err(std::io::Error::other)
+                    }
+                    "markdown" => {
+                        let text = render_markdown(&clone);
+                        file.write_all(text.as_bytes())
+                            .map_err(std::io::Error::other)
+                    }
                     _ => unreachable!("format validated above"),
                 }
             })?;
@@ -644,6 +656,81 @@ impl CsvService {
     }
 }
 
+/// Escape a string for HTML text content.
+fn html_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// Render a cell as plain text (null → empty string).
+fn cell_text(col: &polars::prelude::Column, i: usize) -> String {
+    use polars::prelude::AnyValue;
+    match col.get(i).unwrap_or(AnyValue::Null) {
+        AnyValue::Null => String::new(),
+        v => format!("{v}"),
+    }
+}
+
+/// Render a frame as a standalone HTML table.
+fn render_html(df: &DataFrame) -> String {
+    let mut out = String::from(
+        "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>CSV export</title></head><body>\n<table border=\"1\">\n<thead><tr>",
+    );
+    for c in df.columns() {
+        out.push_str(&format!("<th>{}</th>", html_escape(c.name().as_str())));
+    }
+    out.push_str("</tr></thead>\n<tbody>\n");
+    for i in 0..df.height() {
+        out.push_str("<tr>");
+        for c in df.columns() {
+            out.push_str(&format!("<td>{}</td>", html_escape(&cell_text(c, i))));
+        }
+        out.push_str("</tr>\n");
+    }
+    out.push_str("</tbody>\n</table>\n</body></html>\n");
+    out
+}
+
+/// Escape a string for a Markdown table cell (pipes and newlines).
+fn md_escape(s: &str) -> String {
+    s.replace('|', "\\|").replace('\n', " ")
+}
+
+/// Render a frame as a GitHub-flavored Markdown table.
+fn render_markdown(df: &DataFrame) -> String {
+    let mut out = String::new();
+    // Header row.
+    out.push('|');
+    for c in df.columns() {
+        out.push_str(&format!(" {} |", md_escape(c.name().as_str())));
+    }
+    out.push('\n');
+    // Separator row.
+    out.push('|');
+    for _ in df.columns() {
+        out.push_str(" --- |");
+    }
+    out.push('\n');
+    // Body rows.
+    for i in 0..df.height() {
+        out.push('|');
+        for c in df.columns() {
+            out.push_str(&format!(" {} |", md_escape(&cell_text(c, i))));
+        }
+        out.push('\n');
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -733,5 +820,40 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("a"), "phải có header: {text}");
         assert!(text.contains('1') && text.contains('2'));
+    }
+
+    #[test]
+    fn render_html_escapes_and_tabulates() {
+        let df = df!("a" => [1i64, 2], "b" => ["<x>", "y"]).unwrap();
+        let html = render_html(&df);
+        assert!(html.contains("<table"), "phải có table");
+        assert!(html.contains("<th>a</th>") && html.contains("<th>b</th>"));
+        assert!(html.contains("&lt;x&gt;"), "phải escape HTML: {html}");
+    }
+
+    #[test]
+    fn render_markdown_has_header_and_separator() {
+        let df = df!("a" => [1i64, 2], "b" => ["x|y", "z"]).unwrap();
+        let md = render_markdown(&df);
+        let lines: Vec<&str> = md.lines().collect();
+        assert_eq!(lines[0], "| a | b |");
+        assert_eq!(lines[1], "| --- | --- |");
+        assert!(md.contains("x\\|y"), "phải escape pipe: {md}");
+    }
+
+    #[tokio::test]
+    async fn export_html_and_markdown_write_files() {
+        let (svc, _) = service();
+        let id = svc.sessions().create().await.unwrap();
+        svc.load(&id, frame(&[1, 2]), None).await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+
+        let html = dir.path().join("out.html");
+        svc.export(&id, &html, "html").await.unwrap();
+        assert!(std::fs::read_to_string(&html).unwrap().contains("<table"));
+
+        let md = dir.path().join("out.md");
+        svc.export(&id, &md, "markdown").await.unwrap();
+        assert!(std::fs::read_to_string(&md).unwrap().contains("| a |"));
     }
 }

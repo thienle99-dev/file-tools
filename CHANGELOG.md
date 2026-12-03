@@ -4,6 +4,18 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 
 ## Unreleased
 
+### 2026-12-03 — Phase 2: export HTML và Markdown
+
+#### Added
+
+- `export_csv` hỗ trợ thêm `html` và `markdown` (cùng `csv`/`tsv`/`json`). HTML escape `& < > "`; Markdown escape pipe và newline trong ô.
+- `render_html`/`render_markdown` + helper `html_escape`/`md_escape`/`cell_text` trong service.
+- 3 unit test render (HTML escape, Markdown header/separator/pipe) + 1 integration test `export_html_markdown_over_mcp`.
+
+#### Ghi chú
+
+- Còn lại của IO: export `excel`/`parquet`, encoding utf-16/BOM.
+
 ### 2026-12-03 — Phase 2: disable_auto_save và trigger_manual_save
 
 #### Added

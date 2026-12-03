@@ -564,3 +564,35 @@ fn disable_and_manual_save_over_mcp() {
     assert_eq!(d["enabled"], false);
     assert_eq!(d["mode"], "disabled");
 }
+
+#[test]
+fn export_html_markdown_over_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let csv = write_csv(dir.path(), "d.csv", SAMPLE);
+    let mut s = Server::start();
+    let sid = s.call("load_csv", json!({"file_path": csv.to_string_lossy()}))["session_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let out_html = dir.path().join("out.html");
+    let r = s.call(
+        "export_csv",
+        json!({"session_id": sid, "file_path": out_html.to_string_lossy(), "format": "html"}),
+    );
+    assert_eq!(r["success"], true, "html export={r}");
+    let html = std::fs::read_to_string(&out_html).unwrap();
+    assert!(
+        html.contains("<table") && html.contains("<th>name</th>"),
+        "html: {html}"
+    );
+
+    let out_md = dir.path().join("out.md");
+    let r = s.call(
+        "export_csv",
+        json!({"session_id": sid, "file_path": out_md.to_string_lossy(), "format": "markdown"}),
+    );
+    assert_eq!(r["success"], true, "markdown export={r}");
+    let md = std::fs::read_to_string(&out_md).unwrap();
+    assert!(md.contains("| name |"), "markdown header: {md}");
+}
