@@ -1,7 +1,8 @@
-//! Lập lịch auto-save theo chu kỳ.
+//! Periodic auto-save scheduling.
 //!
-//! Mỗi session có **tối đa một** timer. Reconfigure dừng timer cũ trước khi
-//! tạo timer mới. Sau disable hoặc close, timer cũ không phát sinh lượt ghi.
+//! Each session has **at most one** timer. Reconfigure stops the old timer
+//! before creating a new one. After disable or close, the old timer produces
+//! no further writes.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -9,7 +10,7 @@ use std::time::Duration;
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 
-/// Timer auto-save của một session.
+/// Auto-save timer of one session.
 #[derive(Debug, Default)]
 pub struct Scheduler {
     task: Mutex<Option<JoinHandle<()>>>,
@@ -20,10 +21,10 @@ impl Scheduler {
         Self::default()
     }
 
-    /// Khởi động timer. Dừng timer cũ trước nếu có.
+    /// Start the timer. Stops the old timer first if present.
     ///
-    /// `tick` được gọi mỗi `interval` và trả future. Nó phải tự kiểm tra
-    /// session còn mở.
+    /// `tick` is called every `interval` and returns a future. It must check
+    /// itself whether the session is still open.
     pub async fn start<F, Fut>(&self, interval: Duration, tick: F)
     where
         F: Fn() -> Fut + Send + 'static,
@@ -33,7 +34,7 @@ impl Scheduler {
         let handle = tokio::spawn(async move {
             let mut ticker = tokio::time::interval(interval);
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            // Bỏ tick đầu tiên để không lưu ngay khi vừa bật.
+            // Skip the first tick so it does not save right after being enabled.
             ticker.tick().await;
             loop {
                 ticker.tick().await;
@@ -45,7 +46,7 @@ impl Scheduler {
         *self.task.lock().await = Some(handle);
     }
 
-    /// Dừng timer và chờ task kết thúc.
+    /// Stop the timer and wait for the task to finish.
     pub async fn stop(&self) {
         let handle = self.task.lock().await.take();
         if let Some(h) = handle {
@@ -54,7 +55,7 @@ impl Scheduler {
         }
     }
 
-    /// Timer có đang chạy không.
+    /// Whether the timer is running.
     pub async fn is_running(&self) -> bool {
         self.task
             .lock()
@@ -64,9 +65,9 @@ impl Scheduler {
     }
 }
 
-/// Kết quả một tick: tiếp tục hay dừng.
+/// Result of one tick: continue or stop.
 pub mod futures_tick {
-    /// Tiếp tục hoặc dừng vòng lặp.
+    /// Continue or stop the loop.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum Tick {
         Continue,
@@ -80,7 +81,7 @@ pub mod futures_tick {
     }
 }
 
-/// Bọc scheduler trong `Arc` để chia sẻ giữa session và luồng đóng.
+/// Wrap the scheduler in `Arc` to share between the session and the close path.
 pub type SharedScheduler = Arc<Scheduler>;
 
 #[cfg(test)]
@@ -114,7 +115,7 @@ mod tests {
         })
         .await;
 
-        // Khởi động lại: timer cũ phải dừng.
+        // Restart: the old timer must stop.
         let c2 = counter.clone();
         s.start(Duration::from_millis(5), move || {
             let c = c2.clone();

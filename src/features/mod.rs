@@ -1,3 +1,3 @@
-//! Đăng ký feature. CSV được triển khai trước.
+//! Feature registration. CSV is implemented first.
 
 pub mod csv;

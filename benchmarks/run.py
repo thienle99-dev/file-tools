@@ -1,15 +1,15 @@
-"""Harness benchmark cho CSV MCP server (Phase 1, bản sửa sau review).
+"""Benchmark harness for the CSV MCP server (Phase 1, post-review revision).
 
-Sửa 7 lỗi phương pháp đã xác nhận trong `docs/reviews/phase-1-benchmark-review.md`:
+Fixes the 7 methodology bugs confirmed in `docs/reviews/phase-1-benchmark-review.md`:
 
-1. Peak RSS thật qua `os.wait4` (không dùng `ps` một lần).
-2. Provenance: ghi manifest kèm hash binary/fixture/commit; artifact version hoá.
-3. Validation: kiểm lỗi MCP, success, số dòng sau mỗi bước, bytes file sau save.
-4. So sánh cùng tầng: `rust_engine` vs `python_polars` là bảng chính; Rust MCP
-   báo riêng để thể hiện chi phí transport.
-5. Throughput: truyền số dòng thật.
-6. RSS cho `rust_engine`: lấy từ `getrusage` trong process bench.
-7. Samples thô: lưu từng lượt, tính thống kê từ đó.
+1. True peak RSS via `os.wait4` (not a one-shot `ps`).
+2. Provenance: write a manifest with binary/fixture/commit hashes; versioned artifacts.
+3. Validation: check MCP errors, success, row counts after each step, file bytes after save.
+4. Same-layer comparison: `rust_engine` vs `python_polars` is the main table; Rust MCP
+   is reported separately to show transport cost.
+5. Throughput: pass real row counts.
+6. RSS for `rust_engine`: taken from `getrusage` in the bench process.
+7. Raw samples: store each run, compute statistics from them.
 
 Chạy:
     PYTHONPATH=benchmarks/.deps <python> benchmarks/run.py --sizes 10 --runs 10
@@ -55,7 +55,7 @@ def sha256_file(path: Path) -> str:
 
 
 def count_csv_rows(path: Path) -> int:
-    """Đếm bản ghi CSV, xử lý field có newline/quote bên trong."""
+    """Count CSV records, handling fields with embedded newline/quote."""
     import csv
 
     with open(path, newline="", encoding="utf-8") as fh:
@@ -114,7 +114,7 @@ def summarize(
     rows: int,
     invalid: int,
 ) -> CaseResult:
-    """Tính thống kê từ samples thô. Không nhận giá trị đã tổng hợp sẵn."""
+    """Compute statistics from raw samples. Does not accept pre-aggregated values."""
     s = sorted(times)
     n = len(s)
     median = statistics.median(s)
@@ -209,7 +209,7 @@ class RustClient:
         return sc
 
     def close(self) -> int:
-        """Đóng process, trả peak RSS KB qua wait4."""
+        """Close the process, returning peak RSS KB via wait4."""
         try:
             self.proc.stdin.close()
         except OSError:
@@ -225,7 +225,7 @@ class RustClient:
 
 
 # ---------------------------------------------------------------------------
-# Đo Rust qua MCP
+# Measure Rust over MCP
 # ---------------------------------------------------------------------------
 
 
@@ -293,7 +293,7 @@ def bench_rust_mcp(csv: Path, size_mb: float, runs: int, warmup: int, autosave: 
             saved_rows = count_csv_rows(out)
             out.unlink(missing_ok=True)
 
-            # sort: nhiều cột (category tăng, amount giảm).
+            # sort: multiple columns (category ascending, amount descending).
             t0 = time.perf_counter()
             s = client.call(
                 "sort_data",
@@ -364,7 +364,7 @@ def bench_rust_mcp(csv: Path, size_mb: float, runs: int, warmup: int, autosave: 
 
 
 # ---------------------------------------------------------------------------
-# Đo Rust engine trực tiếp
+# Measure the Rust engine directly
 # ---------------------------------------------------------------------------
 
 
@@ -401,7 +401,7 @@ def bench_rust_engine(csv: Path, size_mb: float, runs: int, warmup: int, autosav
 
 
 # ---------------------------------------------------------------------------
-# Đo Python + Polars trong process riêng
+# Measure Python + Polars in a separate process
 # ---------------------------------------------------------------------------
 
 
@@ -424,8 +424,8 @@ def bench_python(csv: Path, size_mb: float, runs: int, warmup: int, autosave: bo
     if proc.returncode != 0:
         raise RuntimeError(f"bench python lỗi: {stderr[:400]}")
 
-    # `communicate()` đã reap process nên `wait4` không còn lấy được rusage.
-    # Worker tự báo peak RSS của chính nó qua `resource.getrusage`.
+    # `communicate()` already reaped the process, so `wait4` can no longer get rusage.
+    # The worker reports its own peak RSS via `resource.getrusage`.
     payload = json.loads(stdout.strip().splitlines()[-1])
     return {
         "samples_ms": payload["samples_ms"],
@@ -445,7 +445,7 @@ def bench_python_pandas(
     source: Path,
     interpreter: str,
 ) -> dict:
-    """Đo baseline pandas đã vá correctness trong process riêng."""
+    """Measure the correctness-patched pandas baseline in a separate process."""
     worker = Path(__file__).parent / "python" / "bench_worker_pandas.py"
     env = os.environ.copy()
     python_paths = [
@@ -479,7 +479,7 @@ def bench_python_pandas(
         except (IndexError, json.JSONDecodeError) as exc:
             raise RuntimeError(f"bench pandas output không hợp lệ: {stdout[-2000:]}") from exc
 
-    # Correctness chạy ở process riêng để bộ nhớ xác minh không làm phồng RSS.
+    # Correctness runs in a separate process so verification memory does not inflate RSS.
     verify_args = ["--verify-only"]
     if autosave:
         verify_args.append("--autosave")
@@ -538,7 +538,7 @@ def env_info() -> dict:
 
 
 def preflight(args) -> str | None:
-    """Trả thông báo lỗi nếu không đủ điều kiện đo."""
+    """Return an error message if the measurement preconditions are not met."""
     rust_configs = {"rust_engine", "rust"}
     if rust_configs.intersection(args.configs) and not BIN.exists():
         return f"Thiếu release binary: {BIN}\nChạy `cargo build --release` trước."

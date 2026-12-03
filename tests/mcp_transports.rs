@@ -1,10 +1,10 @@
-//! Integration test cho MCP transport stdio.
+//! Integration test for the MCP stdio transport.
 //!
-//! Chạy binary thật, giao tiếp qua stdin/stdout bằng JSON-RPC, và xác nhận:
-//! - `initialize` trả đúng `serverInfo` của project, không phải của rmcp.
-//! - `tools/list` liệt kê đúng tool đã đăng ký.
-//! - `tools/call` trả `structuredContent`.
-//! - stdout chỉ chứa dữ liệu protocol, log đi stderr.
+//! Runs the real binary, talks over stdin/stdout via JSON-RPC, and confirms:
+//! - `initialize` returns the project's own `serverInfo`, not rmcp's.
+//! - `tools/list` lists exactly the registered tools.
+//! - `tools/call` returns `structuredContent`.
+//! - stdout carries only protocol data, logs go to stderr.
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
@@ -12,7 +12,7 @@ use std::process::{Command, Stdio};
 use serde_json::{json, Value};
 
 fn bin_path() -> std::path::PathBuf {
-    // target/debug/file-tools, cùng thư mục với test binary.
+    // target/debug/file-tools, in the same directory as the test binary.
     let mut p = std::env::current_exe().expect("current_exe");
     p.pop(); // deps
     if p.ends_with("deps") {

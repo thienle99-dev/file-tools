@@ -1,12 +1,13 @@
-//! Tổng hợp đăng ký MCP từ các feature, chọn transport.
+//! Aggregates MCP registrations from features, selects transport.
 //!
-//! Không chứa nghiệp vụ CSV. Kiểm tra trùng tên tool trước khi chèn route.
+//! Contains no CSV business logic. Checks for duplicate tool names before
+//! inserting routes.
 
 use std::collections::HashSet;
 
 use crate::config::Config;
 
-/// Lỗi khởi động server.
+/// Server startup error.
 #[derive(Debug, thiserror::Error)]
 pub enum ServerError {
     #[error("tool trùng tên: {name} (feature {first} và {second})")]
@@ -17,16 +18,16 @@ pub enum ServerError {
     },
 }
 
-/// Đăng ký tool kèm tên feature sở hữu.
+/// Tool registration with the owning feature name.
 #[derive(Debug, Clone)]
 pub struct ToolRegistration {
     pub name: String,
     pub feature: String,
 }
 
-/// Kiểm tra trùng tên trước khi chèn vào router.
+/// Check for duplicate names before inserting into the router.
 ///
-/// Dừng khởi động nếu trùng, kèm tên hai feature.
+/// Stops startup on a duplicate, naming both features.
 pub fn check_unique(registrations: &[ToolRegistration]) -> Result<(), ServerError> {
     let mut seen: HashSet<&str> = HashSet::new();
     let mut owner: std::collections::HashMap<&str, &str> = std::collections::HashMap::new();
@@ -48,13 +49,13 @@ pub fn check_unique(registrations: &[ToolRegistration]) -> Result<(), ServerErro
     Ok(())
 }
 
-/// Thông tin server cho `health_check` và `get_server_info`.
+/// Server info for `health_check` and `get_server_info`.
 #[derive(Debug, Clone)]
 pub struct ServerInfo {
     pub name: &'static str,
     pub version: &'static str,
     pub max_file_size_mb: u64,
-    /// Trần byte thực tế, dùng để chặn input trước khi parse.
+    /// Actual byte limit, used to reject input before parsing.
     pub max_file_size_bytes: u64,
     pub session_timeout_minutes: u64,
     pub max_sessions: usize,

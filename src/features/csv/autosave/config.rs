@@ -1,53 +1,53 @@
-//! Cấu hình auto-save và chọn đích ghi.
+//! Auto-save configuration and write target selection.
 
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-/// Chế độ kích hoạt auto-save.
+/// Auto-save trigger mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AutoSaveMode {
-    /// Không tự lưu.
+    /// Do not auto-save.
     Disabled,
-    /// Lưu sau mỗi revision.
+    /// Save after each revision.
     AfterOperation,
-    /// Lưu theo chu kỳ.
+    /// Save periodically.
     Periodic,
-    /// Cả hai.
+    /// Both.
     Hybrid,
 }
 
-/// Chiến lược chọn đích.
+/// Target selection strategy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AutoSaveStrategy {
-    /// Ghi đè file nguồn của session. Phải bật tường minh.
+    /// Overwrite the session's source file. Must be enabled explicitly.
     Overwrite,
     /// `backup_dir/backup_<session>_<seq>.<ext>`.
     Backup,
     /// `backup_dir/version_<session>_v<NNNN>.<ext>`.
     Versioned,
-    /// Ghi vào `custom_path`.
+    /// Write to `custom_path`.
     Custom,
 }
 
-/// Cấu hình auto-save của một session.
+/// Auto-save configuration of one session.
 #[derive(Debug, Clone)]
 pub struct AutoSaveConfig {
     pub enabled: bool,
     pub mode: AutoSaveMode,
     pub strategy: AutoSaveStrategy,
-    /// Chu kỳ cho mode periodic/hybrid, tính bằng giây.
+    /// Interval for periodic/hybrid mode, in seconds.
     pub interval_seconds: u64,
-    /// Số bản backup/version giữ lại.
+    /// Number of backup/version files to keep.
     pub max_backups: usize,
     pub backup_dir: PathBuf,
     pub custom_path: Option<PathBuf>,
 }
 
 impl Default for AutoSaveConfig {
-    /// Mặc định **tắt** theo contract. Không bao giờ mặc định overwrite.
+    /// **Off** by default per contract. Never defaults to overwrite.
     fn default() -> Self {
         Self {
             enabled: false,
@@ -62,7 +62,7 @@ impl Default for AutoSaveConfig {
 }
 
 impl AutoSaveConfig {
-    /// Có lưu sau mỗi revision không.
+    /// Whether it saves after each revision.
     pub fn saves_after_operation(&self) -> bool {
         self.enabled
             && matches!(
@@ -71,15 +71,15 @@ impl AutoSaveConfig {
             )
     }
 
-    /// Có lưu theo chu kỳ không.
+    /// Whether it saves periodically.
     pub fn saves_periodically(&self) -> bool {
         self.enabled && matches!(self.mode, AutoSaveMode::Periodic | AutoSaveMode::Hybrid)
     }
 
-    /// Chọn đích ghi cho revision `seq`.
+    /// Select the write target for revision `seq`.
     ///
-    /// `source` là file nguồn của session, nếu có. Trả `None` khi không xác
-    /// định được đích (ví dụ overwrite nhưng session không có file nguồn).
+    /// `source` is the session's source file, if any. Returns `None` when the
+    /// target cannot be determined (e.g. overwrite but the session has no source file).
     pub fn target_for(&self, session_id: &str, source: Option<&Path>, seq: u64) -> Option<PathBuf> {
         match self.strategy {
             AutoSaveStrategy::Overwrite => source.map(Path::to_path_buf),

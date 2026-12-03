@@ -1,7 +1,8 @@
-//! Use case CSV: mutation → history → auto-save.
+//! CSV use case: mutation → history → auto-save.
 //!
-//! Mọi mutation đi qua `commit` để đảm bảo revision, history và auto-save
-//! nhất quán. Read và export cũng qua service để lấy revision nhất quán.
+//! Every mutation goes through `commit` to keep revision, history and
+//! auto-save consistent. Reads and exports also go through the service to get
+//! a consistent revision.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -15,7 +16,7 @@ use crate::shared::file_io::write_coordinator::{
     Fingerprint, OwnerId, WriteCoordinator, WriteTiming,
 };
 
-/// Lỗi service CSV.
+/// CSV service error.
 #[derive(Debug, thiserror::Error)]
 pub enum ServiceError {
     #[error(transparent)]
@@ -41,7 +42,7 @@ pub enum ServiceError {
 }
 
 impl ServiceError {
-    /// Mã lỗi ổn định cho phản hồi MCP.
+    /// Stable error code for MCP responses.
     pub fn code(&self) -> &'static str {
         match self {
             ServiceError::Session(SessionError::InvalidSession(_)) => {
@@ -61,17 +62,17 @@ impl ServiceError {
     }
 }
 
-/// Kết quả một mutation đã commit.
+/// Result of a committed mutation.
 #[derive(Debug, Clone)]
 pub struct CommitResult {
     pub revision_id: String,
     pub rows: usize,
     pub columns: usize,
-    /// Trạng thái lưu nếu auto-save bật.
+    /// Save status if auto-save is enabled.
     pub save: Option<SaveStatus>,
 }
 
-/// Trạng thái lưu sau mutation.
+/// Save status after a mutation.
 #[derive(Debug, Clone)]
 pub struct SaveStatus {
     pub success: bool,
@@ -108,7 +109,7 @@ impl CsvService {
         &self.sessions
     }
 
-    /// Nạp bảng vào session. Đây là revision gốc, không undo được.
+    /// Load a frame into the session. This is the root revision, not undoable.
     pub async fn load(
         &self,
         session_id: &str,
@@ -159,7 +160,7 @@ impl CsvService {
         session.state.file_path = file_path.as_ref().map(|p| p.to_string_lossy().to_string());
         let session_time = started.elapsed();
 
-        // Ghi nhận fingerprint file nguồn để phát hiện sửa ngoài.
+        // Record the source file fingerprint to detect external modification.
         let fingerprint_started = Instant::now();
         if let Some(path) = &file_path {
             if let Some(fingerprint) = known_fingerprint {
@@ -185,10 +186,10 @@ impl CsvService {
         ))
     }
 
-    /// Commit một mutation: cập nhật bảng, ghi revision, rồi auto-save.
+    /// Commit a mutation: update the frame, record the revision, then auto-save.
     ///
-    /// `apply` nhận bảng hiện tại và trả bảng mới. Nếu `apply` lỗi, bảng và
-    /// history giữ nguyên.
+    /// `apply` takes the current frame and returns a new frame. If `apply`
+    /// fails, the frame and history stay unchanged.
     pub async fn commit<F>(
         &self,
         session_id: &str,
@@ -219,7 +220,7 @@ impl CsvService {
             frame,
         });
 
-        // Auto-save chạy SAU khi revision đã commit.
+        // Auto-save runs AFTER the revision is committed.
         let save = self.autosave_after_commit(&mut session).await;
 
         Ok(CommitResult {
@@ -230,10 +231,10 @@ impl CsvService {
         })
     }
 
-    /// Lưu bảng hiện tại nếu auto-save bật cho chế độ after-operation.
+    /// Save the current frame if auto-save is enabled for after-operation mode.
     ///
-    /// Lỗi lưu không làm hỏng mutation đã commit; trả trạng thái để caller
-    /// báo revision dirty.
+    /// A save failure does not corrupt the committed mutation; it returns a
+    /// status so the caller can report the revision as dirty.
     async fn autosave_after_commit(&self, session: &mut Session) -> Option<SaveStatus> {
         if !session.state.autosave.saves_after_operation() {
             return None;
@@ -272,7 +273,7 @@ impl CsvService {
         }
     }
 
-    /// Ghi một bảng ra đích qua write coordinator.
+    /// Write a frame to the target via the write coordinator.
     fn write_frame(
         &self,
         target: &std::path::Path,
@@ -293,14 +294,14 @@ impl CsvService {
         Ok((key, timing))
     }
 
-    /// Đọc bảng hiện tại của session.
+    /// Read the session's current frame.
     pub async fn frame(&self, session_id: &str) -> Result<Arc<DataFrame>, ServiceError> {
         let handle = self.sessions.get(session_id).await?;
         let session = handle.read().await;
         session.frame().ok_or(ServiceError::EmptyDataFrame)
     }
 
-    /// Undo một bước.
+    /// Undo one step.
     pub async fn undo(&self, session_id: &str) -> Result<CommitResult, ServiceError> {
         let handle = self.sessions.get(session_id).await?;
         let lock = {
@@ -326,7 +327,7 @@ impl CsvService {
         })
     }
 
-    /// Redo một bước.
+    /// Redo one step.
     pub async fn redo(&self, session_id: &str) -> Result<CommitResult, ServiceError> {
         let handle = self.sessions.get(session_id).await?;
         let lock = {
@@ -352,9 +353,9 @@ impl CsvService {
         })
     }
 
-    /// Lưu theo chu kỳ cho mode periodic/hybrid.
+    /// Periodic save for periodic/hybrid mode.
     ///
-    /// Chỉ lưu khi có revision dirty hoặc bảng đã đổi kể từ lần lưu trước.
+    /// Only saves when there is a dirty revision or the frame changed since the last save.
     pub async fn periodic_save(
         &self,
         session_id: &str,
@@ -411,7 +412,7 @@ impl CsvService {
         Ok(Some(status))
     }
 
-    /// Ghi bảng hiện tại ra file qua write coordinator.
+    /// Write the current frame to a file via the write coordinator.
     pub async fn save(
         &self,
         session_id: &str,
@@ -422,7 +423,7 @@ impl CsvService {
             .map(|(path, _)| path)
     }
 
-    /// Lưu bảng hiện tại và trả breakdown de benchmark.
+    /// Save the current frame and return the breakdown for benchmarking.
     pub async fn save_with_timing(
         &self,
         session_id: &str,

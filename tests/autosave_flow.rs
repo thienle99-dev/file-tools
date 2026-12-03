@@ -1,8 +1,8 @@
-//! Integration test cho auto-save qua MCP stdio.
+//! Integration test for auto-save over MCP stdio.
 //!
-//! Xác nhận các hành vi then chốt theo contract: mặc định tắt, bật tường minh,
-//! ghi đúng revision, undo/redo cũng lưu, lỗi lưu không che mutation, và
-//! timer periodic dừng khi disable.
+//! Confirms the key contract behaviors: off by default, enabled explicitly,
+//! writes the right revision, undo/redo also save, a save failure does not hide
+//! the mutation, and the periodic timer stops on disable.
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -101,7 +101,7 @@ fn autosave_is_off_by_default() {
     let st = s.call("get_auto_save_status", json!({"session_id": sid}));
     assert_eq!(st["enabled"], false, "mặc định phải tắt: {st}");
 
-    // Mutation với auto-save tắt: file nguồn không đổi.
+    // Mutation with auto-save off: the source file does not change.
     s.call(
         "filter_rows",
         json!({"session_id": sid, "conditions": [{"column": "salary", "operator": ">", "value": 150}]}),
@@ -189,7 +189,7 @@ fn autosave_failure_reports_dirty_revision() {
     let dir = tempfile::tempdir().unwrap();
     let (_csv, mut s, sid) = setup(dir.path());
 
-    // Trỏ backup vào đường dẫn không tạo được (file thường đóng vai thư mục).
+    // Point backup at a path that cannot be created (a regular file standing in for a directory).
     let blocker = dir.path().join("blocker");
     std::fs::write(&blocker, "x").unwrap();
     s.call(
@@ -252,8 +252,8 @@ fn reconfigure_keeps_single_timer() {
         );
         assert_eq!(st["timer_running"], true, "st={st}");
     }
-    // Không có cách quan sát trực tiếp số timer qua MCP; test này xác nhận
-    // reconfigure không lỗi và timer vẫn chạy đúng một cách logic.
+    // There is no way to observe the timer count directly over MCP; this test
+    // confirms reconfigure does not error and the timer still runs logically.
     let st = s.call("get_auto_save_status", json!({"session_id": sid}));
     assert_eq!(st["timer_running"], true);
 }

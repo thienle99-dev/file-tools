@@ -1,8 +1,8 @@
-//! Auto-save: cấu hình, chọn đích và lập lịch.
+//! Auto-save: configuration, target selection and scheduling.
 //!
-//! Theo contract: session mới **mặc định tắt**. Auto-save chạy **sau** khi
-//! revision đã commit, gắn với `revision_id` cụ thể. Lỗi lưu không được che
-//! mutation đã commit.
+//! Per contract: new sessions are **off by default**. Auto-save runs **after**
+//! the revision is committed, tied to a specific `revision_id`. A save failure
+//! must not hide the committed mutation.
 
 pub mod config;
 pub mod scheduler;

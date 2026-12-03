@@ -1,25 +1,26 @@
-//! Lịch sử revision: undo/redo khôi phục đúng một thao tác.
+//! Revision history: undo/redo restores exactly one operation.
 //!
-//! Mô hình: `snapshots[i]` là trạng thái **sau** thao tác i. `current_index`
-//! trỏ tới thao tác hiện tại. Undo lùi một bước, redo tiến một bước. Mutation
-//! mới cắt nhánh redo. Đây là mô hình đã kiểm chứng ở baseline patch Phase 0.
+//! Model: `snapshots[i]` is the state **after** operation i. `current_index`
+//! points to the current operation. Undo steps back one, redo steps forward one.
+//! A new mutation cuts the redo branch. This is the model validated in the
+//! Phase 0 baseline patch.
 
 use std::sync::Arc;
 
 use polars::prelude::DataFrame;
 
-/// Một revision nhất quán.
+/// A consistent revision.
 #[derive(Debug, Clone)]
 pub struct Revision {
-    /// ID đơn điệu, không reset khi cắt nhánh redo hay retention.
+    /// Monotonic ID, not reset when cutting the redo branch or on retention.
     pub id: String,
-    /// Loại thao tác tạo revision.
+    /// Operation type that created the revision.
     pub operation: String,
-    /// Bảng sau thao tác.
+    /// Frame after the operation.
     pub frame: Arc<DataFrame>,
 }
 
-/// Lịch sử revision của một session.
+/// Revision history of one session.
 #[derive(Debug)]
 pub struct History {
     session_id: String,
@@ -29,14 +30,14 @@ pub struct History {
     current_index: isize,
 }
 
-/// Kết quả một bước undo/redo.
+/// Result of one undo/redo step.
 #[derive(Debug)]
 pub struct Step {
-    /// Revision vừa rời khỏi (undo) hoặc vừa tới (redo).
+    /// Revision just left (undo) or just reached (redo).
     pub operation: String,
-    /// Bảng cần khôi phục.
+    /// Frame to restore.
     pub frame: Arc<DataFrame>,
-    /// ID revision hiện tại sau bước này.
+    /// Current revision ID after this step.
     pub revision_id: String,
 }
 
@@ -51,9 +52,9 @@ impl History {
         }
     }
 
-    /// Ghi một revision mới sau thao tác thành công.
+    /// Record a new revision after a successful operation.
     ///
-    /// Cắt nhánh redo nếu đang ở giữa lịch sử, rồi áp retention.
+    /// Cuts the redo branch if in the middle of history, then applies retention.
     pub fn push(&mut self, operation: impl Into<String>, frame: Arc<DataFrame>) -> String {
         let keep = (self.current_index + 1).max(0) as usize;
         self.revisions.truncate(keep);
@@ -74,17 +75,17 @@ impl History {
         id
     }
 
-    /// Có thể undo không. Không undo được revision gốc (load).
+    /// Whether undo is possible. The root revision (load) cannot be undone.
     pub fn can_undo(&self) -> bool {
         self.current_index >= 1
     }
 
-    /// Có thể redo không.
+    /// Whether redo is possible.
     pub fn can_redo(&self) -> bool {
         (self.current_index as usize) + 1 < self.revisions.len()
     }
 
-    /// Lùi một bước. Trả `None` nếu không undo được.
+    /// Step back one. Returns `None` if undo is not possible.
     pub fn undo(&mut self) -> Option<Step> {
         if !self.can_undo() {
             return None;
@@ -99,7 +100,7 @@ impl History {
         })
     }
 
-    /// Tiến một bước. Trả `None` nếu không redo được.
+    /// Step forward one. Returns `None` if redo is not possible.
     pub fn redo(&mut self) -> Option<Step> {
         if !self.can_redo() {
             return None;
@@ -113,7 +114,7 @@ impl History {
         })
     }
 
-    /// Revision hiện tại.
+    /// Current revision.
     pub fn current(&self) -> Option<&Revision> {
         if self.current_index < 0 {
             return None;
@@ -121,12 +122,12 @@ impl History {
         self.revisions.get(self.current_index as usize)
     }
 
-    /// ID revision hiện tại.
+    /// Current revision ID.
     pub fn current_id(&self) -> Option<&str> {
         self.current().map(|r| r.id.as_str())
     }
 
-    /// Số revision đang giữ.
+    /// Number of revisions held.
     pub fn len(&self) -> usize {
         self.revisions.len()
     }
@@ -135,7 +136,7 @@ impl History {
         self.revisions.is_empty()
     }
 
-    /// Danh sách revision để hiển thị, mới nhất trước nếu `limit` giới hạn.
+    /// Revision list for display, newest first when `limit` is set.
     pub fn list(&self, limit: Option<usize>) -> Vec<RevisionView> {
         let start = match limit {
             Some(n) => self.revisions.len().saturating_sub(n),
@@ -154,7 +155,7 @@ impl History {
     }
 }
 
-/// Bản xem một revision cho output MCP.
+/// View of one revision for MCP output.
 #[derive(Debug, Clone, serde::Serialize, schemars::JsonSchema)]
 pub struct RevisionView {
     pub id: String,

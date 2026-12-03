@@ -1,18 +1,19 @@
-"""Đo luồng edit/undo/redo/save liên tục qua stdio (Phase 1, plan §4 workload 2).
+"""Measure the continuous edit/undo/redo/save flow over stdio (Phase 1, plan §4 workload 2).
 
-Khác `run.py` (đo từng thao tác riêng), script này đo **một luồng liên tục** qua
-MCP stdio:
+Unlike `run.py` (which measures each operation separately), this script measures
+**one continuous flow** over MCP stdio:
 
     load → filter → add_column → undo → redo → save
 
-và báo tổng thời gian luồng (wall-clock, gồm mọi round-trip transport), để áp
-ngưỡng cổng "luồng edit/undo/redo/save qua stdio" vs baseline pandas.
+and reports the total flow time (wall-clock, including every transport
+round-trip), to apply the "edit/undo/redo/save flow over stdio" gate vs the
+pandas baseline.
 
-Đo hai cấu hình có MCP server:
-- `rust`: binary Rust `file-tools --transport stdio`.
-- `python_pandas`: server pandas đã vá correctness qua `benchmarks/python/pandas_server.py`.
+Measures the two configurations that have an MCP server:
+- `rust`: the Rust binary `file-tools --transport stdio`.
+- `python_pandas`: the correctness-patched pandas server via `benchmarks/python/pandas_server.py`.
 
-Python + Polars không có MCP adapter trong Phase 1 nên không đo.
+Python + Polars has no MCP adapter in Phase 1, so it is not measured.
 
 Chạy:
     PYTHONPATH=benchmarks/.deps <python> benchmarks/flow.py \
@@ -42,7 +43,7 @@ class McpError(RuntimeError):
 
 
 class Client:
-    """Client MCP stdio tối giản, chờ từng phản hồi theo id."""
+    """Minimal MCP stdio client, waiting for each response by id."""
 
     def __init__(self, cmd: list[str], env: dict | None = None) -> None:
         self.proc = subprocess.Popen(
@@ -75,8 +76,8 @@ class Client:
         self.proc.stdin.flush()
 
     def _recv(self) -> dict:
-        # FastMCP gửi notifications/message (log) xen vào stdout; bỏ qua mọi
-        # message không phải phản hồi cho request (không có "id").
+        # FastMCP interleaves notifications/message (logs) into stdout; skip any
+        # message that is not a response to a request (no "id").
         while True:
             line = self.proc.stdout.readline()
             if not line:
@@ -129,11 +130,11 @@ def count_csv_rows(path: Path) -> int:
 
 
 def one_flow(client: Client, work: Path, out: Path, autosave: bool, config: str) -> tuple[float, dict]:
-    """Chạy một luồng liên tục, trả (tổng ms, số liệu validation).
+    """Run one continuous flow, returning (total ms, validation data).
 
-    Hai cấu hình trả schema khác nhau: Rust có `save_csv`/`rows`/`columns`;
-    pandas có `export_csv`/`data.rows_exported` và không trả số cột ở
-    `add_column`/`undo`/`redo`, nên đọc số cột qua `get_session_info`.
+    The two configurations return different schemas: Rust has `save_csv`/`rows`/`columns`;
+    pandas has `export_csv`/`data.rows_exported` and does not return the column count from
+    `add_column`/`undo`/`redo`, so the column count is read via `get_session_info`.
     """
     t0 = time.perf_counter()
 

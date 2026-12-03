@@ -1,10 +1,10 @@
-"""Kiểm chứng baseline patch đạt contract (Phase 0, điều kiện nghiệm thu).
+"""Verify the baseline patch meets the contract (Phase 0, acceptance condition).
 
-Chạy: `.venv/bin/python benchmarks/python/verify_patch.py` từ checkout Python,
-hoặc trỏ PYTHONPATH tới checkout. Script này KHÔNG sửa checkout gốc; mọi file
-ghi ra đều nằm trong thư mục tạm.
+Run: `.venv/bin/python benchmarks/python/verify_patch.py` from the Python checkout,
+or point PYTHONPATH at the checkout. This script does NOT modify the original
+checkout; every file it writes goes to a temp directory.
 
-Mỗi ca tương ứng fixture F-xx trong docs/contracts/behavior-contract.md §8.1.
+Each case corresponds to fixture F-xx in docs/contracts/behavior-contract.md §8.1.
 """
 
 from __future__ import annotations
@@ -89,8 +89,8 @@ async def main() -> int:
           f"6 filters -> {before} rows, undo -> {len(s.df)} (expect {before + 1})")
 
     # ---- F-06: undo qua ranh giới checkpoint (snapshot_interval cũ = 5) --
-    # 7 filter a>=i: i=0 không đổi dữ liệu, nên chỉ 6 revision thực sự đổi.
-    # Undo không vượt qua revision `load` (revision gốc).
+    # 7 filters a>=i: i=0 does not change the data, so only 6 revisions actually change.
+    # Undo does not go past the `load` revision (root revision).
     s = new_session(pd.DataFrame({"a": list(range(20))}))
     for i in range(7):
         await transformations.filter_rows(
@@ -139,7 +139,7 @@ async def main() -> int:
     check("F-10", n_after_export == 2 and len(s.df) == 4,
           f"history after export={n_after_export} (expect 2), undo rows={len(s.df)}")
 
-    # ---- F-11: mutation đầu tiên với auto-save tắt ---------------------
+    # ---- F-11: first mutation with auto-save off -----------------------
     tmp = tempfile.mkdtemp()
     src = os.path.join(tmp, "input.csv")
     pd.DataFrame({"a": [1, 2, 3]}).to_csv(src, index=False)
@@ -168,7 +168,7 @@ async def main() -> int:
     saved = pd.read_csv(src)
     check("F-13", saved["a"].tolist() == [1, 2, 3], f"after undo saved={saved['a'].tolist()}")
 
-    # ---- F-14: hai session cùng đích ghi -------------------------------
+    # ---- F-14: two sessions writing the same target --------------------
     tmp = tempfile.mkdtemp()
     target = os.path.join(tmp, "shared.csv")
     pd.DataFrame({"a": [1]}).to_csv(target, index=False)
@@ -182,7 +182,7 @@ async def main() -> int:
           and r2.get("code") == "file_conflict",
           f"s1={r1 and r1.get('success')}, s2={r2 and r2.get('code')}")
 
-    # ---- F-15: file bị sửa ngoài trước save ----------------------------
+    # ---- F-15: file modified externally before save --------------------
     tmp = tempfile.mkdtemp()
     target = os.path.join(tmp, "ext.csv")
     pd.DataFrame({"a": [1]}).to_csv(target, index=False)
@@ -195,7 +195,7 @@ async def main() -> int:
           and Path(target).read_text() == "a\n999\n",
           f"code={r and r.get('code')}, file preserved={Path(target).read_text() == 'a' + chr(10) + '999' + chr(10)}")
 
-    # ---- F-16: export một lần nhả quyền --------------------------------
+    # ---- F-16: one-off export releases ownership -----------------------
     tmp = tempfile.mkdtemp()
     s = new_session(pd.DataFrame({"a": [1, 2]}))
     out = os.path.join(tmp, "once.csv")
@@ -227,7 +227,7 @@ async def main() -> int:
     # Mở rộng: F-31…F-58
     # =====================================================================
 
-    # ---- F-56: filter sau drop null không mất dòng ---------------------
+    # ---- F-56: filter after drop null does not lose rows ---------------
     s = new_session(pd.DataFrame({"x": [None, 2, 3]}))
     await transformations.fill_missing_values(s.session_id, "drop")
     r = await transformations.filter_rows(
@@ -245,7 +245,7 @@ async def main() -> int:
     ok_bwd = r.get("success") and s.df["x"].tolist() == [1.0, 4.0, 4.0, 4.0]
     check("F-23", ok_fwd and ok_bwd, f"forward={ok_fwd}, backward={ok_bwd}")
 
-    # ---- F-42: ép bool theo bảng token --------------------------------
+    # ---- F-42: bool cast by token table --------------------------------
     s = new_session(pd.DataFrame({"b": ["false", "0", "true", ""]}))
     r = await transformations.change_column_type(s.session_id, "b", "bool")
     vals = s.df["b"].tolist() if r.get("success") else None
@@ -253,7 +253,7 @@ async def main() -> int:
           and vals[2] is True and pd.isna(vals[3]),
           f"bool cast={vals} (expect [False, False, True, NA])")
 
-    # ---- F-52: rename tạo tên trùng -----------------------------------
+    # ---- F-52: rename creates a duplicate name -------------------------
     s = new_session(pd.DataFrame({"a": [1], "b": [2]}))
     r = await transformations.rename_columns(s.session_id, {"a": "b"})
     check("F-52a", not r.get("success") and r.get("code") == "duplicate_column_names",
@@ -263,14 +263,14 @@ async def main() -> int:
     check("F-52b", r.get("success") and s.df.columns.tolist() == ["b", "a"],
           f"swap allowed={r.get('success')}, cols={s.df.columns.tolist()}")
 
-    # ---- F-39: quality trên bảng 0 dòng -------------------------------
+    # ---- F-39: quality on a 0-row frame -------------------------------
     s = new_session(pd.DataFrame({"x": [1, 2, 3]}))
     await transformations.filter_rows(s.session_id, [{"column": "x", "operator": ">", "value": 99}])
     r = await validation.check_data_quality(s.session_id)
     check("F-39", not r.get("success") and r.get("code") == "empty_dataframe",
           f"empty quality code={r.get('code')}")
 
-    # ---- F-40: quality với rule lạ ------------------------------------
+    # ---- F-40: quality with an unknown rule ----------------------------
     s = new_session(pd.DataFrame({"x": [1, 2, 3]}))
     r = await validation.check_data_quality(s.session_id, [{"type": "typo"}])
     check("F-40", not r.get("success") and r.get("code") == "unsupported_rule",
@@ -284,7 +284,7 @@ async def main() -> int:
     check("F-80", not r.get("success") and r.get("code") == "column_not_found",
           f"missing column code={r.get('code')}")
 
-    # ---- F-78: find_anomalies method lạ / sensitivity ngoài [0,1] -----
+    # ---- F-78: find_anomalies unknown method / sensitivity outside [0,1] ---
     s = new_session(pd.DataFrame({"x": [1, 2, 3]}))
     r = await validation.find_anomalies(s.session_id, methods=["typo"])
     ok_m = not r.get("success") and r.get("code") == "unsupported_method"
@@ -300,7 +300,7 @@ async def main() -> int:
     except Exception as exc:  # noqa: BLE001
         check("F-77", False, f"crash: {type(exc).__name__}: {exc}")
 
-    # ---- F-62: load với session ID không tồn tại ----------------------
+    # ---- F-62: load with a nonexistent session ID ----------------------
     tmp = tempfile.mkdtemp()
     src = os.path.join(tmp, "a.csv")
     pd.DataFrame({"a": [1]}).to_csv(src, index=False)
@@ -308,7 +308,7 @@ async def main() -> int:
     check("F-62", not r.get("success") and "invalid_session" in str(r.get("error")),
           f"invalid session error={str(r.get('error'))[:50]}")
 
-    # ---- F-63: load lỗi parse không chiếm quota -----------------------
+    # ---- F-63: parse failure does not consume quota --------------------
     tmp = tempfile.mkdtemp()
     empty = os.path.join(tmp, "empty.csv")
     Path(empty).write_text("")
@@ -318,7 +318,7 @@ async def main() -> int:
     check("F-63", not r.get("success") and after == before,
           f"parse failed={not r.get('success')}, sessions {before}->{after}")
 
-    # ---- F-55: preview tối đa 5 dòng ----------------------------------
+    # ---- F-55: preview limited to 5 rows -------------------------------
     tmp = tempfile.mkdtemp()
     big = os.path.join(tmp, "big.csv")
     pd.DataFrame({"a": range(100)}).to_csv(big, index=False)
@@ -327,7 +327,7 @@ async def main() -> int:
     check("F-55", preview_len == 5 and r["data"]["shape"][0] == 100,
           f"preview={preview_len} dòng, shape={r['data']['shape']} (expect 5, 100)")
 
-    # ---- F-57: nạp từ content bỏ đích overwrite cũ --------------------
+    # ---- F-57: load from content drops the old overwrite target --------
     tmp = tempfile.mkdtemp()
     src = os.path.join(tmp, "orig.csv")
     pd.DataFrame({"a": [1]}).to_csv(src, index=False)
@@ -348,7 +348,7 @@ async def main() -> int:
     check("F-58", first is not None and first is not second and first.cancelled(),
           f"old timer cancelled={first.cancelled() if first else None}")
 
-    # ---- F-71: hai export tự đặt tên trong cùng giây ------------------
+    # ---- F-71: two auto-named exports in the same second --------------
     s = new_session(pd.DataFrame({"a": [1, 2]}))
     r1 = await io_operations.export_csv(s.session_id, None, ExportFormat.CSV)
     r2 = await io_operations.export_csv(s.session_id, None, ExportFormat.CSV)
@@ -356,7 +356,7 @@ async def main() -> int:
     p2 = r2.get("data", {}).get("file_path")
     check("F-71", p1 and p2 and p1 != p2, f"distinct paths={p1 != p2}")
 
-    # ---- F-72: overwrite sai định dạng --------------------------------
+    # ---- F-72: overwrite with the wrong format -------------------------
     tmp = tempfile.mkdtemp()
     src = os.path.join(tmp, "src.csv")
     pd.DataFrame({"a": [1]}).to_csv(src, index=False)
@@ -368,7 +368,7 @@ async def main() -> int:
     check("F-72", r and not r.get("success") and Path(src).read_bytes() == before_bytes,
           f"rejected={r and not r.get('success')}, bytes preserved={Path(src).read_bytes() == before_bytes}")
 
-    # ---- F-73: backup cleanup không xoá file ngoài danh sách ----------
+    # ---- F-73: backup cleanup does not delete files outside the list ---
     tmp = tempfile.mkdtemp()
     s = new_session(pd.DataFrame({"a": [1]}))
     note = Path(tmp) / f"note_{s.session_id}.txt"
@@ -379,7 +379,7 @@ async def main() -> int:
         await s.trigger_auto_save_if_needed()
     check("F-73", note.exists(), f"note file preserved={note.exists()}")
 
-    # ---- F-74: export_history format lạ -------------------------------
+    # ---- F-74: export_history with an unknown format -------------------
     from src.csv_editor.tools import history_operations
 
     s = new_session(pd.DataFrame({"a": [1]}))
@@ -401,7 +401,7 @@ async def main() -> int:
     check("F-66", "get_correlation_matrix" in analysis and "get_value_counts" in analysis,
           f"data_analysis={analysis}")
 
-    # ---- F-76: resource data không phát Infinity ----------------------
+    # ---- F-76: resource data does not emit Infinity --------------------
     s = new_session(pd.DataFrame({"x": [1.0, float("inf"), float("-inf")]}))
     payload = await server_mod.get_csv_data(s.session_id)
     import json as _json
@@ -413,27 +413,27 @@ async def main() -> int:
         ok_json = False
     check("F-76", ok_json, f"strict JSON serializable={ok_json}")
 
-    # ---- F-75: resource data vượt trần --------------------------------
+    # ---- F-75: resource data exceeds the cap ---------------------------
     s = new_session(pd.DataFrame({"x": range(20_000)}))
     payload = await server_mod.get_csv_data(s.session_id)
     check("F-75", payload.get("error") == "resource_too_large",
           f"error={payload.get('error')}")
 
-    # ---- F-24: cast str giữ null là null ------------------------------
+    # ---- F-24: str cast keeps null as null ------------------------------
     s = new_session(pd.DataFrame({"c": ["x", None, "z"]}))
     r = await transformations.change_column_type(s.session_id, "c", "str")
     vals = s.df["c"].tolist() if r.get("success") else None
     check("F-24", r.get("success") and vals[0] == "x" and pd.isna(vals[1]) and vals[2] == "z",
           f"cast str={vals} (expect ['x', NA, 'z'], không phải 'nan')")
 
-    # ---- F-19/F-20/F-21: grammar công thức ----------------------------
+    # ---- F-19/F-20/F-21: formula grammar -------------------------------
     s = new_session(pd.DataFrame({"a": [1, 2], "b": [3, 4]}))
     r = await transformations.add_column(s.session_id, "c", formula="a + b")
     ok_supported = r.get("success") and s.df["c"].tolist() == [4, 6]
 
     s = new_session(pd.DataFrame({"a": [1, 2]}))
     r = await transformations.add_column(s.session_id, "c", formula="a.sum()")
-    # Contract: phải trả unknown_function. Hiện tại df.eval chạy được.
+    # Contract: must return unknown_function. Currently df.eval runs it.
     rejected_aggregate = not r.get("success")
 
     s = new_session(pd.DataFrame({"a": [1, 2]}))
@@ -446,10 +446,10 @@ async def main() -> int:
     check("F-20a", rejected_ifexp, f"IfExp rejected={rejected_ifexp}")
 
     # =====================================================================
-    # Fixture hồi quy cho review độc lập (R-01…R-10)
+    # Regression fixtures for the independent review (R-01…R-10)
     # =====================================================================
 
-    # ---- R-01: hai write đồng thời cùng owner được tuần tự hoá --------
+    # ---- R-01: two concurrent writes by the same owner are serialized ---
     tmp = tempfile.mkdtemp()
     target = os.path.join(tmp, "concurrent.csv")
     s = new_session(pd.DataFrame({"a": [0]}), target)
@@ -473,7 +473,7 @@ async def main() -> int:
     check("R-01", fp == actual_fp,
           f"final={final}, fingerprint khớp nội dung={fp == actual_fp}")
 
-    # ---- R-02: đóng session nhả quyền ghi -----------------------------
+    # ---- R-02: closing a session releases write ownership --------------
     tmp = tempfile.mkdtemp()
     target = os.path.join(tmp, "close.csv")
     pd.DataFrame({"a": [1]}).to_csv(target, index=False)
@@ -487,7 +487,7 @@ async def main() -> int:
     released = key not in baseline_patch.COORDINATOR._owners
     check("R-02", held and released, f"held={held}, released sau close={released}")
 
-    # ---- R-03: export vào đích của chính session không nhả quyền ------
+    # ---- R-03: export to the session's own target does not release ownership ---
     tmp = tempfile.mkdtemp()
     target = os.path.join(tmp, "own_target.csv")
     pd.DataFrame({"a": [1]}).to_csv(target, index=False)
@@ -502,14 +502,14 @@ async def main() -> int:
     check("R-03", before_export and after_export,
           f"giữ quyền sau export cùng đích={after_export}")
 
-    # ---- R-04: lỗi auto-save sau commit được báo ----------------------
+    # ---- R-04: auto-save failure after commit is reported --------------
     tmp = tempfile.mkdtemp()
     target = os.path.join(tmp, "failsave.csv")
     pd.DataFrame({"a": [1]}).to_csv(target, index=False)
     s = new_session(pd.DataFrame({"a": [1, 2, 3]}), target)
     await s.enable_auto_save({"enabled": True, "mode": "after_operation",
                               "strategy": "overwrite"})
-    # Gây conflict thật: owner khác acquire đích trước.
+    # Cause a real conflict: another owner acquires the target first.
     key = baseline_patch._path_key(target)
     await baseline_patch.COORDINATOR.acquire(target, "csv:other")
     r = await transformations.filter_rows(
@@ -521,7 +521,7 @@ async def main() -> int:
           and save.get("dirty") is True and save.get("revision_id"),
           f"mutation success={r.get('success')}, save={save}")
 
-    # ---- R-05: auto-save Excel tạo artifact đọc được ------------------
+    # ---- R-05: auto-save Excel produces a readable artifact ------------
     tmp = tempfile.mkdtemp()
     target = os.path.join(tmp, "book.xlsx")
     s = new_session(pd.DataFrame({"a": [1, 2]}), target)
@@ -537,7 +537,7 @@ async def main() -> int:
             ok_excel = False
     check("R-05", ok_excel, f"excel save={r and r.get('success')}, đọc lại={ok_excel}")
 
-    # ---- R-06: audit analytics có entry riêng, redo nguyên ------------
+    # ---- R-06: analytics audit has its own entry, redo intact ----------
     s = new_session(pd.DataFrame({"a": [1, 2, 3, 4]}))
     await transformations.filter_rows(s.session_id, [{"column": "a", "operator": ">", "value": 1}])
     await s.undo()
@@ -559,7 +559,7 @@ async def main() -> int:
     check("R-07", len(ids) == len(set(ids)),
           f"{len(ids)} ID, duy nhất={len(ids) == len(set(ids))}")
 
-    # ---- R-08: value_counts không va chạm null với literal ------------
+    # ---- R-08: value_counts does not collide null with a literal -------
     s = new_session(pd.DataFrame({"c": [None, "<null>", "NaN", "NaN"]}))
     r = await analytics.get_value_counts(s.session_id, "c")
     typed = r.get("value_counts_typed") or []
@@ -568,7 +568,7 @@ async def main() -> int:
           and ("string", "NaN") in kinds,
           f"buckets={sorted(kinds, key=str)}")
 
-    # ---- R-09: export helper không truyền format dùng CSV mặc định ----
+    # ---- R-09: export helper without a format uses CSV by default ------
     s = new_session(pd.DataFrame({"a": [1]}))
     tmp = tempfile.mkdtemp()
     out = os.path.join(tmp, "default.csv")
@@ -597,7 +597,7 @@ async def main() -> int:
     # Fixture hồi quy cho self-review (S-01…S-06)
     # =====================================================================
 
-    # ---- S-01: eviction nhả quyền ghi --------------------------------
+    # ---- S-01: eviction releases write ownership -----------------------
     tmp = tempfile.mkdtemp()
     target = os.path.join(tmp, "evict.csv")
     pd.DataFrame({"a": [1]}).to_csv(target, index=False)
@@ -614,7 +614,7 @@ async def main() -> int:
     released = key not in baseline_patch.COORDINATOR._owners
     check("S-01", held and released, f"held={held}, released sau eviction={released}")
 
-    # ---- S-02: clear_history giữ mốc và ẩn baseline ------------------
+    # ---- S-02: clear_history keeps the anchor and hides the baseline ---
     s = new_session(pd.DataFrame({"a": [1, 2, 3]}))
     await transformations.filter_rows(s.session_id, [{"column": "a", "operator": ">", "value": 1}])
     rows_before_clear = len(s.df)
@@ -625,7 +625,7 @@ async def main() -> int:
     check("S-02", hidden_ok and r.get("success") and len(s.df) == rows_before_clear,
           f"ẩn baseline={hidden_ok}, undo sau clear={r.get('success')}, rows={len(s.df)}")
 
-    # ---- S-03: undo báo save có revision_id --------------------------
+    # ---- S-03: undo reports save with revision_id ----------------------
     tmp = tempfile.mkdtemp()
     target = os.path.join(tmp, "undosave.csv")
     pd.DataFrame({"a": [1]}).to_csv(target, index=False)
@@ -638,7 +638,7 @@ async def main() -> int:
     check("S-03", save.get("success") is True and save.get("revision_id"),
           f"undo save={save}")
 
-    # ---- S-04: audit ID không xen dải operation ID -------------------
+    # ---- S-04: audit ID does not interleave with the operation ID range ---
     s = new_session(pd.DataFrame({"a": [1, 2, 3]}))
     await analytics.get_statistics(s.session_id)
     await transformations.filter_rows(s.session_id, [{"column": "a", "operator": ">", "value": 1}])
@@ -648,7 +648,7 @@ async def main() -> int:
           and all("_audit_" not in o for o in op_ids),
           f"audit={audit_ids}, ops={op_ids}")
 
-    # ---- S-05: key ổn định sau replace ngoài -------------------------
+    # ---- S-05: key stays stable after an external replace --------------
     tmp = tempfile.mkdtemp()
     t2 = os.path.join(tmp, "ino.csv")
     pd.DataFrame({"a": [1]}).to_csv(t2, index=False)
@@ -658,7 +658,7 @@ async def main() -> int:
     k2 = baseline_patch.COORDINATOR._key(t2)
     check("S-05", k1 == k2, f"key ổn định sau replace ngoài={k1 == k2}")
 
-    # ---- S-06: write_locks không tăng vô hạn -------------------------
+    # ---- S-06: write_locks does not grow unbounded ---------------------
     tmp = tempfile.mkdtemp()
     n0 = len(baseline_patch.COORDINATOR._write_locks)
     for i in range(30):
@@ -669,8 +669,8 @@ async def main() -> int:
     n1 = len(baseline_patch.COORDINATOR._write_locks)
     check("S-06", n1 - n0 <= 1, f"write_locks {n0} -> {n1} (không tăng theo số file)")
 
-    # ---- R-11: eviction dọn cả write_lock, không chỉ owner -----------
-    # Eviction trước đây chỉ pop _owners, bỏ sót _write_locks → rò rỉ lock.
+    # ---- R-11: eviction clears the write_lock too, not just the owner ---
+    # Eviction used to only pop _owners, missing _write_locks → leaked lock.
     tmp = tempfile.mkdtemp()
     target = os.path.join(tmp, "evict_lock.csv")
     pd.DataFrame({"a": [1]}).to_csv(target, index=False)
@@ -689,9 +689,9 @@ async def main() -> int:
     check("R-11", lock_before and owner_gone and lock_gone,
           f"lock trước={lock_before}, owner dọn={owner_gone}, lock dọn={lock_gone}")
 
-    # ---- R-12: session hết TTL được dọn khi tạo session mới (B-01) ----
-    # Trước đây _cleanup_expired chỉ đánh dấu, cleanup_marked_sessions không
-    # được gọi → session hết hạn vẫn chiếm quota và giữ owner ghi.
+    # ---- R-12: expired session is cleaned up when creating a new session (B-01) ---
+    # Previously _cleanup_expired only marked, cleanup_marked_sessions was never
+    # called → an expired session still held quota and write ownership.
     tmp = tempfile.mkdtemp()
     target = os.path.join(tmp, "ttl.csv")
     pd.DataFrame({"a": [1]}).to_csv(target, index=False)
@@ -703,7 +703,7 @@ async def main() -> int:
                                "strategy": "overwrite"})
     await s1.trigger_auto_save_if_needed()
     key = baseline_patch._path_key(target)
-    # Ép session hết hạn bằng cách lùi last_accessed quá TTL.
+    # Force the session to expire by moving last_accessed back past the TTL.
     from datetime import datetime, timedelta
 
     s1.last_accessed = datetime.utcnow() - timedelta(minutes=120)
@@ -714,8 +714,8 @@ async def main() -> int:
     check("R-12", ttl_gone and owner_gone,
           f"session hết TTL dọn={ttl_gone}, owner dọn={owner_gone}")
 
-    # ---- R-13: load_csv_from_content không trigger auto-save hai lần (B-02) ----
-    # Đếm số lần _save_callback được gọi khi load content với auto-save bật.
+    # ---- R-13: load_csv_from_content does not trigger auto-save twice (B-02) ---
+    # Count how many times _save_callback is called when loading content with auto-save on.
     tmp = tempfile.mkdtemp()
     target = os.path.join(tmp, "content.csv")
     pd.DataFrame({"a": [1]}).to_csv(target, index=False)
@@ -734,8 +734,8 @@ async def main() -> int:
     check("R-13", calls["n"] <= 1,
           f"auto-save gọi {calls['n']} lần khi load content (phải <= 1)")
 
-    # ---- R-14: đóng session khi save đang chạy (F-18) ------------------
-    # remove_session phải chờ write_lock của đích rồi mới nhả owner.
+    # ---- R-14: closing a session while a save is running (F-18) --------
+    # remove_session must wait for the target's write_lock before releasing the owner.
     tmp = tempfile.mkdtemp()
     target = os.path.join(tmp, "close_during_save.csv")
     pd.DataFrame({"a": [1]}).to_csv(target, index=False)
@@ -748,7 +748,7 @@ async def main() -> int:
 
     import asyncio as _aio
 
-    # Giữ write_lock thủ công để mô phỏng một write đang chạy.
+    # Hold the write_lock manually to simulate a running write.
     lock = baseline_patch.COORDINATOR._write_lock(key)
     await lock.acquire()
     close_task = _aio.create_task(m.remove_session(s1.session_id))
@@ -762,14 +762,14 @@ async def main() -> int:
           f"owner giữ trong lúc write={owner_held_during_write}, "
           f"close chờ lock={not close_done_early}, nhả sau={owner_released_after}")
 
-    # ---- R-15: huỷ request khi save đang chạy (F-17) -------------------
-    # Task bị huỷ tại await point sau acquire phải nhả owner, không rò quyền.
+    # ---- R-15: cancelling a request while a save is running (F-17) -----
+    # A task cancelled at an await point after acquire must release the owner, not leak it.
     tmp = tempfile.mkdtemp()
     target = os.path.join(tmp, "cancel_save.csv")
     pd.DataFrame({"a": [1]}).to_csv(target, index=False)
     key = baseline_patch._path_key(target)
     await baseline_patch.COORDINATOR.acquire(target, "csv:cancel")
-    # Giữ write_lock để write() dừng tại `async with lock`, mô phỏng save đang chạy.
+    # Hold the write_lock so write() stops at `async with lock`, simulating a running save.
     lock = baseline_patch.COORDINATOR._write_lock(key)
     await lock.acquire()
 

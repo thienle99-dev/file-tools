@@ -1,26 +1,26 @@
-//! DTO và schema cho tool CSV.
+//! DTOs and schemas for CSV tools.
 //!
-//! Mỗi nhóm tool có struct tham số riêng, sinh JSON Schema qua `schemars`.
+//! Each tool group has its own parameter struct, generating JSON Schema via `schemars`.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// Tham số rỗng.
+/// Empty parameters.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 pub struct EmptyParams {}
 
 /// `load_csv`.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct LoadCsvParams {
-    /// Đường dẫn file CSV.
+    /// CSV file path.
     pub file_path: String,
-    /// Encoding file. Mặc định utf-8.
+    /// File encoding. Defaults to utf-8.
     #[serde(default)]
     pub encoding: Option<String>,
-    /// Delimiter. Mặc định dấu phẩy.
+    /// Delimiter. Defaults to comma.
     #[serde(default)]
     pub delimiter: Option<String>,
-    /// Session đích. Bỏ trống để tạo session mới.
+    /// Target session. Leave empty to create a new session.
     #[serde(default)]
     pub session_id: Option<String>,
 }
@@ -28,15 +28,15 @@ pub struct LoadCsvParams {
 /// `load_csv_from_content`.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct LoadContentParams {
-    /// Nội dung CSV.
+    /// CSV content.
     pub content: String,
-    /// Delimiter. Mặc định dấu phẩy.
+    /// Delimiter. Defaults to comma.
     #[serde(default)]
     pub delimiter: Option<String>,
-    /// Session đích.
+    /// Target session.
     #[serde(default)]
     pub session_id: Option<String>,
-    /// Dòng đầu là header. Mặc định true.
+    /// First row is the header. Defaults to true.
     #[serde(default = "default_true")]
     pub has_header: bool,
 }
@@ -51,14 +51,14 @@ pub struct SessionIdParams {
     pub session_id: String,
 }
 
-/// Một điều kiện filter.
+/// One filter condition.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct FilterCondition {
     pub column: String,
     /// `==`, `!=`, `>`, `<`, `>=`, `<=`, `contains`, `starts_with`,
     /// `ends_with`, `in`, `not_in`, `is_null`, `not_null`.
     pub operator: String,
-    /// Giá trị so sánh. Bỏ trống cho `is_null`/`not_null`.
+    /// Comparison value. Leave empty for `is_null`/`not_null`.
     #[serde(default)]
     pub value: Option<serde_json::Value>,
 }
@@ -68,7 +68,7 @@ pub struct FilterCondition {
 pub struct FilterRowsParams {
     pub session_id: String,
     pub conditions: Vec<FilterCondition>,
-    /// `and` hoặc `or`. Mặc định `and`.
+    /// `and` or `or`. Defaults to `and`.
     #[serde(default = "default_and")]
     pub mode: String,
 }
@@ -77,7 +77,7 @@ fn default_and() -> String {
     "and".to_string()
 }
 
-/// Một cột sort.
+/// One sort column.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SortSpec {
     pub column: String,
@@ -97,7 +97,7 @@ pub struct SortDataParams {
 pub struct GroupByParams {
     pub session_id: String,
     pub group_by: Vec<String>,
-    /// Ánh xạ cột → hàm aggregate (`count`, `sum`, `mean`, `min`, `max`).
+    /// Column → aggregate function mapping (`count`, `sum`, `mean`, `min`, `max`).
     pub aggregations: std::collections::BTreeMap<String, String>,
 }
 
@@ -112,7 +112,7 @@ pub struct ColumnsParams {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct RenameColumnsParams {
     pub session_id: String,
-    /// Ánh xạ tên cũ → tên mới.
+    /// Old name → new name mapping.
     pub mapping: std::collections::BTreeMap<String, String>,
 }
 
@@ -121,10 +121,10 @@ pub struct RenameColumnsParams {
 pub struct AddColumnParams {
     pub session_id: String,
     pub name: String,
-    /// Giá trị hằng cho mọi dòng.
+    /// Constant value for every row.
     #[serde(default)]
     pub value: Option<serde_json::Value>,
-    /// Công thức theo grammar đóng.
+    /// Formula following the closed grammar.
     #[serde(default)]
     pub formula: Option<String>,
 }
@@ -133,7 +133,7 @@ pub struct AddColumnParams {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SaveCsvParams {
     pub session_id: String,
-    /// Đích ghi. Bỏ trống để ghi đè file nguồn của session.
+    /// Write target. Leave empty to overwrite the session's source file.
     #[serde(default)]
     pub file_path: Option<String>,
 }
@@ -142,7 +142,7 @@ pub struct SaveCsvParams {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ConfigureAutoSaveParams {
     pub session_id: String,
-    /// Bật hay tắt. Mặc định tắt cho session mới.
+    /// Enable or disable. Off by default for new sessions.
     pub enabled: bool,
     /// `disabled`, `after_operation`, `periodic`, `hybrid`.
     #[serde(default)]
@@ -150,21 +150,21 @@ pub struct ConfigureAutoSaveParams {
     /// `overwrite`, `backup`, `versioned`, `custom`.
     #[serde(default)]
     pub strategy: Option<String>,
-    /// Chu kỳ cho periodic/hybrid, tính bằng giây.
+    /// Interval for periodic/hybrid, in seconds.
     #[serde(default)]
     pub interval_seconds: Option<u64>,
-    /// Số bản backup/version giữ lại.
+    /// Number of backup/version files to keep.
     #[serde(default)]
     pub max_backups: Option<usize>,
-    /// Thư mục cho backup/versioned.
+    /// Directory for backup/versioned.
     #[serde(default)]
     pub backup_dir: Option<String>,
-    /// Đích cho strategy custom.
+    /// Target for the custom strategy.
     #[serde(default)]
     pub custom_path: Option<String>,
 }
 
-/// Kết quả `configure_auto_save` và `get_auto_save_status`.
+/// Result of `configure_auto_save` and `get_auto_save_status`.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct AutoSaveStatusResult {
     pub success: bool,
@@ -182,7 +182,7 @@ pub struct AutoSaveStatusResult {
     pub dirty_revision: Option<u64>,
 }
 
-/// Kết quả chung cho mutation.
+/// Common result for a mutation.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct MutationResult {
     pub success: bool,
@@ -194,7 +194,7 @@ pub struct MutationResult {
     pub save: Option<SaveInfo>,
 }
 
-/// Trạng thái lưu sau mutation.
+/// Save status after a mutation.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct SaveInfo {
     pub success: bool,
@@ -205,7 +205,7 @@ pub struct SaveInfo {
     pub code: Option<String>,
 }
 
-/// Kết quả `load_csv`.
+/// Result of `load_csv`.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct LoadResult {
     pub success: bool,
@@ -214,11 +214,11 @@ pub struct LoadResult {
     pub rows: usize,
     pub columns: usize,
     pub column_names: Vec<String>,
-    /// Tối đa 5 dòng đầu.
+    /// First 5 rows.
     pub preview: Vec<serde_json::Value>,
 }
 
-/// Thông tin session.
+/// Session information.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct SessionInfoResult {
     pub success: bool,
@@ -233,7 +233,7 @@ pub struct SessionInfoResult {
     pub can_redo: bool,
 }
 
-/// Kết quả `filter_rows`.
+/// Result of `filter_rows`.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct FilterResult {
     pub success: bool,
@@ -246,7 +246,7 @@ pub struct FilterResult {
     pub save: Option<SaveInfo>,
 }
 
-/// Kết quả `group_by_aggregate`.
+/// Result of `group_by_aggregate`.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct GroupResult {
     pub success: bool,
@@ -259,7 +259,7 @@ pub struct GroupResult {
     pub save: Option<SaveInfo>,
 }
 
-/// Kết quả `save_csv`.
+/// Result of `save_csv`.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct SaveResult {
     pub success: bool,
@@ -268,7 +268,7 @@ pub struct SaveResult {
     pub bytes: u64,
 }
 
-/// Kết quả `get_history`.
+/// Result of `get_history`.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct HistoryResult {
     pub success: bool,
@@ -276,7 +276,7 @@ pub struct HistoryResult {
     pub revisions: Vec<crate::features::csv::history::RevisionView>,
 }
 
-/// Lỗi trả về cho client.
+/// Error returned to the client.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ErrorResult {
     pub success: bool,

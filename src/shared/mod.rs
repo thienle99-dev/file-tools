@@ -1,6 +1,6 @@
-//! Cơ chế ghi file dùng chung toàn server.
+//! Server-wide shared file write mechanism.
 //!
-//! Một instance coordinator do `main.rs` tạo, truyền vào từng feature.
-//! Không phụ thuộc Polars, CSV session hoặc MCP.
+//! One coordinator instance created by `main.rs`, passed into each feature.
+//! Does not depend on Polars, CSV session or MCP.
 
 pub mod file_io;

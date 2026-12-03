@@ -1,19 +1,21 @@
-"""Baseline patch cho benchmark CSV Editor (Phase 0).
+"""Baseline patch for the CSV Editor benchmark (Phase 0).
 
-Mục đích: đưa source Python về hành vi tương đương chức năng với contract
-trong `docs/contracts/behavior-contract.md`, để dùng làm baseline thứ hai
-("baseline tương đương chức năng") bên cạnh baseline nguyên trạng.
+Purpose: bring the Python source to functionally equivalent behavior with the
+contract in `docs/contracts/behavior-contract.md`, to use as the second baseline
+("functionally equivalent baseline") alongside the unmodified baseline.
 
-Patch này CHỈ sửa correctness, không tối ưu hiệu năng:
-  1. Undo/redo khôi phục đúng một thao tác (snapshot sau mỗi thao tác).
-  2. Auto-save thực sự được gọi từ mutation path; mặc định tắt.
-  3. Ghi file qua write coordinator: owner theo đích, fingerprint BLAKE3,
-     temp file cùng thư mục + fsync + replace.
+This patch ONLY fixes correctness, it does not optimize performance:
+  1. Undo/redo restores exactly one operation (snapshot after every operation).
+  2. Auto-save is actually called from the mutation path; off by default.
+  3. File writes go through the write coordinator: owner per target, BLAKE3
+     fingerprint, temp file in the same directory + fsync + replace.
 
-Không sửa checkout Python gốc. Áp dụng bằng `apply()` trong process benchmark.
+Does not modify the original Python checkout. Applied via `apply()` in the
+benchmark process.
 
-Yêu cầu: `blake3` phải cài trong môi trường benchmark. Patch cố tình fail rõ
-ràng nếu thiếu, thay vì âm thầm đổi thuật toán fingerprint.
+Requirement: `blake3` must be installed in the benchmark environment. The patch
+deliberately fails loudly if missing, instead of silently changing the
+fingerprint algorithm.
 """
 
 from __future__ import annotations
@@ -40,12 +42,12 @@ import pandas as pd
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
-# 1. Fingerprint và write coordinator
+# 1. Fingerprint and write coordinator
 # ---------------------------------------------------------------------------
 
 
 def _fingerprint_bytes(path: Path) -> str | None:
-    """BLAKE3 theo chunk. Trả None nếu file chưa tồn tại."""
+    """BLAKE3 by chunk. Returns None if the file does not exist yet."""
     if not path.exists():
         return None
     hasher = blake3.blake3()
@@ -56,8 +58,8 @@ def _fingerprint_bytes(path: Path) -> str | None:
 
 
 def _path_key(path: str | os.PathLike[str]) -> str:
-    """Key ổn định theo đường dẫn: resolve symlink nếu tồn tại, nếu không thì
-    chuẩn hoá thư mục cha + tên file."""
+    """Stable key by path: resolve symlink if it exists, otherwise normalize the
+    parent directory + file name."""
     p = Path(path)
     if p.exists():
         return str(p.resolve())
@@ -66,7 +68,7 @@ def _path_key(path: str | os.PathLike[str]) -> str:
 
 
 def _inode_of(path: str | os.PathLike[str]) -> str | None:
-    """Identity (device, inode) để hợp nhất hard link cùng inode."""
+    """Identity (device, inode) to merge hard links sharing the same inode."""
     try:
         st = os.stat(path)
     except OSError:
@@ -75,39 +77,39 @@ def _inode_of(path: str | os.PathLike[str]) -> str | None:
 
 
 class FileConflict(Exception):
-    """Owner thứ hai hoặc file bị sửa ngoài."""
+    """Second owner or externally modified file."""
 
     code = "file_conflict"
 
 
 class WriteCoordinator:
-    """Một instance dùng chung cho toàn process.
+    """One instance shared across the whole process.
 
-    - Mỗi đích chỉ có một owner được ghi.
-    - Fingerprint lưu theo đích; kiểm tra lại trước khi replace.
-    - Ghi temp file cùng thư mục, fsync, rồi os.replace.
-    - **Toàn bộ** thao tác ghi (kiểm tra fingerprint → temp → replace → cập nhật
-      fingerprint) được tuần tự hoá theo key đích, nên hai write đồng thời cùng
-      owner không thể đan xen.
-    - Hard link cùng inode được hợp nhất thành một key.
-    - Quyền session gắn với đích (`acquire_session`) tách khỏi quyền export một
-      lần (`write(..., release_after=True)`), nên export vào đích của chính
-      session không giải phóng quyền lâu dài.
+    - Each target has only one owner allowed to write.
+    - Fingerprint stored per target; re-checked before replace.
+    - Writes a temp file in the same directory, fsync, then os.replace.
+    - **The entire** write operation (fingerprint check → temp → replace →
+      fingerprint update) is serialized per target key, so two concurrent writes
+      by the same owner cannot interleave.
+    - Hard links sharing the same inode are merged into one key.
+    - Session ownership tied to a target (`acquire_session`) is separate from
+      one-off export ownership (`write(..., release_after=True)`), so exporting
+      to the session's own target does not release long-term ownership.
     """
 
     def __init__(self) -> None:
         self._owners: dict[str, str] = {}
         self._fingerprints: dict[str, str | None] = {}
         self._lock = asyncio.Lock()
-        # Khoá tuần tự hoá theo key đích, tách khỏi _lock bảo vệ dict.
+        # Serialization lock per target key, separate from _lock guarding the dict.
         self._write_locks: dict[str, asyncio.Lock] = {}
-        # Ánh xạ inode -> key để hợp nhất hard link.
+        # inode -> key mapping to merge hard links.
         self._inode_index: dict[str, str] = {}
 
     # -- key ---------------------------------------------------------------
 
     def _key(self, path: str) -> str:
-        """Key ổn định theo đường dẫn; hard link cùng inode trỏ về key đầu tiên."""
+        """Stable key by path; hard links sharing an inode map to the first key."""
         inode = _inode_of(path)
         if inode is not None:
             existing = self._inode_index.get(inode)
@@ -143,19 +145,19 @@ class WriteCoordinator:
         async with self._lock:
             if self._owners.get(key) == owner:
                 del self._owners[key]
-                # Dọn lock ghi khi không còn owner và không ai đang giữ.
+                # Clean up the write lock when no owner remains and nobody holds it.
                 lock = self._write_locks.get(key)
                 if lock is not None and not lock.locked():
                     del self._write_locks[key]
 
     async def release_session(self, path: str, owner: str) -> None:
-        """Giải phóng quyền của session khi đóng session hoặc chuyển đích."""
+        """Release the session's ownership when closing the session or switching target."""
         await self.release(path, owner)
 
     def release_sync(self, path: str, owner: str) -> None:
-        """Như `release()` nhưng sync, cho đường eviction không await được.
+        """Like `release()` but sync, for the eviction path that cannot await.
 
-        Dọn cả owner lẫn write_lock, để không rò rỉ lock khi session bị evict.
+        Clears both the owner and the write_lock, so no lock leaks when a session is evicted.
         """
         key = self._key(path)
         if self._owners.get(key) == owner:
@@ -167,14 +169,14 @@ class WriteCoordinator:
     # -- fingerprint -------------------------------------------------------
 
     def remember(self, path: str) -> None:
-        """Ghi nhận fingerprint hiện tại (dùng khi load hoặc nhận đích)."""
+        """Record the current fingerprint (on load or when taking a target)."""
         key = self._key(path)
         self._fingerprints[key] = _fingerprint_bytes(Path(key))
 
     def _check_unchanged(self, key: str) -> None:
         expected = self._fingerprints.get(key, "__unset__")
         if expected == "__unset__":
-            # Chưa từng ghi nhận: chấp nhận và ghi nhận luôn.
+            # Never recorded before: accept and record it now.
             self._fingerprints[key] = _fingerprint_bytes(Path(key))
             return
         actual = _fingerprint_bytes(Path(key))
@@ -194,16 +196,16 @@ class WriteCoordinator:
         release_after: bool = False,
         temp_suffix: str | None = None,
     ) -> str:
-        """Ghi atomic vào `path` dưới quyền của `owner`.
+        """Atomic write to `path` under `owner`'s ownership.
 
-        `writer` nhận một Path tạm và ghi nội dung vào đó.
+        `writer` receives a temp Path and writes the content into it.
 
-        `release_after=False` (mặc định) giữ quyền sau khi ghi — dùng cho đích
-        chỉnh sửa/auto-save gắn với session. `release_after=True` nhả quyền
-        ngay — dùng cho export một lần sang đích **khác**.
+        `release_after=False` (default) keeps ownership after writing — used for
+        the edit/auto-save target tied to a session. `release_after=True`
+        releases immediately — used for a one-off export to a **different** target.
 
-        `temp_suffix` cho phép chọn phần mở rộng temp khớp định dạng (ví dụ
-        `.xlsx` cho Excel), vì pandas suy engine từ phần mở rộng.
+        `temp_suffix` lets you pick a temp extension matching the format (e.g.
+        `.xlsx` for Excel), because pandas infers the engine from the extension.
         """
         key = None
         acquired = False
@@ -211,7 +213,7 @@ class WriteCoordinator:
             key = await self.acquire(path, owner)
             acquired = True
             lock = self._write_lock(key)
-            # Tuần tự hoá toàn bộ thao tác ghi theo key đích.
+            # Serialize the entire write operation per target key.
             async with lock:
                 self._check_unchanged(key)
 
@@ -228,7 +230,7 @@ class WriteCoordinator:
                     with open(tmp, "rb") as fh:
                         os.fsync(fh.fileno())
                     os.replace(tmp, target)
-                    # fsync thư mục cha để bền vững entry rename.
+                    # fsync the parent directory to make the rename entry durable.
                     dir_fd = os.open(str(target.parent), os.O_RDONLY)
                     try:
                         os.fsync(dir_fd)
@@ -239,16 +241,17 @@ class WriteCoordinator:
                         tmp.unlink(missing_ok=True)
 
                 self._fingerprints[key] = _fingerprint_bytes(target)
-                # Sau replace, inode đổi; ánh xạ inode mới về key cũ để lần
-                # truy cập sau (kể cả qua hard link) vẫn trúng cùng key.
+                # After replace the inode changes; map the new inode back to the old
+                # key so later access (including via hard link) still hits the same key.
                 inode = _inode_of(target)
                 if inode is not None:
                     self._inode_index[inode] = key
                 return key
         except asyncio.CancelledError:
-            # F-17: task bị huỷ giữa lúc ghi. Tác vụ đã acquire owner; phải nhả
-            # để không rò quyền vĩnh viễn. Ghi atomic đã xong hoặc chưa bắt đầu
-            # nên không có file dở dang (temp được dọn trong finally lồng).
+            # F-17: task cancelled mid-write. The operation already acquired the
+            # owner; it must be released so ownership does not leak forever. The
+            # atomic write either finished or never started, so no partial file
+            # remains (the temp is cleaned in the nested finally).
             if acquired and key is not None:
                 await self.release(path, owner)
             raise
@@ -261,18 +264,18 @@ COORDINATOR = WriteCoordinator()
 
 
 # ---------------------------------------------------------------------------
-# 2. History: snapshot sau mỗi thao tác, undo/redo đúng một bước
+# 2. History: snapshot after every operation, undo/redo moves exactly one step
 # ---------------------------------------------------------------------------
 
 
 class PerOperationHistory:
-    """Thay `HistoryManager` cho benchmark.
+    """Replaces `HistoryManager` for the benchmark.
 
-    Mô hình: `snapshots[i]` là trạng thái SAU thao tác i.
-    `current_index` trỏ tới thao tác hiện tại.
+    Model: `snapshots[i]` is the state AFTER operation i.
+    `current_index` points to the current operation.
     - undo: current_index -= 1, df = snapshots[current_index]
     - redo: current_index += 1, df = snapshots[current_index]
-    - mutation mới: cắt history về current_index + 1
+    - new mutation: truncate history to current_index + 1
     """
 
     def __init__(self, session_id: str, max_history: int = 100) -> None:
@@ -281,14 +284,14 @@ class PerOperationHistory:
         self.operations: list[dict[str, Any]] = []
         self.snapshots: list[pd.DataFrame] = []
         self.current_index = -1
-        # Sequence đơn điệu cho operation ID; không reset khi cắt nhánh/retention.
+        # Monotonic sequence for operation IDs; not reset when cutting the branch/retention.
         self._seq = 0
-        # Sequence riêng cho audit ID.
+        # Separate sequence for audit IDs.
         self._audit_seq = 0
-        # Audit log riêng: không tạo revision, không cắt redo.
+        # Separate audit log: no revision, does not cut redo.
         self.audit: list[dict[str, Any]] = []
 
-    # -- ghi ---------------------------------------------------------------
+    # -- write -------------------------------------------------------------
 
     def add_operation(
         self,
@@ -297,12 +300,12 @@ class PerOperationHistory:
         after_data: pd.DataFrame,
         metadata: dict[str, Any] | None = None,
     ) -> str:
-        # Mutation mới cắt nhánh redo.
+        # A new mutation cuts the redo branch.
         if self.current_index < len(self.operations) - 1:
             self.operations = self.operations[: self.current_index + 1]
             self.snapshots = self.snapshots[: self.current_index + 1]
 
-        # ID đơn điệu, không reset khi cắt nhánh redo hay retention.
+        # Monotonic ID, not reset when cutting the redo branch or on retention.
         self._seq += 1
         op_id = f"{self.session_id}_{self._seq:06d}"
         self.operations.append(
@@ -324,8 +327,8 @@ class PerOperationHistory:
         return op_id
 
     def add_audit(self, operation_type: str, details: dict[str, Any]) -> None:
-        """Ghi audit log riêng: không tạo revision, không cắt redo."""
-        # Dùng sequence riêng để ID audit không xen vào dải ID operation.
+        """Write a separate audit log: no revision, does not cut redo."""
+        # Use a separate sequence so audit IDs do not interleave with the operation ID range.
         self._audit_seq += 1
         self.audit.append(
             {
@@ -336,10 +339,10 @@ class PerOperationHistory:
         )
 
     def clear_history(self) -> None:
-        """Xoá undo/redo và audit, GIỮ bảng hiện tại làm mốc cho lần sửa kế tiếp.
+        """Clear undo/redo and audit, KEEPING the current frame as the anchor for the next edit.
 
-        Mốc được lưu ẩn: không hiện trong `get_history`, không undo được, nhưng
-        là trạng thái mà lần undo đầu tiên sau clear quay về.
+        The anchor is stored hidden: it does not appear in `get_history`, cannot be
+        undone, but is the state the first undo after clear returns to.
         """
         baseline = None
         if self.operations and 0 <= self.current_index < len(self.snapshots):
@@ -361,11 +364,12 @@ class PerOperationHistory:
             self.snapshots.append(baseline)
             self.current_index = 0
 
-    # -- truy vấn ----------------------------------------------------------
+    # -- query -------------------------------------------------------------
 
     def can_undo(self) -> bool:
-        # Không undo được thao tác load (revision gốc), TRỪ khi revision gốc là
-        # mốc ẩn sau clear_history — khi đó undo lần sửa đầu tiên phải quay về nó.
+        # The load operation (root revision) cannot be undone, EXCEPT when the root
+        # revision is the hidden anchor after clear_history — then the first undo
+        # after an edit must return to it.
         if self.current_index < 0:
             return False
         if self.current_index == 0:
@@ -375,7 +379,7 @@ class PerOperationHistory:
     def can_redo(self) -> bool:
         return self.current_index < len(self.operations) - 1
 
-    # -- điều hướng --------------------------------------------------------
+    # -- navigation --------------------------------------------------------
 
     def undo(self) -> tuple[dict[str, Any] | None, pd.DataFrame | None]:
         if not self.can_undo():
@@ -400,7 +404,7 @@ class PerOperationHistory:
         return None, None
 
     def get_history(self, limit: int | None = None) -> list[dict[str, Any]]:
-        # Ẩn mốc nội bộ sau clear_history khỏi danh sách hiển thị.
+        # Hide the internal anchor after clear_history from the displayed list.
         visible = [
             (i, op)
             for i, op in enumerate(self.operations)
@@ -425,10 +429,10 @@ class PerOperationHistory:
 
 
 # ---------------------------------------------------------------------------
-# 3. Áp dụng patch
+# 3. Apply the patch
 # ---------------------------------------------------------------------------
 
-# Tool mutation -> OperationType. Chỉ các tool này tạo revision.
+# Mutation tool -> OperationType. Only these tools create a revision.
 _MUTATION_TOOLS: dict[str, str] = {
     "filter_rows": "filter",
     "sort_data": "sort",
@@ -443,7 +447,7 @@ _MUTATION_TOOLS: dict[str, str] = {
     "group_by_aggregate": "group_by",
 }
 
-# Tool audit: không tạo revision, không cắt redo, không auto-save.
+# Audit tools: no revision, do not cut redo, no auto-save.
 _AUDIT_TOOLS = {
     "get_statistics",
     "get_column_statistics",
@@ -462,14 +466,14 @@ _AUDIT_TOOLS = {
 
 
 def apply() -> dict[str, Any]:
-    """Áp dụng patch vào process hiện tại. Trả báo cáo những gì đã thay đổi."""
+    """Apply the patch to the current process. Returns a report of what changed."""
     from src.csv_editor.models import auto_save as auto_save_mod
     from src.csv_editor.models import csv_session as session_mod
     from src.csv_editor.tools import analytics, io_operations, transformations, validation
 
     changed: list[str] = []
 
-    # -- 3.1 Auto-save mặc định tắt ---------------------------------------
+    # -- 3.1 Auto-save off by default -------------------------------------
     _orig_config_init = auto_save_mod.AutoSaveConfig.__init__
 
     def _config_init(self, *args, **kwargs):  # type: ignore[no-untyped-def]
@@ -481,13 +485,13 @@ def apply() -> dict[str, Any]:
     auto_save_mod.AutoSaveConfig.__init__ = _config_init  # type: ignore[method-assign]
     changed.append("AutoSaveConfig mặc định tắt")
 
-    # -- 3.1b trigger_save giữ mã lỗi (file_conflict) ----------------------
+    # -- 3.1b trigger_save keeps the error code (file_conflict) ------------
     _orig_trigger_save = auto_save_mod.AutoSaveManager.trigger_save
 
     async def _trigger_save(self, save_callback, trigger="manual"):  # type: ignore[no-untyped-def]
         result = await _orig_trigger_save(self, save_callback, trigger)
-        # trigger_save gốc chỉ giữ `error`; bổ sung `code` để caller phân biệt
-        # file_conflict với lỗi I/O khác.
+        # The original trigger_save only keeps `error`; add `code` so the caller can
+        # distinguish file_conflict from other I/O errors.
         if not result.get("success") and "code" not in result:
             err = result.get("error") or ""
             if "đã bị sửa" in err or "đang thuộc owner" in err:
@@ -497,7 +501,7 @@ def apply() -> dict[str, Any]:
     auto_save_mod.AutoSaveManager.trigger_save = _trigger_save  # type: ignore[method-assign]
     changed.append("trigger_save giữ mã lỗi file_conflict")
 
-    # -- 3.2 History theo từng thao tác -----------------------------------
+    # -- 3.2 History per operation -----------------------------------------
     _orig_session_init = session_mod.CSVSession.__init__
 
     def _session_init(self, *args, **kwargs):  # type: ignore[no-untyped-def]
@@ -508,9 +512,9 @@ def apply() -> dict[str, Any]:
     session_mod.CSVSession.__init__ = _session_init  # type: ignore[method-assign]
     changed.append("HistoryManager -> PerOperationHistory")
 
-    # -- 3.3 record_operation: ghi snapshot SAU thao tác ------------------
-    # Audit và file không tạo revision (contract §1) nhưng vẫn ghi audit log
-    # riêng, để statistics/profile có dấu vết mà không cắt nhánh redo.
+    # -- 3.3 record_operation: write the snapshot AFTER the operation ------
+    # Audit and file ops do not create a revision (contract §1) but still write a
+    # separate audit log, so statistics/profile leave a trace without cutting the redo branch.
     _NON_REVISION_OPS = {
         "analyze",
         "validate",
@@ -527,8 +531,8 @@ def apply() -> dict[str, Any]:
             return
         op_value = operation_type.value if hasattr(operation_type, "value") else str(operation_type)
         if op_value in _NON_REVISION_OPS:
-            # Audit: ghi audit log riêng, không tạo revision, không cắt redo,
-            # không auto-save.
+            # Audit: write a separate audit log, no revision, does not cut redo,
+            # no auto-save.
             self.history_manager.add_audit(op_value, details)
             return
         self.history_manager.add_operation(
@@ -547,7 +551,7 @@ def apply() -> dict[str, Any]:
         save_result: dict[str, Any] | None,
         revision_id: str | None = None,
     ) -> dict[str, Any]:
-        """Gắn trạng thái lưu vào kết quả; không che lỗi lưu sau commit."""
+        """Attach the save status to the result; does not hide a save failure after commit."""
         if save_result is None:
             return result
         if save_result.get("success"):
@@ -576,7 +580,7 @@ def apply() -> dict[str, Any]:
         if snap is None:
             return {"success": False, "error": "no_operations_to_undo"}
         self.df = snap
-        # Revision hiện tại sau undo là revision mà con trỏ đang trỏ tới.
+        # The current revision after undo is the revision the cursor points to.
         current = self.history_manager.operations[self.history_manager.current_index]
         save_result = await self.trigger_auto_save_if_needed()
         return _attach_save_status(
@@ -631,7 +635,7 @@ def apply() -> dict[str, Any]:
     session_mod.CSVSession.restore_to_operation = _restore  # type: ignore[method-assign]
     changed.append("undo/redo/restore khôi phục đúng một thao tác")
 
-    # -- 3.5 Auto-save thực sự chạy từ mutation path ----------------------
+    # -- 3.5 Auto-save actually runs from the mutation path ----------------
     async def _trigger_auto_save(self):  # type: ignore[no-untyped-def]
         if not self.auto_save_manager.should_save_after_operation():
             return None
@@ -641,7 +645,7 @@ def apply() -> dict[str, Any]:
     changed.append("trigger_auto_save_if_needed được gọi từ mutation path")
 
     # -- 3.6 _save_callback qua coordinator -------------------------------
-    # Phần mở rộng temp khớp định dạng, vì pandas suy engine từ đuôi file.
+    # Temp extension matching the format, because pandas infers the engine from the file extension.
     _TEMP_SUFFIX = {
         "csv": ".csv",
         "tsv": ".tsv",
@@ -707,7 +711,7 @@ def apply() -> dict[str, Any]:
                 error="Invalid session ID",
             ).model_dump()
 
-        # Giữ default CSV khi helper được gọi trực tiếp mà bỏ format.
+        # Keep the CSV default when the helper is called directly without a format.
         fmt = format if isinstance(format, ExportFormat) else ExportFormat(format or "csv")
         if not file_path:
             import datetime as _dt
@@ -720,7 +724,7 @@ def apply() -> dict[str, Any]:
                 ExportFormat.PARQUET: ".parquet", ExportFormat.HTML: ".html",
                 ExportFormat.MARKDOWN: ".md",
             }[fmt]
-            # Hậu tố duy nhất để hai export trong cùng giây không trùng đích.
+            # Unique suffix so two exports in the same second do not collide.
             file_path = os.path.join(
                 tempfile.gettempdir(),
                 f"export_{session_id[:8]}_{ts}_{_uuid.uuid4().hex[:8]}{ext}",
@@ -729,8 +733,8 @@ def apply() -> dict[str, Any]:
         df = session.df
         owner = f"csv:{session_id}"
 
-        # Export vào đích đã gắn với chính session dùng quyền hiện tại và
-        # KHÔNG nhả quyền lâu dài. Export sang đích khác là một lần, nhả sau.
+        # Exporting to the session's own target uses the current ownership and does
+        # NOT release long-term ownership. Exporting to another target is one-off, released after.
         session_target = session.file_path
         same_as_session = (
             session_target is not None
@@ -773,7 +777,7 @@ def apply() -> dict[str, Any]:
                 success=False, message="Failed to export data", error=str(exc)
             ).model_dump()
 
-        # Export là audit: không tạo revision.
+        # Export is audit: no revision.
         return OperationResult(
             success=True,
             message=f"Successfully exported data to {fmt.value}",
@@ -789,7 +793,7 @@ def apply() -> dict[str, Any]:
     io_operations.export_csv = _export_csv  # type: ignore[assignment]
     changed.append("export_csv qua write coordinator, không tạo revision")
 
-    # -- 3.8 Bọc tool mutation: snapshot trước, record sau, auto-save -----
+    # -- 3.8 Wrap mutation tools: snapshot before, record after, auto-save --
     def _wrap_mutation(fn, op_type):  # type: ignore[no-untyped-def]
         @functools.wraps(fn)
         async def wrapper(session_id, *args, **kwargs):  # type: ignore[no-untyped-def]
@@ -812,8 +816,8 @@ def apply() -> dict[str, Any]:
                     metadata={"file_path": session.file_path},
                 )
                 save_result = await session.trigger_auto_save_if_needed()
-                # Mutation đã commit; nếu lưu thất bại phải nêu revision dirty
-                # và lỗi, không giả vờ thành công đầy đủ (contract §3.3).
+                # The mutation is committed; if the save fails, report the revision as
+                # dirty with the error, do not pretend full success (contract §3.3).
                 if save_result is not None and not save_result.get("success"):
                     result = dict(result)
                     result["save"] = {
@@ -840,7 +844,7 @@ def apply() -> dict[str, Any]:
         return wrapper
 
     def _wrap_load(fn, op_type):  # type: ignore[no-untyped-def]
-        """Load tool: session_id nằm trong kwargs hoặc kết quả, không phải tham số đầu."""
+        """Load tool: session_id is in kwargs or the result, not the first parameter."""
 
         @functools.wraps(fn)
         async def wrapper(*args, **kwargs):  # type: ignore[no-untyped-def]
@@ -854,7 +858,7 @@ def apply() -> dict[str, Any]:
             session = mgr.get_session(sid)
             if not session or session.df is None:
                 return result
-            # load_data đã ghi revision LOAD; không ghi thêm.
+            # load_data already recorded the LOAD revision; do not record again.
             await session.trigger_auto_save_if_needed()
             return result
 
@@ -882,7 +886,7 @@ def apply() -> dict[str, Any]:
     changed.append("load_csv ghi nhận fingerprint file nguồn")
 
     # -- 3.10 Sửa bug source nằm trong fixture bắt buộc -------------------
-    # F-22: filter mode "or" khởi đầu từ mask toàn True -> luôn trả toàn bộ.
+    # F-22: filter mode "or" starts from an all-True mask -> always returns everything.
     _orig_filter = transformations.filter_rows
 
     async def _filter_rows(session_id, conditions, mode="and", ctx=None):  # type: ignore[no-untyped-def]
@@ -961,8 +965,8 @@ def apply() -> dict[str, Any]:
         if top_n:
             counts = counts.head(top_n)
 
-        # Giữ tương thích map cũ cho key không trùng, nhưng thêm danh sách
-        # cặp có tag kiểu để null và literal "<null>"/"NaN" không đè nhau.
+        # Keep the old map compatible for non-colliding keys, but add a typed list of
+        # pairs so null and the literals "<null>"/"NaN" do not overwrite each other.
         legacy: dict[str, Any] = {}
         buckets: list[dict[str, Any]] = []
         for value, count in counts.items():
@@ -980,7 +984,7 @@ def apply() -> dict[str, Any]:
                 kind, text = "string", str(value)
                 legacy_key = str(value)
             buckets.append({"kind": kind, "value": text, "count": n})
-            # Map cũ: nếu key đã tồn tại (va chạm), đánh dấu để không ghi đè.
+            # Old map: if the key already exists (collision), mark it so it is not overwritten.
             if legacy_key in legacy:
                 legacy[legacy_key] = None  # không đại diện được; dùng buckets
             else:
@@ -1000,8 +1004,8 @@ def apply() -> dict[str, Any]:
     analytics.get_value_counts = _get_value_counts  # type: ignore[assignment]
     changed.append("F-25: value_counts tách null khỏi chuỗi 'NaN'")
 
-    # F-26: load_csv_from_content has_header=False -> cột tên integer bị
-    # pydantic từ chối. Ép tên cột thành chuỗi.
+    # F-26: load_csv_from_content has_header=False -> integer column names are
+    # rejected by pydantic. Force column names to strings.
     _orig_load_content = io_operations.load_csv_from_content
 
     async def _load_csv_from_content(content, delimiter=",", session_id=None,
@@ -1034,23 +1038,23 @@ def apply() -> dict[str, Any]:
     io_operations.load_csv_from_content = _load_csv_from_content  # type: ignore[assignment]
     changed.append("F-26: load_csv_from_content ép tên cột thành chuỗi")
 
-    # -- 3.11 Bọc lại các hàm vừa bị thay ở 3.10 --------------------------
-    # 3.10 thay thế hàm gốc, nên phải bọc lại để vẫn tạo revision + auto-save.
+    # -- 3.11 Re-wrap the functions just replaced in 3.10 ------------------
+    # 3.10 replaced the original function, so it must be re-wrapped to still create a revision + auto-save.
     transformations.filter_rows = _wrap_mutation(
         transformations.filter_rows, _MUTATION_TOOLS["filter_rows"]
     )
-    # load_csv_from_content KHÔNG bọc ở đây: bước 4.12 thay hàm này một lần nữa
-    # rồi bọc ở 4.24. Bọc hai lần khiến trigger_auto_save chạy hai lần (B-02).
+    # load_csv_from_content is NOT wrapped here: step 4.12 replaces this function
+    # once more, then wraps it at 4.24. Wrapping twice makes trigger_auto_save run twice (B-02).
     changed.append("bọc lại filter_rows")
 
     # =====================================================================
-    # 4. Mở rộng: các bug còn lại trong fixture bắt buộc (F-31…F-58)
+    # 4. Extension: the remaining bugs in the mandatory fixtures (F-31…F-58)
     # =====================================================================
 
     # -- 4.1 F-56: filter sau drop null mất dòng do lệch index -----------
-    # fill_missing_values(drop) không reset index; filter_rows tạo mask
-    # RangeIndex rồi df[mask] căn theo index -> bỏ dòng khớp.
-    # Sửa tại nguồn: dropna luôn reset index.
+    # fill_missing_values(drop) does not reset the index; filter_rows builds a
+    # RangeIndex mask then df[mask] aligns by index -> drops matching rows.
+    # Fix at the source: dropna always resets the index.
     _orig_fill_missing = transformations.fill_missing_values
 
     async def _fill_missing_values(session_id, strategy="drop", value=None,
@@ -1060,14 +1064,14 @@ def apply() -> dict[str, Any]:
             mgr = session_mod.get_session_manager()
             session = mgr.get_session(session_id)
             if session and session.df is not None:
-                # Chuẩn hoá địa chỉ dòng sau mọi strategy.
+                # Normalize row addressing after every strategy.
                 session.df = session.df.reset_index(drop=True)
         return result
 
     transformations.fill_missing_values = _fill_missing_values  # type: ignore[assignment]
     changed.append("F-56: fill_missing_values reset index")
 
-    # -- 4.2 F-52: rename tạo tên cột trùng ------------------------------
+    # -- 4.2 F-52: rename creates duplicate column names ------------------
     _orig_rename = transformations.rename_columns
 
     async def _rename_columns(session_id, mapping, ctx=None):  # type: ignore[no-untyped-def]
@@ -1078,7 +1082,7 @@ def apply() -> dict[str, Any]:
         missing = [c for c in mapping if c not in session.df.columns]
         if missing:
             return {"success": False, "error": f"Columns not found: {missing}"}
-        # Tính kết quả cuối trước khi commit.
+        # Compute the final result before committing.
         new_cols = [mapping.get(c, c) for c in session.df.columns]
         if len(set(new_cols)) != len(new_cols):
             dupes = sorted({c for c in new_cols if new_cols.count(c) > 1})
@@ -1093,7 +1097,7 @@ def apply() -> dict[str, Any]:
     transformations.rename_columns = _rename_columns  # type: ignore[assignment]
     changed.append("F-52: rename_columns từ chối tên trùng")
 
-    # -- 4.3 F-42: ép bool theo bảng token -------------------------------
+    # -- 4.3 F-42: bool cast by token table -------------------------------
     _orig_change_type = transformations.change_column_type
 
     _TRUE_TOKENS = {"true", "t", "yes", "y", "1"}
@@ -1153,8 +1157,8 @@ def apply() -> dict[str, Any]:
     transformations.change_column_type = _change_column_type  # type: ignore[assignment]
     changed.append("F-42: change_column_type bool theo bảng token")
 
-    # -- 4.4 F-23: forward/backward fill trên pandas 3.x -----------------
-    # Đã sửa ở 4.1 bằng cách bọc; nhưng fillna(method=) vẫn lỗi. Sửa riêng.
+    # -- 4.4 F-23: forward/backward fill on pandas 3.x --------------------
+    # Already fixed in 4.1 by wrapping; but fillna(method=) still fails. Fix separately.
     _orig_fill2 = transformations.fill_missing_values
 
     async def _fill_missing_values2(session_id, strategy="drop", value=None,
@@ -1189,7 +1193,7 @@ def apply() -> dict[str, Any]:
     transformations.fill_missing_values = _fill_missing_values2  # type: ignore[assignment]
     changed.append("F-23: forward/backward fill dùng ffill/bfill")
 
-    # -- 4.5 F-39/F-40/F-80/F-81: quality và schema validation -----------
+    # -- 4.5 F-39/F-40/F-80/F-81: quality and schema validation -----------
     _orig_quality = validation.check_data_quality
 
     _KNOWN_RULES = {"completeness", "duplicates", "uniqueness",
@@ -1202,7 +1206,7 @@ def apply() -> dict[str, Any]:
             return {"success": False, "error": "Invalid session or no data loaded"}
         df = session.df
 
-        # F-39: bảng 0 dòng -> lỗi có mã, không NaN.
+        # F-39: 0-row frame -> coded error, not NaN.
         if len(df) == 0:
             return {
                 "success": False,
@@ -1210,7 +1214,7 @@ def apply() -> dict[str, Any]:
                 "code": "empty_dataframe",
             }
 
-        # F-40: rule lạ -> lỗi có mã.
+        # F-40: unknown rule -> coded error.
         if rules:
             unknown = [r.get("type") for r in rules if r.get("type") not in _KNOWN_RULES]
             if unknown:
@@ -1255,7 +1259,7 @@ def apply() -> dict[str, Any]:
         if not session or session.df is None:
             return {"success": False, "error": "Invalid session or no data loaded"}
 
-        # F-78: validate method và sensitivity.
+        # F-78: validate method and sensitivity.
         allowed = {"statistical", "pattern", "missing"}
         if methods:
             bad = [m for m in methods if m not in allowed]
@@ -1271,7 +1275,7 @@ def apply() -> dict[str, Any]:
                 "error": f"sensitivity_out_of_range: {sensitivity}",
                 "code": "sensitivity_out_of_range",
             }
-        # F-79: bảng 0 dòng.
+        # F-79: 0-row frame.
         if len(session.df) == 0:
             return {
                 "success": False,
@@ -1283,8 +1287,8 @@ def apply() -> dict[str, Any]:
     validation.find_anomalies = _find_anomalies  # type: ignore[assignment]
     changed.append("F-77/F-78/F-79: find_anomalies validate tham số và bảng rỗng")
 
-    # -- 4.7 F-43/F-44/F-71/F-72: đích lưu duy nhất và định dạng ---------
-    # Export tự đặt tên: thêm hậu tố ngẫu nhiên để không trùng trong cùng giây.
+    # -- 4.7 F-43/F-44/F-71/F-72: unique save target and format -----------
+    # Export auto-naming: add a random suffix so it does not collide within the same second.
     _orig_export2 = io_operations.export_csv
 
     async def _export_csv2(session_id, file_path=None, format=None, encoding="utf-8",
@@ -1303,7 +1307,7 @@ def apply() -> dict[str, Any]:
                 ExportFormat.PARQUET: ".parquet", ExportFormat.HTML: ".html",
                 ExportFormat.MARKDOWN: ".md",
             }[fmt]
-            # F-71: hậu tố duy nhất, không chỉ timestamp theo giây.
+            # F-71: unique suffix, not just a per-second timestamp.
             file_path = os.path.join(
                 tempfile.gettempdir(),
                 f"export_{session_id[:8]}_{ts}_{_uuid.uuid4().hex[:8]}{ext}",
@@ -1313,13 +1317,13 @@ def apply() -> dict[str, Any]:
     io_operations.export_csv = _export_csv2  # type: ignore[assignment]
     changed.append("F-71: export tự đặt tên có hậu tố duy nhất")
 
-    # F-72: overwrite phải khớp định dạng nguồn.
+    # F-72: overwrite must match the source format.
     _orig_save_cb = session_mod.CSVSession._save_callback
 
     async def _save_callback2(self, file_path, format, encoding):  # type: ignore[no-untyped-def]
         fmt = format.value if hasattr(format, "value") else str(format)
         target = Path(file_path)
-        # Nếu ghi đè chính file nguồn, định dạng phải khớp phần mở rộng.
+        # If overwriting the source file itself, the format must match the extension.
         if self.file_path and _path_key(file_path) == _path_key(self.file_path):
             ext = target.suffix.lower().lstrip(".")
             expected = {"csv": "csv", "tsv": "tsv", "json": "json",
@@ -1335,13 +1339,13 @@ def apply() -> dict[str, Any]:
     session_mod.CSVSession._save_callback = _save_callback2  # type: ignore[method-assign]
     changed.append("F-72: overwrite kiểm tra định dạng khớp nguồn")
 
-    # -- 4.8 F-45/F-73: retention chỉ xoá artifact của session -----------
+    # -- 4.8 F-45/F-73: retention only deletes the session's own artifacts ---
     _orig_cleanup = auto_save_mod.AutoSaveManager._cleanup_old_backups
 
     async def _cleanup_old_backups(self):  # type: ignore[no-untyped-def]
         if not os.path.exists(self.config.backup_dir):
             return
-        # Chỉ xét file khớp mẫu do chính manager này tạo.
+        # Only consider files matching the pattern this manager itself creates.
         patterns = [
             f"backup_{self.session_id}_*",
             f"version_{self.session_id}_v*",
@@ -1360,7 +1364,7 @@ def apply() -> dict[str, Any]:
     auto_save_mod.AutoSaveManager._cleanup_old_backups = _cleanup_old_backups  # type: ignore[method-assign]
     changed.append("F-45/F-73: backup cleanup chỉ xoá artifact của session")
 
-    # -- 4.9 F-46/F-74: export_history format lạ -------------------------
+    # -- 4.9 F-46/F-74: export_history with an unknown format -------------
     from src.csv_editor.models import history_manager as hist_mod
 
     _orig_export_hist = hist_mod.HistoryManager.export_history
@@ -1373,7 +1377,7 @@ def apply() -> dict[str, Any]:
     hist_mod.HistoryManager.export_history = _export_history  # type: ignore[method-assign]
     changed.append("F-46/F-74: export_history từ chối format lạ")
 
-    # -- 4.10 F-36/F-62: load với session ID không tồn tại ---------------
+    # -- 4.10 F-36/F-62: load with a nonexistent session ID ---------------
     _orig_get_or_create = session_mod.SessionManager.get_or_create_session
 
     def _get_or_create_session(self, session_id=None):  # type: ignore[no-untyped-def]
@@ -1381,7 +1385,7 @@ def apply() -> dict[str, Any]:
             session = self.get_session(session_id)
             if session:
                 return session
-            # F-62: ID có nhưng không tồn tại -> lỗi, không tạo mới.
+            # F-62: ID given but does not exist -> error, do not create a new one.
             raise KeyError(f"invalid_session: {session_id}")
         new_id = self.create_session()
         return self.sessions[new_id]
@@ -1389,7 +1393,7 @@ def apply() -> dict[str, Any]:
     session_mod.SessionManager.get_or_create_session = _get_or_create_session  # type: ignore[method-assign]
     changed.append("F-62: load với session ID không tồn tại trả lỗi")
 
-    # -- 4.11 F-37/F-63: load lỗi parse không chiếm quota ----------------
+    # -- 4.11 F-37/F-63: parse failure does not consume quota -------------
     _orig_load2 = io_operations.load_csv
 
     async def _load_csv2(file_path, encoding="utf-8", delimiter=",", session_id=None,
@@ -1404,7 +1408,7 @@ def apply() -> dict[str, Any]:
             ).model_dump()
 
         mgr = session_mod.get_session_manager()
-        # F-62: kiểm tra session trước khi parse.
+        # F-62: check the session before parsing.
         if session_id:
             existing = mgr.get_session(session_id)
             if not existing:
@@ -1414,7 +1418,7 @@ def apply() -> dict[str, Any]:
                     error=f"invalid_session: {session_id}",
                 ).model_dump()
 
-        # F-63: parse trước, chỉ tạo/ghi session sau khi thành công.
+        # F-63: parse first, only create/write the session after success.
         try:
             params = {"filepath_or_buffer": validated, "encoding": encoding,
                       "delimiter": delimiter, "header": header}
@@ -1449,7 +1453,7 @@ def apply() -> dict[str, Any]:
                 "shape": df.shape,
                 "dtypes": {c: str(d) for c, d in df.dtypes.items()},
                 "memory_usage_mb": df.memory_usage(deep=True).sum() / (1024 * 1024),
-                # F-55: preview tối đa 5 dòng.
+                # F-55: preview limited to 5 rows.
                 "preview": df.head(5).to_dict("records"),
             },
         ).model_dump()
@@ -1457,7 +1461,7 @@ def apply() -> dict[str, Any]:
     io_operations.load_csv = _load_csv2  # type: ignore[assignment]
     changed.append("F-37/F-55/F-62/F-63: load parse trước, preview 5 dòng")
 
-    # -- 4.12 F-57: nạp lại từ content/URL bỏ đích cũ --------------------
+    # -- 4.12 F-57: reloading from content/URL drops the old target -------
     _orig_load_content2 = io_operations.load_csv_from_content
 
     async def _load_csv_from_content2(content, delimiter=",", session_id=None,
@@ -1467,7 +1471,7 @@ def apply() -> dict[str, Any]:
             mgr = session_mod.get_session_manager()
             session = mgr.get_session(result["session_id"])
             if session:
-                # F-57: bỏ liên kết đích overwrite cũ.
+                # F-57: drop the old overwrite target link.
                 session.file_path = None
                 session.auto_save_manager.original_file_path = None
         return result
@@ -1479,7 +1483,7 @@ def apply() -> dict[str, Any]:
     _orig_enable = session_mod.CSVSession.enable_auto_save
 
     async def _enable_auto_save(self, config):  # type: ignore[no-untyped-def]
-        # Dừng timer cũ trước khi tạo manager mới.
+        # Stop the old timer before creating a new manager.
         if getattr(self, "auto_save_manager", None) is not None:
             await self.auto_save_manager.stop_periodic_save()
         return await _orig_enable(self, config)
@@ -1487,29 +1491,30 @@ def apply() -> dict[str, Any]:
     session_mod.CSVSession.enable_auto_save = _enable_auto_save  # type: ignore[method-assign]
     changed.append("F-58: enable_auto_save dừng timer cũ")
 
-    # -- 4.14 F-35/F-41: value_counts tách null (đã có ở 3.10) -----------
-    # Đã xử lý ở 3.10; ghi nhận để không bỏ sót.
+    # -- 4.14 F-35/F-41: value_counts separates null (already done in 3.10) ---
+    # Handled in 3.10; noted here so it is not missed.
 
     # -- 4.15 F-47/F-60/F-61: clear_history giữ mốc undo -----------------
-    # clear_history được implement trên PerOperationHistory (xem class), vì
-    # session dùng PerOperationHistory chứ không dùng HistoryManager. Patch
-    # HistoryManager ở đây sẽ là dead code.
+    # clear_history is implemented on PerOperationHistory (see the class), because
+    # the session uses PerOperationHistory, not HistoryManager. Patching
+    # HistoryManager here would be dead code.
 
-    # -- 4.15b Finding: nhả quyền ghi khi đóng session -------------------
-    # remove_session, TTL, eviction và shutdown phải dừng write rồi nhả owner.
+    # -- 4.15b Finding: release write ownership when closing a session ----
+    # remove_session, TTL, eviction and shutdown must stop the write then release the owner.
     _orig_remove_session = session_mod.SessionManager.remove_session
 
     async def _remove_session(self, session_id):  # type: ignore[no-untyped-def]
         session = self.sessions.get(session_id)
         if session is not None:
-            # Dừng timer trước khi nhả quyền.
+            # Stop the timer before releasing ownership.
             try:
                 await session.auto_save_manager.stop_periodic_save()
             except Exception:  # noqa: BLE001
                 pass
-            # F-18: chờ thao tác ghi đang chạy trên đích của session kết thúc
-            # rồi mới nhả quyền. Nếu nhả sớm, session khác có thể acquire cùng
-            # đích trong khi write cũ còn chạy → hai writer cùng một file.
+            # F-18: wait for the running write on the session's target to finish
+            # before releasing ownership. Releasing early lets another session
+            # acquire the same target while the old write is still running → two
+            # writers on one file.
             target = session.file_path
             if target:
                 key = COORDINATOR._key(target)
@@ -1524,7 +1529,7 @@ def apply() -> dict[str, Any]:
     changed.append("đóng session nhả quyền ghi")
 
     # -- 4.16 F-50/F-66: capabilities khớp registry ----------------------
-    # Sửa metadata trong get_server_info để dùng tên tool thật.
+    # Fix the metadata in get_server_info to use the real tool names.
     import src.csv_editor.server as server_mod
 
     _orig_server_info = server_mod.get_server_info
@@ -1543,7 +1548,7 @@ def apply() -> dict[str, Any]:
     changed.append("F-50/F-66: capabilities dùng tên tool thật")
 
     # -- 4.17 F-48/F-49/F-64/F-65: cấu hình runtime ----------------------
-    # Đọc và validate một lần; áp dụng cho SessionManager và info/health.
+    # Read and validate once; apply to SessionManager and info/health.
     def _read_positive_int(name: str, default: int) -> int:
         raw = os.getenv(name)
         if raw is None or raw == "":
@@ -1577,7 +1582,7 @@ def apply() -> dict[str, Any]:
     session_mod.SessionManager.__init__ = _mgr_init  # type: ignore[method-assign]
     changed.append("F-48/F-64: SessionManager đọc cấu hình runtime")
 
-    # -- 4.18 F-53/F-75/F-76: resource data giới hạn và JSON nghiêm ngặt -
+    # -- 4.18 F-53/F-75/F-76: resource data limits and strict JSON --------
     _orig_get_csv_data = server_mod.get_csv_data
 
     RESOURCE_MAX_ROWS = 10_000
@@ -1589,7 +1594,7 @@ def apply() -> dict[str, Any]:
         if not session or session.df is None:
             return {"error": "Session not found or no data loaded"}
         df = session.df
-        # F-75: kiểm tra trần trước khi dựng records.
+        # F-75: check the cap before building records.
         if len(df) > RESOURCE_MAX_ROWS:
             return {
                 "error": "resource_too_large",
@@ -1600,7 +1605,7 @@ def apply() -> dict[str, Any]:
                 "rows": len(df),
                 "max_rows": RESOURCE_MAX_ROWS,
             }
-        # F-76: chuẩn hoá non-finite thành null, giống tool output.
+        # F-76: normalize non-finite to null, like the tool output.
         records = df.replace([float("inf"), float("-inf")], None).to_dict("records")
         payload = {"session_id": session_id, "data": records, "shape": df.shape}
         import json as _json
@@ -1620,13 +1625,13 @@ def apply() -> dict[str, Any]:
     server_mod.get_csv_data = _get_csv_data  # type: ignore[assignment]
     changed.append("F-53/F-75/F-76: resource data giới hạn và JSON nghiêm ngặt")
 
-    # -- 4.19 F-38/F-35: TTL/eviction qua luồng đóng ---------------------
+    # -- 4.19 F-38/F-35: TTL/eviction via the shared close path -----------
     _orig_create_session = session_mod.SessionManager.create_session
 
     def _create_session(self):  # type: ignore[no-untyped-def]
-        # B-01: dọn session hết TTL ngay tại đây. `_cleanup_expired` gốc chỉ
-        # đánh dấu vào sessions_to_cleanup, và `cleanup_marked_sessions` không
-        # được gọi ở đâu, nên session hết hạn vẫn chiếm quota và giữ owner ghi.
+        # B-01: clean up expired sessions right here. The original `_cleanup_expired`
+        # only marks them in sessions_to_cleanup, and `cleanup_marked_sessions` is
+        # never called, so an expired session still holds quota and write ownership.
         expired = [sid for sid, s in self.sessions.items() if s.is_expired()]
         for sid in expired:
             evicted = self.sessions.pop(sid, None)
@@ -1647,8 +1652,8 @@ def apply() -> dict[str, Any]:
         self._cleanup_expired()
         if len(self.sessions) >= self.max_sessions:
             oldest = min(self.sessions.values(), key=lambda s: s.last_accessed)
-            # F-38: dừng timer VÀ nhả quyền ghi trước khi bỏ session, nếu không
-            # session mới sẽ bị chặn bởi owner còn sót.
+            # F-38: stop the timer AND release write ownership before dropping the
+            # session, otherwise the new session is blocked by a leftover owner.
             evicted = self.sessions.pop(oldest.session_id)
             try:
                 import asyncio as _aio
@@ -1660,8 +1665,8 @@ def apply() -> dict[str, Any]:
                 pass
             target = evicted.file_path
             if target:
-                # Dùng release_sync để dọn cả owner lẫn write_lock, không chỉ pop
-                # owner (trước đây bỏ sót _write_locks → rò rỉ lock).
+                # Use release_sync to clear both the owner and the write_lock, not just
+                # pop the owner (previously missed _write_locks → leaked lock).
                 COORDINATOR.release_sync(target, f"csv:{evicted.session_id}")
         session = session_mod.CSVSession(ttl_minutes=self.ttl_minutes)
         self.sessions[session.session_id] = session
@@ -1670,8 +1675,8 @@ def apply() -> dict[str, Any]:
     session_mod.SessionManager.create_session = _create_session  # type: ignore[method-assign]
     changed.append("F-38: eviction dừng timer trước khi bỏ session")
 
-    # -- 4.21 F-24: cast str giữ null là null ---------------------------
-    # astype(str) biến NaN thành "nan". Dùng nullable string dtype.
+    # -- 4.21 F-24: str cast keeps null as null ---------------------------
+    # astype(str) turns NaN into "nan". Use the nullable string dtype.
     _orig_change_type2 = transformations.change_column_type
 
     async def _change_column_type2(session_id, column, dtype, errors="coerce",
@@ -1690,7 +1695,7 @@ def apply() -> dict[str, Any]:
         original_dtype = str(col.dtype)
         null_before = int(col.isna().sum())
 
-        # Giữ null, chỉ ép giá trị không null thành chuỗi.
+        # Keep null, only cast non-null values to string.
         converted = [
             None if pd.isna(v) else str(v) for v in col
         ]
@@ -1709,9 +1714,9 @@ def apply() -> dict[str, Any]:
     transformations.change_column_type = _change_column_type2  # type: ignore[assignment]
     changed.append("F-24: cast str giữ null là null")
 
-    # -- 4.23 F-19/F-20/F-21: validator grammar công thức ----------------
-    # Contract: grammar đóng (docs/contracts/formula-grammar.md). Chặn
-    # aggregate, lambda, IfExp, f-string, matmul trước khi gọi df.eval.
+    # -- 4.23 F-19/F-20/F-21: formula grammar validator -------------------
+    # Contract: closed grammar (docs/contracts/formula-grammar.md). Block
+    # aggregate, lambda, IfExp, f-string, matmul before calling df.eval.
     import re as _re
 
     _ALLOWED_FUNCS = {
@@ -1730,17 +1735,17 @@ def apply() -> dict[str, Any]:
     _AGGREGATES = {"sum", "mean", "count", "std", "var", "median", "min", "max"}
 
     def _validate_formula(formula: str, columns: list[str]) -> str | None:
-        """Trả mã lỗi nếu công thức ngoài grammar, None nếu hợp lệ."""
+        """Return an error code if the formula is outside the grammar, None if valid."""
         for pattern, code in _FORBIDDEN_PATTERNS:
             if _re.search(pattern, formula):
                 return code
-        # Kiểm tra hàm được gọi.
+        # Check called functions.
         for name in _re.findall(r"([A-Za-z_][A-Za-z0-9_]*)\s*\(", formula):
             if name not in _ALLOWED_FUNCS:
                 if name in _AGGREGATES:
                     return f"unknown_function: {name} (aggregate không thuộc công thức)"
                 return f"unknown_function: {name}"
-        # Kiểm tra định danh: phải là cột, hằng true/false, hoặc hàm.
+        # Check identifiers: must be a column, the true/false constant, or a function.
         for name in _re.findall(r"[A-Za-z_][A-Za-z0-9_]*", formula):
             if name in _ALLOWED_FUNCS or name in ("and", "or", "not", "true", "false"):
                 continue
@@ -1764,7 +1769,7 @@ def apply() -> dict[str, Any]:
     transformations.add_column = _add_column  # type: ignore[assignment]
     changed.append("F-19/F-20/F-21: validator grammar công thức")
 
-    # -- 4.24 Bọc lại các tool mutation vừa bị thay ----------------------
+    # -- 4.24 Re-wrap the mutation tools just replaced --------------------
     # `add_column`'s formula validator delegates to the mutation wrapper
     # installed in §3.8, so wrapping it again here would create two history
     # revisions for one column addition. The validator layer itself is not a

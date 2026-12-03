@@ -1,7 +1,7 @@
-//! File Tools — MCP server cho thao tác CSV.
+//! File Tools — MCP server for CSV operations.
 //!
-//! Port từ `csv-editor` Python sang Rust + Polars. Phase 1 là prototype
-//! một luồng hoàn chỉnh; xem `docs/phases/phase-1-prototype.md`.
+//! Ported from the Python `csv-editor` to Rust + Polars. Phase 1 is a
+//! complete single-flow prototype; see `docs/phases/phase-1-prototype.md`.
 
 pub mod config;
 pub mod error;
@@ -9,6 +9,6 @@ pub mod features;
 pub mod server;
 pub mod shared;
 
-/// Phiên bản server, dùng cho `health_check` và `get_server_info`.
+/// Server version, used by `health_check` and `get_server_info`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub mod bench;

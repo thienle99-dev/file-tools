@@ -1,7 +1,7 @@
-"""Đối chiếu prototype Python + Polars với binary Rust trên cùng input.
+"""Cross-check the Python + Polars prototype against the Rust binary on the same input.
 
-Mục đích: xác nhận hai cấu hình tương đương chức năng cho **cùng kết quả**
-trên cùng workload. Đây là điều kiện tiên quyết trước khi so tốc độ.
+Purpose: confirm the two functionally equivalent configurations give the **same
+result** on the same workload. This is a prerequisite before comparing speed.
 
 Chạy:
     PYTHONPATH=benchmarks/.deps <python> benchmarks/python/cross_check.py
@@ -25,7 +25,7 @@ BIN = Path(__file__).resolve().parents[2] / "target" / "debug" / "file-tools"
 
 
 class RustServer:
-    """Client MCP tối giản cho binary Rust."""
+    """Minimal MCP client for the Rust binary."""
 
     def __init__(self) -> None:
         self.proc = subprocess.Popen(
@@ -149,7 +149,7 @@ def main() -> int:
         )
         check("group rows", r_g["rows"] == p_g.rows, f"rust={r_g['rows']}, py={p_g.rows}")
 
-        # --- giá trị group phải khớp ---
+        # --- group values must match ---
         rust_rows = sorted(
             (row["dept"], row["salary_sum"]) for row in r_g["data"]
         )
@@ -159,9 +159,9 @@ def main() -> int:
         )
         check("group values", rust_rows == py_rows, f"rust={rust_rows}, py={py_rows}")
 
-        # --- save: bytes phải giống hệt nhau ---
-        # Sau khi cả hai bản sắp group_by theo cột group, thứ tự dòng xác định
-        # nên bytes thô phải trùng.
+        # --- save: bytes must be identical ---
+        # After both sides sort group_by by the group column, row order is
+        # deterministic, so the raw bytes must match.
         r_out = os.path.join(tmp, "rust_out.csv")
         p_out = os.path.join(tmp, "py_out.csv")
         rust.call("save_csv", {"session_id": sid, "file_path": r_out})

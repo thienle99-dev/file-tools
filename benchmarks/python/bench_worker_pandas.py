@@ -1,7 +1,8 @@
-"""Benchmark worker cho baseline pandas tương đương chức năng (Phase 1).
+"""Benchmark worker for the functionally equivalent pandas baseline (Phase 1).
 
-Chạy trong Python environment của checkout csv-editor, áp dụng baseline_patch
-chỉ trong process này và đo một session/workload CSV end-to-end ở tầng engine.
+Runs in the csv-editor checkout's Python environment, applies baseline_patch
+only in this process, and measures one CSV session/workload end-to-end at the
+engine layer.
 """
 
 from __future__ import annotations
@@ -109,10 +110,10 @@ async def one_run(csv_path: Path, autosave: bool, run_idx: int, exact: bool) -> 
         redone = await session.redo()
         redo_ms = (time.perf_counter() - t0) * 1000
         cols_after_redo = len(session.df.columns)
-        # Chụp frame ngay sau redo: sort/group phía dưới sẽ đổi session.df.
+        # Snapshot the frame right after redo: sort/group below will change session.df.
         frame_after_redo = session.df.copy()
-        # Chụp hash file nguồn ngay sau redo: sort/group phía dưới cũng trigger
-        # autosave và ghi đè file nguồn bằng kết quả group.
+        # Snapshot the source file hash right after redo: sort/group below also
+        # trigger autosave and overwrite the source file with the group result.
         work_hash_after_redo = file_sha256(work) if autosave else None
 
         t0 = time.perf_counter()
@@ -121,7 +122,7 @@ async def one_run(csv_path: Path, autosave: bool, run_idx: int, exact: bool) -> 
 
         rows_saved = count_csv_rows(out) if out.exists() else -1
 
-        # sort: nhiều cột (category tăng, amount giảm).
+        # sort: multiple columns (category ascending, amount descending).
         t0 = time.perf_counter()
         sorted_result = await transformations.sort_data(
             sid, [{"column": "category", "ascending": True}, {"column": "amount", "ascending": False}]

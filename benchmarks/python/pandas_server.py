@@ -1,11 +1,12 @@
-"""Chạy server MCP pandas (baseline tương đương chức năng) qua stdio.
+"""Run the pandas MCP server (functionally equivalent baseline) over stdio.
 
-Áp `baseline_patch.apply()` rồi **reload** module server để mọi tool binding trỏ
-tới hàm đã vá cuối cùng (server.py bind `from .tools.X import Y as _Y` lúc
-import; apply() import server ở bước 4.16, trước khi 4.24 bọc lại vài tool, nên
-phải reload).
+Applies `baseline_patch.apply()` then **reloads** the server module so every
+tool binding points at the final patched function (server.py binds
+`from .tools.X import Y as _Y` at import time; apply() imports server at step
+4.16, before 4.24 re-wraps a few tools, so a reload is required).
 
-Dùng cho đo luồng liên tục qua stdio. Không sửa checkout Python gốc.
+Used for the continuous-flow-over-stdio measurement. Does not modify the
+original Python checkout.
 
 Chạy:
     PYTHONPATH=<checkout>:<benchmarks/python>:<benchmarks/.deps> \

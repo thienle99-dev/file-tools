@@ -1,4 +1,4 @@
-//! CLI, runtime, cấu hình và khởi tạo dependency.
+//! CLI, runtime, configuration and dependency initialization.
 
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -18,28 +18,28 @@ enum Transport {
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum Command {
-    /// Chạy MCP server (mặc định).
+    /// Run the MCP server (default).
     Serve,
-    /// Đo engine trực tiếp, không qua MCP transport.
+    /// Measure the engine directly, without the MCP transport.
     Bench,
 }
 
 #[derive(Debug, Parser)]
 #[command(name = "file-tools", version, about = "MCP server cho thao tác CSV")]
 struct Cli {
-    /// Lệnh: serve (mặc định) hoặc bench.
+    /// Command: serve (default) or bench.
     #[arg(long, value_enum, default_value = "serve")]
     command: Command,
 
-    /// Đường dẫn CSV cho `bench`.
+    /// CSV path for `bench`.
     #[arg(long)]
     csv: Option<std::path::PathBuf>,
 
-    /// Số lượt đo cho `bench`.
+    /// Number of measured runs for `bench`.
     #[arg(long, default_value_t = 10)]
     runs: usize,
 
-    /// Số lượt warm-up cho `bench`.
+    /// Number of warm-up runs for `bench`.
     #[arg(long, default_value_t = 3)]
     warmup: usize,
 
@@ -47,35 +47,35 @@ struct Cli {
     #[arg(long)]
     autosave: bool,
 
-    /// Số thread cho CSV reader trong `bench` (mặc định theo Polars).
+    /// Thread count for the CSV reader in `bench` (defaults to Polars).
     #[arg(long)]
     read_threads: Option<usize>,
 
-    /// Bật rechunk sau khi đọc CSV trong `bench`.
+    /// Enable rechunk after reading CSV in `bench`.
     #[arg(long)]
     read_rechunk: bool,
 
-    /// Bật chế độ low-memory của CSV reader trong `bench`.
+    /// Enable the CSV reader's low-memory mode in `bench`.
     #[arg(long)]
     read_low_memory: bool,
 
-    /// Dùng schema cố định của fixture benchmark (chỉ để đo inference).
+    /// Use the benchmark fixture's fixed schema (only to measure inference).
     #[arg(long)]
     fixture_schema: bool,
 
-    /// Kích thước chunk cho CSV reader trong `bench`.
+    /// Chunk size for the CSV reader in `bench`.
     #[arg(long)]
     read_chunk_size: Option<usize>,
 
-    /// Cache Arrow IPC cho các lần đọc CSV lặp lại (chỉ benchmark/prototype).
+    /// Arrow IPC cache for repeated CSV reads (benchmark/prototype only).
     #[arg(long)]
     cache_dir: Option<std::path::PathBuf>,
 
-    /// Giới hạn tổng dung lượng file Arrow IPC (mặc định 2 GiB; 0 để xóa/tắt cache).
+    /// Total size limit for Arrow IPC files (default 2 GiB; 0 to clear/disable the cache).
     #[arg(long, default_value_t = 2 * 1024 * 1024 * 1024u64)]
     cache_max_bytes: u64,
 
-    /// Chỉ đo load, không chạy filter/edit/save/sort/group.
+    /// Measure load only, without filter/edit/save/sort/group.
     #[arg(long)]
     load_only: bool,
 
@@ -99,7 +99,7 @@ struct Cli {
 fn main() -> ExitCode {
     let cli = Cli::parse();
 
-    // Log ra stderr để stdout của stdio chỉ chứa dữ liệu protocol.
+    // Log to stderr so stdio's stdout only carries protocol data.
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(&cli.log_level));
     tracing_subscriber::fmt()
@@ -107,7 +107,7 @@ fn main() -> ExitCode {
         .with_writer(std::io::stderr)
         .init();
 
-    // Lệnh bench: đo engine trực tiếp, không mở transport.
+    // Bench command: measure the engine directly, without opening a transport.
     if matches!(cli.command, Command::Bench) {
         let Some(csv) = cli.csv else {
             eprintln!("bench cần --csv <path>");
@@ -128,13 +128,17 @@ fn main() -> ExitCode {
             cli.runs,
             cli.warmup,
             cli.autosave,
-            cli.read_threads,
-            cli.read_rechunk,
-            cli.read_low_memory,
-            cli.fixture_schema,
-            cli.read_chunk_size,
-            cli.cache_dir,
-            cli.cache_max_bytes,
+            file_tools::bench::ReadOptions {
+                threads: cli.read_threads,
+                rechunk: cli.read_rechunk,
+                low_memory: cli.read_low_memory,
+                fixture_schema: cli.fixture_schema,
+                chunk_size: cli.read_chunk_size,
+            },
+            file_tools::bench::CacheOptions {
+                dir: cli.cache_dir,
+                max_bytes: cli.cache_max_bytes,
+            },
             cli.load_only,
         )) {
             Ok(()) => ExitCode::SUCCESS,
@@ -145,7 +149,7 @@ fn main() -> ExitCode {
         };
     }
 
-    // Đọc và validate cấu hình trước khi mở transport.
+    // Read and validate configuration before opening the transport.
     let config = match Config::from_env() {
         Ok(c) => c,
         Err(e) => {
@@ -154,14 +158,14 @@ fn main() -> ExitCode {
         }
     };
 
-    // Kiểm tra trùng tên tool trước khi chèn route.
+    // Check for duplicate tool names before inserting routes.
     let registrations = file_tools::features::csv::registrations();
     if let Err(e) = check_unique(&registrations) {
         eprintln!("khởi động thất bại: {e}");
         return ExitCode::FAILURE;
     }
 
-    // Một coordinator dùng chung cho toàn server.
+    // One coordinator shared across the whole server.
     let coordinator = Arc::new(WriteCoordinator::new());
     let info = ServerInfo::from_config(&config);
 

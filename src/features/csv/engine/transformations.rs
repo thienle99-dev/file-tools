@@ -1,6 +1,7 @@
-//! Biến đổi bảng bằng Polars.
+//! Frame transformations with Polars.
 //!
-//! Mỗi hàm nhận `&DataFrame` và trả `DataFrame` mới, không sửa bảng gốc.
+//! Each function takes `&DataFrame` and returns a new `DataFrame`, without
+//! modifying the original frame.
 
 use polars::prelude::*;
 
@@ -15,7 +16,7 @@ fn column<'a>(df: &'a DataFrame, name: &str) -> Result<&'a Column, ServiceError>
         .map_err(|_| ServiceError::ColumnNotFound(name.to_string()))
 }
 
-/// Expr cho một điều kiện filter.
+/// Expr for one filter condition.
 fn condition_expr(
     df: &DataFrame,
     column_name: &str,
@@ -63,7 +64,7 @@ fn condition_expr(
     Ok(expr)
 }
 
-/// Gộp nhiều Expr thành một Expr list literal.
+/// Combine multiple Exprs into one list literal Expr.
 fn concat_expr(items: Vec<Expr>) -> Expr {
     if items.len() == 1 {
         return items.into_iter().next().expect("một phần tử");
@@ -71,7 +72,7 @@ fn concat_expr(items: Vec<Expr>) -> Expr {
     concat_list(items).expect("concat_list")
 }
 
-/// Expr so sánh cột với một scalar JSON.
+/// Expr comparing a column with a JSON scalar.
 fn compare_expr(c: Expr, operator: &str, value: &serde_json::Value) -> Result<Expr, ServiceError> {
     use serde_json::Value as J;
 
@@ -129,7 +130,7 @@ fn compare_expr(c: Expr, operator: &str, value: &serde_json::Value) -> Result<Ex
     Ok(expr)
 }
 
-/// Lọc dòng theo danh sách điều kiện.
+/// Filter rows by a list of conditions.
 pub fn filter_rows(
     df: &DataFrame,
     conditions: &[(String, String, Option<serde_json::Value>)],
@@ -166,8 +167,8 @@ pub fn filter_rows(
 
 /// Sort nhiều cột.
 ///
-/// Dùng lazy để Polars tối ưu. Eager `DataFrame::sort` clone rồi sort_in_place,
-/// chậm hơn ~2.7× trên bảng lớn (đo ở 500 MB: eager 828 ms vs lazy 309 ms).
+/// Uses lazy so Polars can optimize. Eager `DataFrame::sort` clones then
+/// sort_in_place, ~2.7× slower on large frames (measured at 500 MB: eager 828 ms vs lazy 309 ms).
 pub fn sort_data(df: &DataFrame, specs: &[(String, bool)]) -> Result<DataFrame, ServiceError> {
     if specs.is_empty() {
         return Err(ServiceError::Engine("no_sort_columns".into()));
@@ -187,7 +188,7 @@ pub fn sort_data(df: &DataFrame, specs: &[(String, bool)]) -> Result<DataFrame, 
         .map_err(engine_err)
 }
 
-/// Chọn cột theo thứ tự yêu cầu.
+/// Select columns in the requested order.
 pub fn select_columns(df: &DataFrame, names: &[String]) -> Result<DataFrame, ServiceError> {
     for n in names {
         column(df, n)?;
@@ -196,7 +197,7 @@ pub fn select_columns(df: &DataFrame, names: &[String]) -> Result<DataFrame, Ser
         .map_err(engine_err)
 }
 
-/// Đổi tên cột. Từ chối nếu kết quả có tên trùng.
+/// Rename columns. Rejects if the result has duplicate names.
 pub fn rename_columns(
     df: &DataFrame,
     mapping: &std::collections::BTreeMap<String, String>,
@@ -237,7 +238,7 @@ pub fn remove_columns(df: &DataFrame, names: &[String]) -> Result<DataFrame, Ser
     Ok(df.drop_many(names.iter().map(|s| s.as_str())))
 }
 
-/// Thêm cột hằng.
+/// Add a constant column.
 pub fn add_constant_column(
     df: &DataFrame,
     name: &str,
@@ -267,7 +268,7 @@ pub fn add_constant_column(
     Ok(out)
 }
 
-/// Group by và aggregate.
+/// Group by and aggregate.
 pub fn group_by_aggregate(
     df: &DataFrame,
     group_by: &[String],
@@ -309,15 +310,15 @@ pub fn group_by_aggregate(
         .collect()
         .map_err(engine_err)?;
 
-    // Sắp cột: group trước, rồi aggregate theo thứ tự khai báo.
+    // Column order: group columns first, then aggregates in declaration order.
     let mut order: Vec<String> = group_by.to_vec();
     order.extend(out_names);
     out = out
         .select(order.iter().map(|s| s.as_str()))
         .map_err(engine_err)?;
 
-    // Thứ tự dòng sau group_by không xác định giữa các lần chạy và giữa các
-    // engine. Sắp theo cột group để kết quả tái lập được.
+    // Row order after group_by is unspecified across runs and across engines.
+    // Sort by the group columns so the result is reproducible.
     let by: Vec<&str> = group_by.iter().map(|s| s.as_str()).collect();
     out = out
         .sort(by, SortMultipleOptions::default().with_maintain_order(true))
@@ -325,7 +326,7 @@ pub fn group_by_aggregate(
     Ok(out)
 }
 
-/// Tối đa 5 dòng đầu dưới dạng JSON records.
+/// First 5 rows as JSON records.
 pub fn preview(df: &DataFrame, limit: usize) -> Vec<serde_json::Value> {
     let n = df.height().min(limit);
     let head = df.head(Some(n));
@@ -341,7 +342,7 @@ pub fn preview(df: &DataFrame, limit: usize) -> Vec<serde_json::Value> {
     out
 }
 
-/// Chuyển `AnyValue` sang JSON. NaN/±Infinity thành null theo contract.
+/// Convert `AnyValue` to JSON. NaN/±Infinity become null per contract.
 pub fn any_to_json(v: AnyValue<'_>) -> serde_json::Value {
     use serde_json::Value as J;
     match v {

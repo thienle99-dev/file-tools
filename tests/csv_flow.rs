@@ -1,8 +1,8 @@
-//! Integration test cho luồng CSV qua MCP stdio.
+//! Integration test for the CSV flow over MCP stdio.
 //!
-//! Chạy binary thật, giao tiếp JSON-RPC, và xác nhận các hành vi then chốt
-//! của Phase 1: load, filter, sort, group, undo/redo, save, close, cùng các
-//! trường hợp lỗi.
+//! Runs the real binary, talks JSON-RPC, and confirms the key Phase 1
+//! behaviors: load, filter, sort, group, undo/redo, save, close, plus the
+//! error cases.
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -67,7 +67,7 @@ impl Server {
         self.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}}));
     }
 
-    /// Gọi tool, trả `structuredContent`.
+    /// Call a tool, returning `structuredContent`.
     fn call(&mut self, name: &str, args: Value) -> Value {
         let id = self.next_id;
         self.next_id += 1;
@@ -217,14 +217,14 @@ fn errors_have_stable_codes() {
     let csv = write_csv(dir.path(), "d.csv", SAMPLE);
     let mut s = Server::start();
 
-    // Session không tồn tại.
+    // Session does not exist.
     let e = s.call(
         "load_csv",
         json!({"file_path": csv.to_string_lossy(), "session_id": "khong-ton-tai"}),
     );
     assert_eq!(e["code"], "invalid_session", "e={e}");
 
-    // File không tồn tại.
+    // File does not exist.
     let e = s.call("load_csv", json!({"file_path": "/nope/x.csv"}));
     assert_eq!(e["success"], false, "e={e}");
 
@@ -233,14 +233,14 @@ fn errors_have_stable_codes() {
         .unwrap()
         .to_string();
 
-    // Cột không tồn tại.
+    // Column does not exist.
     let e = s.call(
         "filter_rows",
         json!({"session_id": sid, "conditions": [{"column": "zzz", "operator": ">", "value": 1}]}),
     );
     assert_eq!(e["code"], "column_not_found", "e={e}");
 
-    // Mode không hợp lệ.
+    // Invalid mode.
     let e = s.call(
         "filter_rows",
         json!({"session_id": sid, "mode": "xor",
@@ -248,14 +248,14 @@ fn errors_have_stable_codes() {
     );
     assert_eq!(e["success"], false, "e={e}");
 
-    // Rename tạo tên trùng.
+    // Rename creates a duplicate name.
     let e = s.call(
         "rename_columns",
         json!({"session_id": sid, "mapping": {"name": "dept"}}),
     );
     assert_eq!(e["code"], "duplicate_column_names", "e={e}");
 
-    // Undo khi không còn gì.
+    // Undo when nothing is left.
     let e = s.call("undo", json!({"session_id": sid}));
     assert_eq!(e["code"], "no_operations_to_undo", "e={e}");
 }

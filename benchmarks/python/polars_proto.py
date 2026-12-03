@@ -1,16 +1,16 @@
-"""Prototype Python + Polars cho benchmark CSV (Phase 1).
+"""Python + Polars prototype for the CSV benchmark (Phase 1).
 
-Mục đích: cấu hình thứ ba của baseline tương đương chức năng. Giúp phân biệt
-lợi ích do **engine** (pandas → Polars) với lợi ích do **đổi ngôn ngữ**
-(Python → Rust).
+Purpose: the third configuration of the functionally equivalent baseline. Helps
+separate the benefit from the **engine** (pandas → Polars) from the benefit from
+**changing language** (Python → Rust).
 
-Phải giữ **cùng** mức đảm bảo với bản Rust và baseline pandas đã sửa:
+Must keep the **same** guarantees as the Rust build and the patched pandas baseline:
 
-- History: snapshot sau mỗi thao tác, undo/redo đúng một bước.
-- Fingerprint: BLAKE3 theo chunk, kiểm tra trước replace.
-- Ghi file: temp cùng thư mục → fsync file → replace → fsync thư mục cha.
-- Owner theo đích: hai session cùng đích nhận `file_conflict`.
-- Auto-save: mặc định tắt, chạy sau commit, gắn với revision.
+- History: snapshot after every operation, undo/redo moves exactly one step.
+- Fingerprint: BLAKE3 by chunk, checked before replace.
+- File write: temp in the same directory → fsync file → replace → fsync parent directory.
+- Owner per target: two sessions on the same target get `file_conflict`.
+- Auto-save: off by default, runs after commit, tied to the revision.
 
 Chạy: `python benchmarks/python/polars_proto.py`
 """
@@ -27,12 +27,12 @@ import blake3
 import polars as pl
 
 # ---------------------------------------------------------------------------
-# Fingerprint và write coordinator (cùng thuật toán với bản Rust)
+# Fingerprint and write coordinator (same algorithm as the Rust build)
 # ---------------------------------------------------------------------------
 
 
 def fingerprint_bytes(path: Path) -> str | None:
-    """BLAKE3 theo chunk 1 MiB. Trả None nếu file chưa tồn tại."""
+    """BLAKE3 by 1 MiB chunks. Returns None if the file does not exist yet."""
     if not path.exists():
         return None
     hasher = blake3.blake3()
@@ -43,7 +43,7 @@ def fingerprint_bytes(path: Path) -> str | None:
 
 
 def path_key(path: str | os.PathLike[str]) -> str:
-    """Key ổn định theo đường dẫn."""
+    """Stable key by path."""
     p = Path(path)
     if p.exists():
         return str(p.resolve())
@@ -57,7 +57,7 @@ class FileConflict(Exception):
 
 @dataclass
 class WriteCoordinator:
-    """Một instance dùng chung. Owner theo đích, fingerprint, atomic write."""
+    """One shared instance. Owner per target, fingerprint, atomic write."""
 
     owners: dict[str, str] = field(default_factory=dict)
     fingerprints: dict[str, str | None] = field(default_factory=dict)
@@ -123,7 +123,7 @@ class WriteCoordinator:
 
 
 # ---------------------------------------------------------------------------
-# History: snapshot sau mỗi thao tác
+# History: snapshot after every operation
 # ---------------------------------------------------------------------------
 
 
@@ -136,7 +136,7 @@ class Revision:
 
 @dataclass
 class History:
-    """snapshots[i] là trạng thái SAU thao tác i."""
+    """snapshots[i] is the state AFTER operation i."""
 
     session_id: str
     max_history: int = 100
@@ -145,7 +145,7 @@ class History:
     current_index: int = -1
 
     def push(self, operation: str, frame: pl.DataFrame) -> str:
-        # Cắt nhánh redo.
+        # Cut the redo branch.
         if self.current_index < len(self.revisions) - 1:
             self.revisions = self.revisions[: self.current_index + 1]
 
@@ -190,7 +190,7 @@ class History:
 
 @dataclass
 class AutoSaveConfig:
-    """Mặc định TẮT, không bao giờ mặc định overwrite."""
+    """Off by default, never defaults to overwrite."""
 
     enabled: bool = False
     mode: str = "disabled"  # disabled | after_operation | periodic | hybrid
@@ -249,7 +249,7 @@ class CommitResult:
 
 
 class CsvService:
-    """Cùng đường mutation → history → auto-save như bản Rust."""
+    """Same mutation → history → auto-save path as the Rust build."""
 
     def __init__(self, coordinator: WriteCoordinator) -> None:
         self.coordinator = coordinator
@@ -327,7 +327,7 @@ class CsvService:
 
 
 # ---------------------------------------------------------------------------
-# Transformations (cùng semantics với bản Rust)
+# Transformations (same semantics as the Rust build)
 # ---------------------------------------------------------------------------
 
 
@@ -455,12 +455,12 @@ def group_by_aggregate(
     out = df.group_by(group_by).agg(aggs)
     order = list(group_by) + [f"{c}_{f}" for c, f in aggregations.items()]
     out = out.select(order)
-    # Thứ tự dòng sau group_by không xác định; sắp theo cột group để tái lập.
+    # Row order after group_by is unspecified; sort by the group columns to be reproducible.
     return out.sort(group_by, maintain_order=True)
 
 
 def preview(df: pl.DataFrame, limit: int = 5) -> list[dict[str, Any]]:
-    """Tối đa `limit` dòng đầu, NaN/±Infinity thành None."""
+    """First `limit` rows, NaN/±Infinity become None."""
     head = df.head(limit)
     rows = head.to_dicts()
     for row in rows:

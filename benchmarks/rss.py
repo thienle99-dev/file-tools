@@ -1,7 +1,7 @@
-"""Đo tài nguyên process con bằng `os.wait4` để lấy peak RSS thật.
+"""Measure child process resources with `os.wait4` to get true peak RSS.
 
-`ps -o rss=` chỉ trả RSS tại một thời điểm, không phải peak. `os.wait4` trả
-`ru_maxrss` — peak RSS thật của process con trong suốt vòng đời nó.
+`ps -o rss=` returns RSS at one instant, not the peak. `os.wait4` returns
+`ru_maxrss` — the true peak RSS of the child process over its lifetime.
 """
 
 from __future__ import annotations
@@ -12,15 +12,15 @@ import sys
 
 
 def peak_rss_kb_of_child(proc: subprocess.Popen) -> int:
-    """Peak RSS của process con, tính bằng KB.
+    """Peak RSS of the child process, in KB.
 
-    Phải gọi **sau** khi process con kết thúc. Trên macOS `ru_maxrss` tính
-    bằng byte; trên Linux tính bằng KB.
+    Must be called **after** the child process exits. On macOS `ru_maxrss` is
+    in bytes; on Linux it is in KB.
     """
     try:
         _, status, usage = os.wait4(proc.pid, 0)
     except ChildProcessError:
-        # Process đã được wait ở nơi khác.
+        # Process was already waited elsewhere.
         return 0
     except OSError:
         return 0
@@ -31,7 +31,7 @@ def peak_rss_kb_of_child(proc: subprocess.Popen) -> int:
 
 
 def peak_rss_kb_self() -> int:
-    """Peak RSS của process hiện tại, tính bằng KB."""
+    """Peak RSS of the current process, in KB."""
     import resource
 
     usage = resource.getrusage(resource.RUSAGE_SELF)

@@ -1,7 +1,7 @@
-//! Engine CSV: Polars và quy tắc dữ liệu.
+//! CSV engine: Polars and data rules.
 //!
-//! Không tự cập nhật registry, history hoặc auto-save. Chỉ nhận bảng và trả
-//! bảng mới, hoặc lỗi.
+//! Does not update the registry, history or auto-save itself. Only takes a
+//! frame and returns a new frame, or an error.
 
 pub mod expressions;
 pub mod transformations;

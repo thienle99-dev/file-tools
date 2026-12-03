@@ -1,8 +1,8 @@
-//! Quyền ghi theo đích, identity và fingerprint.
+//! Write ownership per target, identity and fingerprint.
 //!
-//! Mỗi file đích trong process chỉ có **một** owner được quyền ghi. Owner thứ
-//! hai yêu cầu cùng đích nhận `file_conflict`. Fingerprint BLAKE3 phát hiện
-//! file bị sửa ngoài trước khi replace.
+//! Each target file in the process has **one** owner allowed to write. A second
+//! owner requesting the same target gets `file_conflict`. A BLAKE3 fingerprint
+//! detects external modification before replace.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -24,7 +24,7 @@ pub struct WriteTiming {
     pub fingerprint_after: Duration,
 }
 
-/// Định danh owner quyền ghi. Phân biệt được feature và session/request.
+/// Write-ownership owner identifier. Distinguishes feature and session/request.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct OwnerId(pub String);
 
@@ -34,7 +34,7 @@ impl OwnerId {
     }
 }
 
-/// Fingerprint nội dung file. `None` nghĩa là file chưa tồn tại.
+/// File content fingerprint. `None` means the file does not exist yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fingerprint {
     Missing,
@@ -80,7 +80,7 @@ struct Inner {
     fingerprints: HashMap<PathBuf, Fingerprint>,
 }
 
-/// Bộ điều phối ghi dùng chung toàn server.
+/// Server-wide shared write coordinator.
 #[derive(Debug, Default)]
 pub struct WriteCoordinator {
     inner: Mutex<Inner>,
@@ -91,7 +91,7 @@ impl WriteCoordinator {
         Self::default()
     }
 
-    /// Giữ quyền ghi cho `owner` trên `path`. Lỗi nếu owner khác đang giữ.
+    /// Hold write ownership for `owner` on `path`. Errors if another owner holds it.
     pub fn acquire(&self, path: &Path, owner: &OwnerId) -> Result<PathBuf, Error> {
         let key = atomic_write::normalize(path);
         let mut inner = self.inner.lock().expect("coordinator lock");
@@ -107,7 +107,7 @@ impl WriteCoordinator {
         }
     }
 
-    /// Nhả quyền ghi nếu `owner` đang giữ.
+    /// Release write ownership if `owner` holds it.
     pub fn release(&self, path: &Path, owner: &OwnerId) {
         let key = atomic_write::normalize(path);
         let mut inner = self.inner.lock().expect("coordinator lock");
@@ -116,7 +116,7 @@ impl WriteCoordinator {
         }
     }
 
-    /// Ghi nhận fingerprint hiện tại của đích (khi load hoặc nhận đích ghi).
+    /// Record the target's current fingerprint (on load or when taking a write target).
     pub fn remember(&self, path: &Path) -> Result<(), Error> {
         let key = atomic_write::normalize(path);
         let fp = fingerprint_of(&key)?;
@@ -131,10 +131,10 @@ impl WriteCoordinator {
         inner.fingerprints.insert(key, fp);
     }
 
-    /// Ghi atomic dưới quyền của `owner`.
+    /// Atomic write under `owner`'s ownership.
     ///
-    /// `release_after = false` giữ quyền sau khi ghi (đích gắn với session).
-    /// `release_after = true` nhả quyền ngay (export một lần).
+    /// `release_after = false` keeps ownership after writing (target tied to a session).
+    /// `release_after = true` releases immediately (one-off export).
     pub fn write<F>(
         &self,
         path: &Path,
@@ -149,7 +149,7 @@ impl WriteCoordinator {
             .map(|(key, _)| key)
     }
 
-    /// Ghi atomic và trả breakdown thời gian từng giai đoạn.
+    /// Atomic write returning a per-stage timing breakdown.
     pub fn write_profiled<F>(
         &self,
         path: &Path,
@@ -165,7 +165,7 @@ impl WriteCoordinator {
         let key = self.acquire(path, owner)?;
         timing.acquire = started.elapsed();
         let result = (|| {
-            // Kiểm tra file chưa bị sửa ngoài kể từ lần ghi nhận.
+            // Check the file was not modified externally since it was recorded.
             let expected = {
                 let inner = self.inner.lock().expect("coordinator lock");
                 inner.fingerprints.get(&key).cloned()
@@ -266,7 +266,7 @@ mod tests {
         let b = OwnerId::csv_session("b");
 
         c.write(&target, &a, true, |f| f.write_all(b"x")).unwrap();
-        // Owner đã nhả, owner khác ghi được.
+        // Owner released, another owner can write.
         c.write(&target, &b, true, |f| f.write_all(b"y")).unwrap();
     }
 }

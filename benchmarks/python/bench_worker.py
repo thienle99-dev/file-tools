@@ -1,7 +1,7 @@
-"""Worker đo workload Python + Polars trong process riêng.
+"""Worker measuring the Python + Polars workload in a separate process.
 
-Chạy như subprocess để harness lấy được peak RSS thật qua `os.wait4`.
-In JSON ra stdout: samples thô mỗi ca + số dòng + kết quả validation.
+Runs as a subprocess so the harness can get true peak RSS via `os.wait4`.
+Prints JSON to stdout: raw samples per case + row counts + validation result.
 
 Chạy:
     PYTHONPATH=benchmarks/.deps <python> benchmarks/python/bench_worker.py \
@@ -57,7 +57,7 @@ def file_sha256(path: str) -> str:
 
 
 def count_csv_rows(path: str) -> int:
-    """Đếm bản ghi CSV theo luồng, xử lý field có newline/quote bên trong.
+    """Count CSV records by streaming, handling fields with embedded newline/quote.
 
     Không dùng `pl.read_csv(path).height` vì nó nạp lại toàn bộ bảng vào
     process đang được đo, làm peak RSS phồng lên so với phía Rust (đếm ở
@@ -70,7 +70,7 @@ def count_csv_rows(path: str) -> int:
 
 
 def one_run(csv: str, work: str, autosave: bool, run_idx: int, exact: bool) -> dict:
-    """Chạy một lượt, trả timing từng ca và kết quả validation.
+    """Run one iteration, returning per-case timing and the validation result.
 
     `exact=True` giữ thêm hai frame tham chiếu để so khớp chính xác từng ô.
     Chế độ này chỉ dùng cho lượt validate riêng, **không** dùng cho lượt đo:
@@ -113,7 +113,7 @@ def one_run(csv: str, work: str, autosave: bool, run_idx: int, exact: bool) -> d
     add_result = svc.commit(sid, "add_column", lambda d: pp.add_constant_column(d, "flag", 1))
     edit_ms = (time.perf_counter() - t0) * 1000
     cols_after_add = len(svc.sessions[sid].frame().columns)
-    # Chụp frame ngay sau add: sort/group phía dưới sẽ đổi frame hiện tại.
+    # Snapshot the frame right after add: sort/group below will change the current frame.
     frame_after_add = svc.sessions[sid].frame()
 
     t0 = time.perf_counter()
@@ -126,20 +126,20 @@ def one_run(csv: str, work: str, autosave: bool, run_idx: int, exact: bool) -> d
     redo_ms = (time.perf_counter() - t0) * 1000
     cols_after_redo = len(svc.sessions[sid].frame().columns)
     frame_after_redo = svc.sessions[sid].frame()
-    # Chụp hash file nguồn ngay sau redo: sort/group phía dưới cũng trigger
-    # autosave và ghi đè file nguồn bằng kết quả group.
+    # Snapshot the source file hash right after redo: sort/group below also
+    # trigger autosave and overwrite the source file with the group result.
     work_hash_after_redo = file_sha256(work) if autosave else None
 
     out = os.path.join(tempfile.gettempdir(), f"bench_py_out_{run_idx}.csv")
     t0 = time.perf_counter()
     svc.save(sid, out)
     save_ms = (time.perf_counter() - t0) * 1000
-    # Đếm và hash theo luồng: không nạp lại bảng vào process đang được đo.
+    # Count and hash by streaming: do not reload the frame into the measured process.
     saved_rows = count_csv_rows(out)
     saved_hash = file_sha256(out)
     Path(out).unlink(missing_ok=True)
 
-    # sort: nhiều cột (category tăng, amount giảm).
+    # sort: multiple columns (category ascending, amount descending).
     t0 = time.perf_counter()
     sort_result = svc.commit(
         sid,
@@ -161,8 +161,8 @@ def one_run(csv: str, work: str, autosave: bool, run_idx: int, exact: bool) -> d
     group_ms = (time.perf_counter() - t0) * 1000
     rows_grouped = group_result.rows
 
-    # Validation: các bất biến phải giữ, nếu không lượt này không hợp lệ.
-    # Kiểm tra rẻ chạy ở mọi lượt; so khớp từng ô chỉ ở lượt validate riêng.
+    # Validation: the invariants must hold, otherwise this iteration is invalid.
+    # Cheap checks run every iteration; cell-by-cell comparison only in the separate validation run.
     checks = {
         "rows_loaded_positive": rows_loaded > 0,
         "filter_reduced": rows_filtered <= rows_loaded,

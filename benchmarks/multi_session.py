@@ -1,17 +1,18 @@
-"""Đo nhiều session độc lập (Phase 1, plan §4 workload "một session và nhiều session").
+"""Measure multiple independent sessions (Phase 1, plan §4 workload "one session and many sessions").
 
-Hai mô hình, cả hai qua MCP stdio:
+Two models, both over MCP stdio:
 
-- `shared`: **một** process server, N session độc lập chạy song song trong đó.
-- `processes`: **N** process server riêng, mỗi process một session.
+- `shared`: **one** server process, N independent sessions running concurrently in it.
+- `processes`: **N** separate server processes, one session each.
 
-Mỗi session load một bản sao fixture riêng (tránh conflict owner ghi), rồi chạy
-luồng `filter → add_column → undo → redo → save`. Đo wall-clock tổng cho N luồng
-song song, throughput = N / wall-clock, và peak RSS.
+Each session loads its own copy of the fixture (avoiding write-owner conflicts),
+then runs the `filter → add_column → undo → redo → save` flow. Measures total
+wall-clock for N concurrent flows, throughput = N / wall-clock, and peak RSS.
 
-**Concurrency thật:** client dùng asyncio với một reader task đọc stdout và
-dispatch phản hồi theo `id`. Nhiều coroutine gửi request đồng thời trên cùng
-một kết nối mà không tuần tự hoá (khác bản dùng threading + lock, vốn đo tuần tự).
+**Real concurrency:** the client uses asyncio with one reader task reading stdout
+and dispatching responses by `id`. Multiple coroutines send requests concurrently
+on the same connection without serializing (unlike the threading + lock version,
+which measured sequentially).
 
 Chạy:
     PYTHONPATH=benchmarks/.deps <python> benchmarks/multi_session.py \
@@ -42,7 +43,7 @@ class McpError(RuntimeError):
 
 
 class AsyncClient:
-    """Client MCP stdio bất đồng bộ, dispatch phản hồi theo id.
+    """Async MCP stdio client, dispatching responses by id.
 
     Một reader task đọc stdout liên tục; mỗi request chờ một Future theo id.
     Nhờ vậy nhiều coroutine gửi request đồng thời trên cùng kết nối mà không
@@ -126,7 +127,7 @@ class AsyncClient:
         await self._send({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}})
 
     def close(self) -> int:
-        """Đóng process, trả peak RSS KB qua wait4."""
+        """Close the process, returning peak RSS KB via wait4."""
         self._reader.cancel()
         try:
             self.proc.stdin.close()
@@ -184,7 +185,7 @@ async def bench_shared(csv: Path, n: int, runs: int, warmup: int) -> dict:
         valid = True
         try:
             await client.startup()
-            # Load tuần tự để tách chi phí load khỏi phần song song.
+            # Load sequentially to separate load cost from the concurrent part.
             sids = []
             rows_by_session = []
             for w in works:
@@ -227,7 +228,7 @@ async def bench_shared(csv: Path, n: int, runs: int, warmup: int) -> dict:
 
 
 async def bench_processes(csv: Path, n: int, runs: int, warmup: int) -> dict:
-    """N process riêng, mỗi process một session."""
+    """N separate processes, one session each."""
     times: list[float] = []
     rss_values: list[int] = []
     invalid = 0

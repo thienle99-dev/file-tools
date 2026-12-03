@@ -1,11 +1,11 @@
-//! Lỗi dùng chung toàn server.
+//! Server-wide shared errors.
 //!
-//! Chỉ chứa lỗi thật sự dùng chung, ví dụ `file_conflict`. Lỗi riêng của
-//! feature CSV nằm trong feature khi phát sinh.
+//! Only holds errors genuinely shared across the server, e.g. `file_conflict`.
+//! Errors specific to the CSV feature live in the feature where they arise.
 
 use std::path::PathBuf;
 
-/// Mã lỗi ổn định, dùng trong phản hồi MCP.
+/// Stable error codes, used in MCP responses.
 pub mod codes {
     pub const FILE_CONFLICT: &str = "file_conflict";
     pub const INVALID_SESSION: &str = "invalid_session";
@@ -27,24 +27,24 @@ pub mod codes {
     pub const TYPE_MISMATCH: &str = "type_mismatch";
 }
 
-/// Lỗi chung.
+/// Shared error.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    /// Hai owner yêu cầu ghi cùng một đích, hoặc file bị sửa ngoài.
+    /// Two owners request writing to the same target, or the file was modified externally.
     #[error("file_conflict: {path} — {reason}")]
     FileConflict { path: PathBuf, reason: String },
 
-    /// Session không tồn tại hoặc đã hết hạn.
+    /// Session does not exist or has expired.
     #[error("invalid_session: {0}")]
     InvalidSession(String),
 
-    /// Lỗi I/O.
+    /// I/O error.
     #[error("io: {0}")]
     Io(#[from] std::io::Error),
 }
 
 impl Error {
-    /// Mã lỗi ổn định cho phản hồi MCP.
+    /// Stable error code for MCP responses.
     pub fn code(&self) -> &'static str {
         match self {
             Error::FileConflict { .. } => codes::FILE_CONFLICT,

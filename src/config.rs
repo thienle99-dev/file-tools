@@ -1,23 +1,23 @@
-//! Cấu hình server và cấu hình từng nhóm chức năng.
+//! Server configuration and per-feature configuration.
 //!
-//! Theo contract cấu hình runtime trong plan §5: đọc **một lần** khi khởi
-//! động, validate trước khi mở transport, và dùng chung cho loader, session
-//! manager, `get_server_info` và `health_check`.
+//! Per the runtime configuration contract in plan §5: read **once** at startup,
+//! validate before opening the transport, and share across the loader, session
+//! manager, `get_server_info` and `health_check`.
 
 use std::env;
 
-/// Cấu hình hiệu lực của server.
+/// Effective server configuration.
 #[derive(Debug, Clone)]
 pub struct Config {
-    /// Trần byte dữ liệu CSV đi vào parser (`CSV_MAX_FILE_SIZE`, MiB).
+    /// Byte cap for CSV data entering the parser (`CSV_MAX_FILE_SIZE`, MiB).
     pub max_file_size_bytes: u64,
-    /// TTL không hoạt động của session (`CSV_SESSION_TIMEOUT`, phút).
+    /// Session inactivity TTL (`CSV_SESSION_TIMEOUT`, minutes).
     pub session_timeout_minutes: u64,
-    /// Số session đồng thời (`CSV_MAX_SESSIONS`).
+    /// Number of concurrent sessions (`CSV_MAX_SESSIONS`).
     pub max_sessions: usize,
 }
 
-/// Lỗi cấu hình. Process phải thoát khác 0 trước khi mở transport.
+/// Configuration error. The process must exit non-zero before opening the transport.
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     #[error("{name} phải là số nguyên dương, nhận {value:?}")]
@@ -47,13 +47,13 @@ fn read_positive_u64(
 }
 
 impl Config {
-    /// Đọc cấu hình từ biến môi trường. Chỉ dùng mặc định khi biến vắng mặt.
+    /// Read configuration from environment variables. Use defaults only when a variable is absent.
     pub fn from_env() -> Result<Self, ConfigError> {
         Self::from_lookup(|name| env::var(name).ok())
     }
 
-    /// Đọc cấu hình từ một hàm tra cứu. Tách riêng để test không phải đụng
-    /// biến môi trường toàn process.
+    /// Read configuration from a lookup function. Kept separate so tests don't have to touch
+    /// process-wide environment variables.
     pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
         let max_file_size_mib =
             read_positive_u64(&lookup, "CSV_MAX_FILE_SIZE", DEFAULT_MAX_FILE_SIZE_MIB)?;
@@ -86,7 +86,7 @@ impl Config {
         })
     }
 
-    /// `max_file_size_mb` là tên trường tương thích với Python, tính theo MiB.
+    /// `max_file_size_mb` is a Python-compatible field name, measured in MiB.
     pub fn max_file_size_mb(&self) -> u64 {
         self.max_file_size_bytes / (1024 * 1024)
     }

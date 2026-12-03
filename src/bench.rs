@@ -1,9 +1,9 @@
-//! Đo engine CSV trực tiếp, không qua MCP transport.
+//! Measure the CSV engine directly, without the MCP transport.
 //!
-//! Mục đích: tách overhead serialization/transport khỏi chi phí engine, để so
-//! cân bằng với prototype Python + Polars (cũng đo engine trực tiếp).
+//! Purpose: separate serialization/transport overhead from engine cost, to
+//! compare fairly with the Python + Polars prototype (also measured directly).
 //!
-//! Chạy:
+//! Run:
 //!     file-tools bench --csv <path> --runs 10 --warmup 3 [--autosave]
 
 use std::path::{Path, PathBuf};
@@ -21,7 +21,7 @@ use crate::shared::file_io::write_coordinator::{self, Fingerprint, WriteCoordina
 
 const ARROW_CACHE_FORMAT_VERSION: u32 = 1;
 
-/// Kết quả một ca đo.
+/// Result of one measured case.
 #[derive(Debug, Clone)]
 pub struct CaseTiming {
     pub case: &'static str,
@@ -166,11 +166,7 @@ struct CachedRead {
 fn read_csv_cached(
     path: &Path,
     cache_dir: &Path,
-    read_threads: Option<usize>,
-    read_rechunk: bool,
-    read_low_memory: bool,
-    fixture_schema: bool,
-    read_chunk_size: Option<usize>,
+    read: &ReadOptions,
     cache_max_bytes: u64,
 ) -> Result<CachedRead, String> {
     use std::time::Instant;
@@ -182,8 +178,13 @@ fn read_csv_cached(
         return Err("không thể cache file nguồn không tồn tại".to_string());
     };
     let options = format!(
-        "cache_format={ARROW_CACHE_FORMAT_VERSION};polars={};threads={read_threads:?};rechunk={read_rechunk};low_memory={read_low_memory};schema={fixture_schema};chunk={read_chunk_size:?}",
-        polars::VERSION
+        "cache_format={ARROW_CACHE_FORMAT_VERSION};polars={};threads={:?};rechunk={};low_memory={};schema={};chunk={:?}",
+        polars::VERSION,
+        read.threads,
+        read.rechunk,
+        read.low_memory,
+        read.fixture_schema,
+        read.chunk_size
     );
     let options_hash = blake3::hash(options.as_bytes()).to_hex().to_string();
     let cache_path = cache_dir
@@ -208,14 +209,7 @@ fn read_csv_cached(
     }
     let ipc_read_ms = read_started.elapsed().as_secs_f64() * 1000.0;
     let parse_started = Instant::now();
-    let frame = read_csv(
-        path,
-        read_threads,
-        read_rechunk,
-        read_low_memory,
-        fixture_schema,
-        read_chunk_size,
-    )?;
+    let frame = read_csv(path, read)?;
     let parse_ms = parse_started.elapsed().as_secs_f64() * 1000.0;
     let write_started = Instant::now();
     let (write_ms, evicted) = if cache_max_bytes == 0 {
@@ -254,20 +248,20 @@ fn read_csv_cached(
     })
 }
 
-/// Peak RSS của process hiện tại, tính bằng KB.
+/// Peak RSS of the current process, in KB.
 ///
-/// Trên macOS `ru_maxrss` tính bằng byte; trên Linux tính bằng KB.
+/// On macOS `ru_maxrss` is in bytes; on Linux it is in KB.
 fn peak_rss_kb() -> u64 {
     #[cfg(target_os = "macos")]
     {
         use std::mem::MaybeUninit;
         let mut usage = MaybeUninit::<libc::rusage>::uninit();
-        // SAFETY: getrusage ghi vào con trỏ hợp lệ; RUSAGE_SELF luôn hợp lệ.
+        // SAFETY: getrusage writes into a valid pointer; RUSAGE_SELF is always valid.
         let rc = unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) };
         if rc != 0 {
             return 0;
         }
-        // SAFETY: rc == 0 nghĩa là getrusage đã khởi tạo đầy đủ.
+        // SAFETY: rc == 0 means getrusage fully initialized the struct.
         let usage = unsafe { usage.assume_init() };
         (usage.ru_maxrss as u64) / 1024
     }
@@ -275,32 +269,42 @@ fn peak_rss_kb() -> u64 {
     {
         use std::mem::MaybeUninit;
         let mut usage = MaybeUninit::<libc::rusage>::uninit();
-        // SAFETY: như trên.
+        // SAFETY: as above.
         let rc = unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) };
         if rc != 0 {
             return 0;
         }
-        // SAFETY: như trên.
+        // SAFETY: as above.
         let usage = unsafe { usage.assume_init() };
         usage.ru_maxrss as u64
     }
 }
 
-/// Đọc CSV từ đường dẫn.
-fn read_csv(
-    path: &std::path::Path,
-    read_threads: Option<usize>,
-    read_rechunk: bool,
-    read_low_memory: bool,
-    fixture_schema: bool,
-    read_chunk_size: Option<usize>,
-) -> Result<DataFrame, String> {
+/// CSV reader tuning options for the bench command.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ReadOptions {
+    pub threads: Option<usize>,
+    pub rechunk: bool,
+    pub low_memory: bool,
+    pub fixture_schema: bool,
+    pub chunk_size: Option<usize>,
+}
+
+/// Arrow IPC cache options for the bench command.
+#[derive(Debug, Clone, Default)]
+pub struct CacheOptions {
+    pub dir: Option<PathBuf>,
+    pub max_bytes: u64,
+}
+
+/// Read CSV from a path.
+fn read_csv(path: &std::path::Path, read: &ReadOptions) -> Result<DataFrame, String> {
     CsvReadOptions::default()
-        .with_n_threads(read_threads)
-        .with_rechunk(read_rechunk)
-        .with_low_memory(read_low_memory)
-        .with_chunk_size(read_chunk_size.unwrap_or(1 << 18))
-        .with_schema(fixture_schema.then(|| {
+        .with_n_threads(read.threads)
+        .with_rechunk(read.rechunk)
+        .with_low_memory(read.low_memory)
+        .with_chunk_size(read.chunk_size.unwrap_or(1 << 18))
+        .with_schema(read.fixture_schema.then(|| {
             Arc::new(Schema::from_iter([
                 Field::new("id".into(), DataType::Int64),
                 Field::new("name".into(), DataType::String),
@@ -319,18 +323,13 @@ fn read_csv(
         .map_err(|e| e.to_string())
 }
 
-/// Chạy một lượt đo đầy đủ.
+/// Run one full measured iteration.
 async fn one_run(
     csv: &std::path::Path,
     work: &std::path::Path,
     autosave: bool,
-    read_threads: Option<usize>,
-    read_rechunk: bool,
-    read_low_memory: bool,
-    fixture_schema: bool,
-    read_chunk_size: Option<usize>,
-    cache_dir: Option<&Path>,
-    cache_max_bytes: u64,
+    read: &ReadOptions,
+    cache: &CacheOptions,
     load_only: bool,
 ) -> Result<Vec<CaseTiming>, String> {
     let coord = Arc::new(WriteCoordinator::new());
@@ -339,18 +338,9 @@ async fn one_run(
 
     let sid = sessions.create().await.map_err(|e| e.to_string())?;
 
-    // load: tách read_csv và svc.load để thấy chi phí từng phần.
-    let cached = if let Some(cache_dir) = cache_dir {
-        Some(read_csv_cached(
-            work,
-            cache_dir,
-            read_threads,
-            read_rechunk,
-            read_low_memory,
-            fixture_schema,
-            read_chunk_size,
-            cache_max_bytes,
-        )?)
+    // load: split read_csv and svc.load to see the cost of each part.
+    let cached = if let Some(cache_dir) = cache.dir.as_deref() {
+        Some(read_csv_cached(work, cache_dir, read, cache.max_bytes)?)
     } else {
         None
     };
@@ -380,14 +370,7 @@ async fn one_run(
         ),
         None => {
             let t = Instant::now();
-            let df = read_csv(
-                work,
-                read_threads,
-                read_rechunk,
-                read_low_memory,
-                fixture_schema,
-                read_chunk_size,
-            )?;
+            let df = read_csv(work, read)?;
             let elapsed = t.elapsed().as_secs_f64() * 1000.0;
             (df, None, elapsed, elapsed, false, 0.0, 0.0, 0.0, 0, 0)
         }
@@ -500,7 +483,7 @@ async fn one_run(
     let save_rows = svc.frame(&sid).await.map_err(|e| e.to_string())?.height();
     let _ = std::fs::remove_file(&out);
 
-    // sort: nhiều cột (category tăng, amount giảm) trên bảng sau flow.
+    // sort: multiple columns (category ascending, amount descending) on the frame after the flow.
     let t = Instant::now();
     let sorted = svc
         .commit(&sid, "sort", |d| {
@@ -601,29 +584,24 @@ async fn one_run(
     ])
 }
 
-/// Chạy benchmark engine và in JSON ra stdout.
+/// Run the engine benchmark and print JSON to stdout.
 pub async fn run(
     csv: PathBuf,
     runs: usize,
     warmup: usize,
     autosave: bool,
-    read_threads: Option<usize>,
-    read_rechunk: bool,
-    read_low_memory: bool,
-    fixture_schema: bool,
-    read_chunk_size: Option<usize>,
-    cache_dir: Option<PathBuf>,
-    cache_max_bytes: u64,
+    read: ReadOptions,
+    cache: CacheOptions,
     load_only: bool,
 ) -> Result<(), String> {
-    if read_chunk_size == Some(0) {
+    if read.chunk_size == Some(0) {
         return Err("read chunk size phải lớn hơn 0".to_string());
     }
 
     let cache_cleanup_started = Instant::now();
-    let initial_prune = if let Some(cache_dir) = cache_dir.as_deref() {
+    let initial_prune = if let Some(cache_dir) = cache.dir.as_deref() {
         std::fs::create_dir_all(cache_dir).map_err(|e| e.to_string())?;
-        prune_cache(cache_dir, cache_max_bytes).map_err(|e| e.to_string())?
+        prune_cache(cache_dir, cache.max_bytes).map_err(|e| e.to_string())?
     } else {
         CachePruneStats::default()
     };
@@ -635,24 +613,11 @@ pub async fn run(
     let mut rows_by_case = serde_json::Map::new();
 
     for i in 0..(runs + warmup) {
-        // Bản sao riêng mỗi lượt: auto-save overwrite không được đụng fixture.
+        // Separate copy per iteration: auto-save overwrite must not touch the fixture.
         let work = std::env::temp_dir().join(format!("bench_engine_work_{i}.csv"));
         std::fs::copy(&csv, &work).map_err(|e| e.to_string())?;
 
-        let timings = one_run(
-            &csv,
-            &work,
-            autosave,
-            read_threads,
-            read_rechunk,
-            read_low_memory,
-            fixture_schema,
-            read_chunk_size,
-            cache_dir.as_deref(),
-            cache_max_bytes,
-            load_only,
-        )
-        .await?;
+        let timings = one_run(&csv, &work, autosave, &read, &cache, load_only).await?;
         let _ = std::fs::remove_file(&work);
 
         for timing in &timings {
@@ -670,7 +635,7 @@ pub async fn run(
         }
     }
 
-    // Trả cả samples thô lẫn tổng hợp, để harness tính thống kê từ dữ liệu thật.
+    // Return both raw samples and aggregates, so the harness computes statistics from real data.
     let mut raw = serde_json::Map::new();
     let mut out = serde_json::Map::new();
     let write_timings: Vec<serde_json::Value> = all
@@ -754,7 +719,7 @@ pub async fn run(
         );
     }
 
-    let cache_bytes = if let Some(cache_dir) = cache_dir.as_deref() {
+    let cache_bytes = if let Some(cache_dir) = cache.dir.as_deref() {
         cache_size_bytes(cache_dir).map_err(|e| e.to_string())?
     } else {
         0
@@ -765,15 +730,15 @@ pub async fn run(
         serde_json::json!({
             "config": "rust_engine",
             "autosave": autosave,
-            "read_threads": read_threads,
-            "read_rechunk": read_rechunk,
-            "read_low_memory": read_low_memory,
-            "fixture_schema": fixture_schema,
-            "read_chunk_size": read_chunk_size,
-            "cache_dir": cache_dir,
+            "read_threads": read.threads,
+            "read_rechunk": read.rechunk,
+            "read_low_memory": read.low_memory,
+            "fixture_schema": read.fixture_schema,
+            "read_chunk_size": read.chunk_size,
+            "cache_dir": cache.dir,
             "arrow_cache_format_version": ARROW_CACHE_FORMAT_VERSION,
             "polars_version": polars::VERSION,
-            "cache_max_bytes": cache_max_bytes,
+            "cache_max_bytes": cache.max_bytes,
             "cache_maintenance": {
                 "startup_ms": cache_cleanup_ms,
                 "evicted_bytes": cache_evicted_bytes,

@@ -1,7 +1,7 @@
-"""Kiểm chứng prototype Python + Polars đạt cùng fixture correctness.
+"""Verify the Python + Polars prototype passes the same correctness fixtures.
 
-Đối chiếu với `docs/contracts/behavior-contract.md` §8.1 và các fixture đã
-dùng cho baseline pandas (`benchmarks/python/verify_patch.py`).
+Cross-checks against `docs/contracts/behavior-contract.md` §8.1 and the fixtures
+already used for the pandas baseline (`benchmarks/python/verify_patch.py`).
 
 Chạy:
     PYTHONPATH=benchmarks/.deps <python> benchmarks/python/verify_polars.py
@@ -65,7 +65,7 @@ def main() -> int:
     r = svc.redo(sid)
     check("F-03", r.rows == 2, f"redo={r.rows} (expect 2)")
 
-    # ---- F-04: mutation mới cắt nhánh redo -----------------------------
+    # ---- F-04: a new mutation cuts the redo branch ---------------------
     sid = new_session(frame([1, 2, 3, 4]))
     svc.commit(sid, "filter", lambda d: pp.filter_rows(d, [{"column": "a", "operator": ">", "value": 2}]))
     svc.undo(sid)
@@ -101,14 +101,14 @@ def main() -> int:
     )
 
     # ---- F-08: edit -> statistics (audit) -> undo ----------------------
-    # Prototype không có audit log; chỉ kiểm tra undo không bị ảnh hưởng.
+    # The prototype has no audit log; only check that undo is unaffected.
     sid = new_session(frame([1, 2, 3, 4, 5, 6]))
     svc.commit(sid, "filter", lambda d: pp.filter_rows(d, [{"column": "a", "operator": ">", "value": 2}]))
     n_after = len(svc.sessions[sid].history.revisions)
     r = svc.undo(sid)
     check("F-08", r.rows == 6 and n_after == 2, f"revisions={n_after}, undo rows={r.rows}")
 
-    # ---- F-11: auto-save tắt mặc định ----------------------------------
+    # ---- F-11: auto-save off by default --------------------------------
     tmp = tempfile.mkdtemp()
     src = os.path.join(tmp, "input.csv")
     pl.DataFrame({"a": [1, 2, 3]}).write_csv(src)
@@ -135,7 +135,7 @@ def main() -> int:
     saved = pl.read_csv(src)["a"].to_list()
     check("F-13", saved == [1, 2, 3], f"after undo={saved}")
 
-    # ---- F-14: hai session cùng đích ghi -------------------------------
+    # ---- F-14: two sessions writing the same target --------------------
     tmp = tempfile.mkdtemp()
     target = os.path.join(tmp, "shared.csv")
     pl.DataFrame({"a": [1]}).write_csv(target)
@@ -153,7 +153,7 @@ def main() -> int:
         f"s1={r1.save and r1.save.success}, s2={r2.save and r2.save.code}",
     )
 
-    # ---- F-15: file bị sửa ngoài trước save ----------------------------
+    # ---- F-15: file modified externally before save --------------------
     tmp = tempfile.mkdtemp()
     target = os.path.join(tmp, "ext.csv")
     pl.DataFrame({"a": [1]}).write_csv(target)
@@ -186,7 +186,7 @@ def main() -> int:
     )
     check("F-22", r.rows == 2, f"or-filter={r.rows}")
 
-    # ---- F-52: rename tạo tên trùng ------------------------------------
+    # ---- F-52: rename creates a duplicate name -------------------------
     sid = new_session(pl.DataFrame({"a": [1], "b": [2]}))
     try:
         svc.commit(sid, "rename", lambda d: pp.rename_columns(d, {"a": "b"}))
@@ -195,11 +195,11 @@ def main() -> int:
         ok = "duplicate_column_names" in str(exc)
     check("F-52", ok, "rename trùng bị từ chối")
 
-    # ---- F-55: preview tối đa 5 dòng -----------------------------------
+    # ---- F-55: preview limited to 5 rows -------------------------------
     big = pl.DataFrame({"a": list(range(100))})
     check("F-55", len(pp.preview(big, 5)) == 5, "preview 5 dòng")
 
-    # ---- F-76: non-finite thành null -----------------------------------
+    # ---- F-76: non-finite becomes null ---------------------------------
     df = pl.DataFrame({"x": [1.0, float("inf"), float("-inf")]})
     p = pp.preview(df, 5)
     check("F-76", p[1]["x"] is None and p[2]["x"] is None, f"preview={p}")

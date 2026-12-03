@@ -1,4 +1,4 @@
-//! Feature CSV: adapter, service, engine, session, history và auto-save.
+//! CSV feature: adapter, service, engine, session, history and auto-save.
 
 pub mod autosave;
 pub mod engine;
@@ -9,10 +9,10 @@ pub mod tools;
 
 use crate::server::ToolRegistration;
 
-/// Đăng ký tool của feature CSV.
+/// Register the CSV feature's tools.
 ///
-/// Phase 1 mới có `health_check` và `get_server_info`; các nhóm còn lại theo
-/// compatibility matrix được thêm dần.
+/// Phase 1 only has `health_check` and `get_server_info`; the remaining groups
+/// from the compatibility matrix are added incrementally.
 pub fn registrations() -> Vec<ToolRegistration> {
     vec![
         ToolRegistration {

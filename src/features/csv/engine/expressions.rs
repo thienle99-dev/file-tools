@@ -1,9 +1,10 @@
-//! Parser công thức cột theo grammar đóng.
+//! Column formula parser following a closed grammar.
 //!
-//! Xem `docs/contracts/formula-grammar.md`. Không dùng `df.eval`, không thực
-//! thi mã tuỳ ý. Phase 1 chỉ cần khung; parser đầy đủ thuộc Phase 2.
+//! See `docs/contracts/formula-grammar.md`. Does not use `df.eval`, does not
+//! execute arbitrary code. Phase 1 only needs the skeleton; the full parser
+//! belongs to Phase 2.
 
-/// Lỗi parse công thức.
+/// Formula parse error.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum FormulaError {
     #[error("unsupported_expression: {0}")]
@@ -14,15 +15,15 @@ pub enum FormulaError {
     UnknownColumn(String),
 }
 
-/// Hàm được phép trong công thức (danh sách đóng).
+/// Functions allowed in formulas (closed list).
 pub const ALLOWED_FUNCTIONS: &[&str] = &[
     "abs", "round", "min", "max", "len", "upper", "lower", "trim", "is_null", "coalesce", "if",
 ];
 
-/// Kiểm tra sơ bộ công thức có nằm trong grammar đóng không.
+/// Preliminary check whether a formula stays within the closed grammar.
 ///
-/// Phase 1 chỉ chặn các cấu trúc đã biết là ngoài grammar. Parser đầy đủ
-/// (tokenizer + AST) thuộc Phase 2.
+/// Phase 1 only blocks known out-of-grammar constructs. The full parser
+/// (tokenizer + AST) belongs to Phase 2.
 pub fn validate(formula: &str, columns: &[String]) -> Result<(), FormulaError> {
     let lowered = formula.to_ascii_lowercase();
 
@@ -38,8 +39,8 @@ pub fn validate(formula: &str, columns: &[String]) -> Result<(), FormulaError> {
         }
     }
 
-    // Định danh phải là cột hoặc hàm được phép.
-    // Token theo sau dấu `(` là lời gọi hàm; còn lại là tham chiếu cột.
+    // Identifiers must be a column or an allowed function.
+    // A token followed by `(` is a function call; otherwise it is a column reference.
     let tokens: Vec<&str> = lowered
         .split(|c: char| !c.is_alphanumeric() && c != '_')
         .filter(|t| !t.is_empty())
@@ -51,7 +52,7 @@ pub fn validate(formula: &str, columns: &[String]) -> Result<(), FormulaError> {
         if matches!(*token, "and" | "or" | "not" | "true" | "false") {
             continue;
         }
-        // Xác định token có phải lời gọi hàm không: ký tự ngay sau token là `(`.
+        // Determine whether the token is a function call: the char right after the token is `(`.
         let is_call = lowered
             .find(&format!("{token}("))
             .is_some_and(|pos| pos + token.len() < lowered.len());
@@ -63,7 +64,7 @@ pub fn validate(formula: &str, columns: &[String]) -> Result<(), FormulaError> {
             continue;
         }
         if ALLOWED_FUNCTIONS.contains(token) {
-            // Tên hàm dùng như biến: chấp nhận để báo lỗi cột rõ hơn.
+            // Function name used as a variable: accept so the column error is clearer.
             continue;
         }
         if !columns.iter().any(|c| c.eq_ignore_ascii_case(token)) {

@@ -1,7 +1,8 @@
-//! Registry session: TTL, quota, eviction và luồng đóng chung.
+//! Session registry: TTL, quota, eviction and the shared close path.
 //!
-//! Close, TTL, eviction và shutdown dùng **cùng** một luồng đóng: dừng nhận
-//! việc mới, chờ tác vụ ghi đang chạy, rồi giải phóng quyền ghi.
+//! Close, TTL, eviction and shutdown use the **same** close path: stop
+//! accepting new work, wait for the running write, then release the write
+//! ownership.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -23,16 +24,16 @@ pub enum SessionError {
     QuotaExceeded(usize),
 }
 
-/// Một session đang mở.
+/// An open session.
 #[derive(Debug)]
 pub struct Session {
     pub state: SessionState,
     pub history: History,
-    /// Thời điểm truy cập gần nhất, dùng cho TTL.
+    /// Last access time, used for TTL.
     last_access: Instant,
-    /// Khoá mutation: tuần tự hoá thao tác trên session này.
+    /// Mutation lock: serializes operations on this session.
     ///
-    /// Tách khỏi `RwLock<Session>` để giữ khoá mà không cần borrow session.
+    /// Separate from `RwLock<Session>` so the lock can be held without borrowing the session.
     pub mutation_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
@@ -54,7 +55,7 @@ impl Session {
         self.last_access.elapsed() > ttl
     }
 
-    /// Bảng hiện tại.
+    /// Current frame.
     pub fn frame(&self) -> Option<Arc<DataFrame>> {
         self.state.current.as_ref().map(|r| r.frame.clone())
     }
@@ -86,11 +87,11 @@ impl SessionManager {
         }
     }
 
-    /// Tạo session mới. Evict session cũ nhất nếu vượt quota.
+    /// Create a new session. Evicts the oldest session if over quota.
     pub async fn create(&self) -> Result<String, SessionError> {
         let mut map = self.sessions.write().await;
         if map.len() >= self.max_sessions {
-            // Evict session truy cập lâu nhất qua luồng đóng chung.
+            // Evict the least recently accessed session via the shared close path.
             let victim = {
                 let mut oldest: Option<(String, Instant)> = None;
                 for (id, handle) in map.iter() {
@@ -114,7 +115,7 @@ impl SessionManager {
         Ok(id)
     }
 
-    /// Lấy session, kiểm tra TTL. Session hết hạn bị đóng và trả lỗi.
+    /// Get a session, checking TTL. An expired session is closed and returns an error.
     pub async fn get(&self, session_id: &str) -> Result<Arc<RwLock<Session>>, SessionError> {
         let handle = {
             let map = self.sessions.read().await;
@@ -140,7 +141,7 @@ impl SessionManager {
         Ok(handle)
     }
 
-    /// Đóng session qua luồng đóng chung.
+    /// Close a session via the shared close path.
     pub async fn close(&self, session_id: &str) -> bool {
         let handle = {
             let mut map = self.sessions.write().await;
@@ -155,13 +156,13 @@ impl SessionManager {
         }
     }
 
-    /// Luồng đóng chung: chờ mutation đang chạy, rồi nhả quyền ghi.
+    /// Shared close path: wait for the running mutation, then release write ownership.
     async fn close_handle(&self, handle: &Arc<RwLock<Session>>) {
         let (session_id, target) = {
             let s = handle.read().await;
             (s.state.session_id.clone(), s.state.file_path.clone())
         };
-        // Chờ mutation đang chạy kết thúc trước khi giải phóng quyền.
+        // Wait for the running mutation to finish before releasing ownership.
         {
             let lock = {
                 let s = handle.read().await;
@@ -177,7 +178,7 @@ impl SessionManager {
         }
     }
 
-    /// Dọn mọi session hết hạn. Gọi định kỳ hoặc khi shutdown.
+    /// Clean up all expired sessions. Called periodically or on shutdown.
     pub async fn sweep_expired(&self) -> usize {
         let expired: Vec<String> = {
             let map = self.sessions.read().await;
@@ -199,7 +200,7 @@ impl SessionManager {
         closed
     }
 
-    /// Đóng toàn bộ session (shutdown).
+    /// Close all sessions (shutdown).
     pub async fn close_all(&self) {
         let ids: Vec<String> = {
             let map = self.sessions.read().await;
@@ -210,7 +211,7 @@ impl SessionManager {
         }
     }
 
-    /// Số session đang mở.
+    /// Number of open sessions.
     pub async fn len(&self) -> usize {
         self.sessions.read().await.len()
     }
@@ -219,7 +220,7 @@ impl SessionManager {
         self.len().await == 0
     }
 
-    /// Danh sách ID session đang mở.
+    /// List of open session IDs.
     pub async fn ids(&self) -> Vec<String> {
         self.sessions.read().await.keys().cloned().collect()
     }
@@ -310,8 +311,8 @@ mod tests {
 
     #[tokio::test]
     async fn close_waits_for_running_write_before_releasing() {
-        // F-18: close phải chờ mutation đang chạy rồi mới nhả owner. Giữ
-        // mutation_lock để mô phỏng write đang chạy, rồi close song song.
+        // F-18: close must wait for the running mutation before releasing the
+        // owner. Hold mutation_lock to simulate a running write, then close concurrently.
         let coord = Arc::new(WriteCoordinator::new());
         let m = SessionManager::new(10, 60, 100, coord.clone());
         let dir = std::env::temp_dir().join(format!("close_wait_{}", std::process::id()));
@@ -330,7 +331,7 @@ mod tests {
             .acquire(&target, &OwnerId::csv_session(&id))
             .expect("session giữ quyền ghi");
 
-        // Giữ mutation_lock như một write đang chạy.
+        // Hold mutation_lock as a running write.
         let guard = mutation_lock.lock().await;
         let m = Arc::new(m);
         let close = tokio::spawn({
@@ -339,13 +340,15 @@ mod tests {
             async move { m.close(&id).await }
         });
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        // Close chưa xong vì còn chờ mutation_lock; owner vẫn giữ.
+        // Close is not done yet because it still waits on mutation_lock; the owner is still held.
         assert!(!close.is_finished(), "close phải chờ mutation đang chạy");
         drop(guard);
         assert!(close.await.unwrap(), "close xong sau khi mutation kết thúc");
-        // Sau khi close, owner đã nhả: session khác acquire được.
+        // After close, the owner is released: another session can acquire.
         assert!(
-            coord.acquire(&target, &OwnerId::csv_session("other")).is_ok(),
+            coord
+                .acquire(&target, &OwnerId::csv_session("other"))
+                .is_ok(),
             "close phải nhả owner ghi sau khi chờ write"
         );
         let _ = std::fs::remove_dir_all(&dir);

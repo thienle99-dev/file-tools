@@ -1,20 +1,22 @@
 #!/usr/bin/env python3
-"""Fixture generator với seed cố định cho benchmark CSV (Phase 0).
+"""Fixture generator with a fixed seed for the CSV benchmark (Phase 0).
 
-Sinh CSV tái lập được, phủ các yêu cầu ở plan §4 và behavior contract §8.2:
+Generates reproducible CSV covering the requirements in plan §4 and behavior
+contract §8.2:
 
-- Nhiều số, nhiều chuỗi, mixed types, null.
-- Trường CSV có quote, newline, comma.
-- Unicode tiếng Việt và ký tự ngoài BMP (emoji).
-- Nhóm trùng để test group by; cột hằng để test correlation.
-- Cỡ mục tiêu 10 MB, 100 MB, 500 MB.
+- Many numbers, many strings, mixed types, nulls.
+- CSV fields with quotes, newlines, commas.
+- Vietnamese Unicode and non-BMP characters (emoji).
+- Duplicate groups to test group by; a constant column to test correlation.
+- Target sizes 10 MB, 100 MB, 500 MB.
 
-Chạy:
+Run:
 
     python benchmarks/generate_fixtures.py --out benchmarks/data --sizes 10 100 500
 
-Mỗi file kèm một `.meta.json` ghi seed, số dòng, số cột, kích thước thực tế
-và phiên bản generator. Chạy lại với cùng seed cho ra cùng bytes.
+Each file comes with a `.meta.json` recording the seed, row count, column count,
+actual size and generator version. Re-running with the same seed produces the
+same bytes.
 """
 
 from __future__ import annotations
@@ -29,7 +31,7 @@ from pathlib import Path
 
 GENERATOR_VERSION = 1
 
-# Tên tiếng Việt có dấu, gồm ký tự ngoài ASCII.
+# Vietnamese names with diacritics, including non-ASCII characters.
 VIETNAMESE_NAMES = [
     "Nguyễn Văn An", "Trần Thị Bình", "Lê Hoàng Cường", "Phạm Thu Dung",
     "Hoàng Minh Đức", "Vũ Thị Hằng", "Đặng Quốc Huy", "Bùi Thanh Hương",
@@ -38,10 +40,10 @@ VIETNAMESE_NAMES = [
 
 CATEGORIES = ["alpha", "beta", "gamma", "delta", "epsilon"]
 
-# Ký tự ngoài BMP (emoji) để kiểm tra UTF-16 surrogate pair.
+# Non-BMP characters (emoji) to test UTF-16 surrogate pairs.
 NON_BMP = ["😀", "🚀", "🇻🇳", "🧪", "📊"]
 
-# Chuỗi chứa ký tự CSV đặc biệt.
+# Strings containing special CSV characters.
 TRICKY_NOTES = [
     'có "quote" bên trong',
     "có, dấu phẩy",
@@ -52,13 +54,13 @@ TRICKY_NOTES = [
 
 
 def _row(rng: random.Random, row_id: int) -> list[str]:
-    """Sinh một dòng với mixed types và null."""
+    """Generate one row with mixed types and nulls."""
     # ~8% null cho cột số, ~5% null cho cột chuỗi.
     amount = "" if rng.random() < 0.08 else f"{rng.uniform(-1000, 10000):.4f}"
     qty = "" if rng.random() < 0.08 else str(rng.randint(0, 1000))
-    # Cột hằng để test correlation (mọi dòng cùng giá trị).
+    # Constant column to test correlation (every row has the same value).
     constant = "42"
-    # Mixed types: đôi khi cột số chứa chuỗi.
+    # Mixed types: the numeric column sometimes holds strings.
     mixed = rng.choice(["123", "abc", "45.6", "", "true"])
     return [
         str(row_id),
@@ -98,7 +100,7 @@ def generate(path: Path, target_mb: float, seed: int) -> dict:
 
         while written < target_bytes:
             row = _row(rng, rows)
-            # Ghi qua StringIO để đếm bytes chính xác.
+            # Write via StringIO to count bytes exactly.
             import io
 
             buf = io.StringIO()
@@ -139,7 +141,7 @@ def main(argv: list[str] | None = None) -> int:
     out = Path(args.out)
     results = []
     for size in args.sizes:
-        # Seed riêng cho từng cỡ để file nhỏ không phải tiền tố của file lớn.
+        # Separate seed per size so a smaller file is not a prefix of a larger one.
         seed = args.seed + int(size)
         path = out / f"fixture_{int(size)}mb.csv"
         meta = generate(path, size, seed)

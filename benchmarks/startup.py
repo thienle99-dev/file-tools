@@ -1,13 +1,14 @@
-"""Đo startup đến MCP `initialize` thành công (Phase 1, plan §4 workload 1).
+"""Measure startup to a successful MCP `initialize` (Phase 1, plan §4 workload 1).
 
-Tách khỏi benchmark workload vì startup đo bằng **process mới** mỗi lượt, không
-warm-up, và không chạy load/filter/save. Đo hai cấu hình có MCP server:
+Separate from the workload benchmark because startup is measured with a **new
+process** per run, no warm-up, and does not run load/filter/save. Measures the
+two configurations that have an MCP server:
 
-- `rust`: binary Rust `file-tools --transport stdio`.
-- `python_pandas`: server Python + pandas đã vá correctness (baseline tương
-  đương chức năng), chạy qua `csv_editor.server:main`.
+- `rust`: the Rust binary `file-tools --transport stdio`.
+- `python_pandas`: the correctness-patched Python + pandas server (functionally
+  equivalent baseline), run via `csv_editor.server:main`.
 
-Python + Polars không có MCP adapter trong Phase 1, nên không đo startup.
+Python + Polars has no MCP adapter in Phase 1, so startup is not measured for it.
 
 Chạy:
     PYTHONPATH=benchmarks/.deps <python> benchmarks/startup.py \
@@ -41,7 +42,7 @@ INITIALIZE = {
 
 
 def measure_once(cmd: list[str], env: dict | None = None) -> float:
-    """Spawn server, gửi initialize, chờ phản hồi. Trả ms từ spawn tới phản hồi."""
+    """Spawn the server, send initialize, wait for the response. Returns ms from spawn to response."""
     t0 = time.perf_counter()
     proc = subprocess.Popen(
         cmd,
@@ -139,7 +140,7 @@ def main() -> int:
 
     results = []
     for name, cmd, env in configs:
-        # Một lượt làm nóng page cache interpreter/binary, không tính vào mẫu.
+        # One run to warm the interpreter/binary page cache, not counted in the samples.
         measure_once(cmd, env)
         times = [measure_once(cmd, env) for _ in range(args.runs)]
         r = summarize(name, times)

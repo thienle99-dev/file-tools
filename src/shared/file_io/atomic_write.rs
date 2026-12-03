@@ -1,7 +1,7 @@
-//! Ghi file atomic: temp file cùng thư mục, fsync, replace.
+//! Atomic file write: temp file in the same directory, fsync, replace.
 //!
-//! `tempfile` giúp tạo/persist file tạm nhưng không giải quyết ownership,
-//! stale revision hay conflict — phần đó thuộc `write_coordinator`.
+//! `tempfile` helps create/persist temp files but does not solve ownership,
+//! stale revision or conflict — that part belongs to `write_coordinator`.
 
 use std::fs::{self, File};
 use std::io::Write;
@@ -19,9 +19,9 @@ pub struct AtomicWriteTiming {
     pub directory_sync: Duration,
 }
 
-/// Ghi nội dung vào `target` qua file tạm cùng thư mục, rồi replace.
+/// Write content to `target` via a temp file in the same directory, then replace.
 ///
-/// `writer` nhận một `File` đã mở và ghi nội dung vào đó.
+/// `writer` receives an already opened `File` and writes content into it.
 pub fn write_atomic<F>(target: &Path, writer: F) -> Result<(), Error>
 where
     F: FnOnce(&mut File) -> std::io::Result<()>,
@@ -29,7 +29,7 @@ where
     write_atomic_profiled(target, writer).map(|_| ())
 }
 
-/// Ghi atomic và đo riêng serialize/write, fsync file, replace, fsync thư mục.
+/// Atomic write and measure serialize/write, fsync file, replace, fsync directory separately.
 pub fn write_atomic_profiled<F>(target: &Path, writer: F) -> Result<AtomicWriteTiming, Error>
 where
     F: FnOnce(&mut File) -> std::io::Result<()>,
@@ -46,12 +46,12 @@ where
     tmp.as_file_mut().sync_all()?;
     let file_sync = started.elapsed();
 
-    // persist thay thế đích; nếu đích tồn tại, rename ghi đè trên Unix.
+    // persist replaces the target; if the target exists, rename overwrites on Unix.
     let started = Instant::now();
     tmp.persist(target).map_err(|e| Error::Io(e.error))?;
     let replace = started.elapsed();
 
-    // fsync thư mục cha để bền vững entry rename.
+    // fsync the parent directory to make the rename entry durable.
     let started = Instant::now();
     if let Ok(dir) = File::open(parent) {
         let _ = dir.sync_all();
@@ -66,13 +66,13 @@ where
     })
 }
 
-/// Ghi bytes vào đích, dùng cho test và export nhỏ.
+/// Write bytes to the target, used for tests and small exports.
 pub fn write_bytes(target: &Path, bytes: &[u8]) -> Result<(), Error> {
     write_atomic(target, |f| f.write_all(bytes))
 }
 
-/// Đường dẫn chuẩn hoá: resolve symlink nếu tồn tại, nếu không thì chuẩn hoá
-/// thư mục cha + tên file.
+/// Normalized path: resolve symlink if it exists, otherwise normalize the
+/// parent directory + file name.
 pub fn normalize(path: &Path) -> PathBuf {
     if path.exists() {
         return fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());

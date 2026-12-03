@@ -1,7 +1,7 @@
-//! Adapter MCP cho feature CSV.
+//! MCP adapter for the CSV feature.
 //!
-//! Sở hữu schema, validate input, format output và mapping lỗi MCP.
-//! Tên tool và schema giữ theo compatibility matrix.
+//! Owns the schema, input validation, output formatting and MCP error mapping.
+//! Tool names and schemas follow the compatibility matrix.
 
 pub mod dto;
 
@@ -22,7 +22,7 @@ use crate::shared::file_io::write_coordinator::WriteCoordinator;
 
 use dto::*;
 
-/// Trạng thái dùng chung của server, truyền vào mọi tool.
+/// Shared server state, passed into every tool.
 #[derive(Clone)]
 pub struct CsvServer {
     info: ServerInfo,
@@ -31,7 +31,7 @@ pub struct CsvServer {
     coordinator: Arc<WriteCoordinator>,
 }
 
-/// Kết quả `health_check`.
+/// Result of `health_check`.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct HealthCheckResult {
     pub success: bool,
@@ -42,7 +42,7 @@ pub struct HealthCheckResult {
     pub session_ttl_minutes: u64,
 }
 
-/// Kết quả `get_server_info`.
+/// Result of `get_server_info`.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ServerInfoResult {
     pub name: String,
@@ -54,7 +54,7 @@ pub struct ServerInfoResult {
     pub supported_formats: Vec<String>,
 }
 
-/// Chuyển trạng thái lưu của service sang DTO.
+/// Converts the service save status into a DTO.
 fn save_info(status: Option<crate::features::csv::service::SaveStatus>) -> Option<SaveInfo> {
     status.map(|s| SaveInfo {
         success: s.success,
@@ -64,7 +64,7 @@ fn save_info(status: Option<crate::features::csv::service::SaveStatus>) -> Optio
     })
 }
 
-/// Chuyển lỗi service thành phản hồi lỗi có mã.
+/// Converts a service error into a coded error response.
 fn err(e: ServiceError) -> serde_json::Value {
     serde_json::json!(ErrorResult {
         success: false,
@@ -73,7 +73,7 @@ fn err(e: ServiceError) -> serde_json::Value {
     })
 }
 
-/// Đọc CSV từ đường dẫn thành DataFrame.
+/// Reads CSV from a path into a DataFrame.
 fn read_csv_file(path: &str, delimiter: &str) -> Result<polars::prelude::DataFrame, ServiceError> {
     use polars::prelude::*;
 
@@ -89,7 +89,7 @@ fn read_csv_file(path: &str, delimiter: &str) -> Result<polars::prelude::DataFra
         .map_err(|e| ServiceError::Engine(e.to_string()))
 }
 
-/// Đọc CSV từ chuỗi.
+/// Reads CSV from a string.
 fn read_csv_content(
     content: &str,
     delimiter: &str,
@@ -111,7 +111,7 @@ fn read_csv_content(
 
 #[tool_router]
 impl CsvServer {
-    /// Tạo server với cấu hình hiệu lực và coordinator dùng chung.
+    /// Creates a server with the effective config and a shared coordinator.
     pub fn new(config: &Config, coordinator: Arc<WriteCoordinator>) -> Self {
         let sessions = Arc::new(SessionManager::new(
             config.max_sessions,
@@ -128,7 +128,7 @@ impl CsvServer {
         }
     }
 
-    /// Kiểm tra trạng thái server.
+    /// Checks the server status.
     #[tool(description = "Check the health status of the CSV Editor.")]
     async fn health_check(
         &self,
@@ -144,7 +144,7 @@ impl CsvServer {
         })
     }
 
-    /// Thông tin khả năng của server.
+    /// Server capability information.
     #[tool(description = "Get information about the CSV Editor capabilities.")]
     fn get_server_info(&self, Parameters(_): Parameters<EmptyParams>) -> Json<ServerInfoResult> {
         Json(ServerInfoResult {
@@ -162,12 +162,12 @@ impl CsvServer {
         })
     }
 
-    /// Nạp CSV từ file vào session.
+    /// Loads a CSV file into a session.
     #[tool(description = "Load a CSV file into a session.")]
     async fn load_csv(&self, Parameters(p): Parameters<LoadCsvParams>) -> Json<serde_json::Value> {
         let delimiter = p.delimiter.unwrap_or_else(|| ",".to_string());
 
-        // Kiểm tra trần kích thước trước khi parse.
+        // Check the size ceiling before parsing.
         match std::fs::metadata(&p.file_path) {
             Ok(m) if m.len() > self.info.max_file_size_bytes => {
                 return Json(serde_json::json!(ErrorResult {
@@ -186,7 +186,7 @@ impl CsvServer {
             }
         }
 
-        // Session ID có nhưng không tồn tại phải trả lỗi, không tạo mới.
+        // A session ID that is given but does not exist must return an error, not create a new one.
         let session_id = match p.session_id {
             Some(id) => match self.sessions.get(&id).await {
                 Ok(_) => id,
@@ -198,7 +198,7 @@ impl CsvServer {
             },
         };
 
-        // Parse trước; chỉ ghi vào session sau khi thành công.
+        // Parse first; only write into the session after success.
         let frame = match read_csv_file(&p.file_path, &delimiter) {
             Ok(f) => f,
             Err(e) => return Json(err(e)),
@@ -228,7 +228,7 @@ impl CsvServer {
         }
     }
 
-    /// Nạp CSV từ chuỗi nội dung.
+    /// Loads CSV from string content.
     #[tool(description = "Load CSV data from string content.")]
     async fn load_csv_from_content(
         &self,
@@ -280,7 +280,7 @@ impl CsvServer {
         }
     }
 
-    /// Thông tin một session.
+    /// Information about a session.
     #[tool(description = "Get information about a specific session.")]
     async fn get_session_info(
         &self,
@@ -319,7 +319,7 @@ impl CsvServer {
         }))
     }
 
-    /// Liệt kê session đang mở.
+    /// Lists open sessions.
     #[tool(description = "List all active sessions.")]
     async fn list_sessions(
         &self,
@@ -333,7 +333,7 @@ impl CsvServer {
         }))
     }
 
-    /// Đóng session.
+    /// Closes a session.
     #[tool(description = "Close and clean up a session.")]
     async fn close_session(
         &self,
@@ -347,7 +347,7 @@ impl CsvServer {
         }))
     }
 
-    /// Lọc dòng theo điều kiện.
+    /// Filters rows by conditions.
     #[tool(description = "Filter rows based on conditions.")]
     async fn filter_rows(
         &self,
@@ -384,7 +384,7 @@ impl CsvServer {
         }
     }
 
-    /// Sort nhiều cột.
+    /// Sort multiple columns.
     #[tool(description = "Sort data by columns.")]
     async fn sort_data(
         &self,
@@ -412,7 +412,7 @@ impl CsvServer {
         }
     }
 
-    /// Chọn cột.
+    /// Selects columns.
     #[tool(description = "Select specific columns from the dataframe.")]
     async fn select_columns(
         &self,
@@ -438,7 +438,7 @@ impl CsvServer {
         }
     }
 
-    /// Đổi tên cột.
+    /// Renames columns.
     #[tool(description = "Rename columns in the dataframe.")]
     async fn rename_columns(
         &self,
@@ -464,7 +464,7 @@ impl CsvServer {
         }
     }
 
-    /// Bỏ cột.
+    /// Removes columns.
     #[tool(description = "Remove columns from the dataframe.")]
     async fn remove_columns(
         &self,
@@ -490,13 +490,13 @@ impl CsvServer {
         }
     }
 
-    /// Thêm cột hằng hoặc theo công thức.
+    /// Adds a constant column or one from a formula.
     #[tool(description = "Add a new column to the dataframe.")]
     async fn add_column(
         &self,
         Parameters(p): Parameters<AddColumnParams>,
     ) -> Json<serde_json::Value> {
-        // Công thức phải qua validator grammar trước khi chạy.
+        // A formula must pass the grammar validator before running.
         if let Some(formula) = &p.formula {
             let frame = match self.service.frame(&p.session_id).await {
                 Ok(f) => f,
@@ -514,7 +514,7 @@ impl CsvServer {
                     code: crate::error::codes::UNSUPPORTED_EXPRESSION.to_string(),
                 }));
             }
-            // Parser đầy đủ thuộc Phase 2; Phase 1 chỉ chấp nhận cột hằng.
+            // The full parser belongs to Phase 2; Phase 1 only accepts constant columns.
             return Json(serde_json::json!(ErrorResult {
                 success: false,
                 error: "formula chưa được hỗ trợ ở Phase 1; dùng value".to_string(),
@@ -543,7 +543,7 @@ impl CsvServer {
         }
     }
 
-    /// Group by và aggregate.
+    /// Group by and aggregate.
     #[tool(description = "Group data and apply aggregation functions.")]
     async fn group_by_aggregate(
         &self,
@@ -581,7 +581,7 @@ impl CsvServer {
         }
     }
 
-    /// Undo một thao tác.
+    /// Undo one operation.
     #[tool(description = "Undo the last operation in a session.")]
     async fn undo(&self, Parameters(p): Parameters<SessionIdParams>) -> Json<serde_json::Value> {
         match self.service.undo(&p.session_id).await {
@@ -597,7 +597,7 @@ impl CsvServer {
         }
     }
 
-    /// Redo một thao tác.
+    /// Redo one operation.
     #[tool(description = "Redo a previously undone operation.")]
     async fn redo(&self, Parameters(p): Parameters<SessionIdParams>) -> Json<serde_json::Value> {
         match self.service.redo(&p.session_id).await {
@@ -613,7 +613,7 @@ impl CsvServer {
         }
     }
 
-    /// Lịch sử revision của session.
+    /// Revision history of a session.
     #[tool(description = "Get operation history for a session.")]
     async fn get_history(
         &self,
@@ -631,7 +631,7 @@ impl CsvServer {
         }))
     }
 
-    /// Ghi bảng ra CSV.
+    /// Writes the frame to CSV.
     #[tool(description = "Save session data to a CSV file.")]
     async fn save_csv(&self, Parameters(p): Parameters<SaveCsvParams>) -> Json<serde_json::Value> {
         let path = match p.file_path {
@@ -669,12 +669,12 @@ impl CsvServer {
         }
     }
 
-    /// Truy cập coordinator để feature khác dùng chung instance.
+    /// Accesses the coordinator so other features share the same instance.
     pub fn coordinator(&self) -> &Arc<WriteCoordinator> {
         &self.coordinator
     }
 
-    /// Bật/tắt và cấu hình auto-save cho session.
+    /// Enables/disables and configures auto-save for a session.
     #[tool(description = "Configure auto-save settings for a session.")]
     async fn configure_auto_save(
         &self,
@@ -744,7 +744,7 @@ impl CsvServer {
             )
         };
 
-        // Timer: dừng cũ trước, chỉ chạy khi mode cần chu kỳ.
+        // Timer: stop the old one first, only run when the mode needs a period.
         let needs_timer = {
             let s = handle.read().await;
             s.state.autosave.saves_periodically()
@@ -759,7 +759,7 @@ impl CsvServer {
                         let svc = svc.clone();
                         let sid = sid.clone();
                         async move {
-                            // Session đã đóng thì dừng timer.
+                            // Stop the timer if the session is already closed.
                             if svc.sessions().get(&sid).await.is_err() {
                                 return crate::features::csv::autosave::scheduler::futures_tick::Tick::Break;
                             }
@@ -776,7 +776,7 @@ impl CsvServer {
         self.autosave_status(&p.session_id).await
     }
 
-    /// Trạng thái auto-save của session.
+    /// Auto-save status of a session.
     #[tool(description = "Get auto-save status for a session.")]
     async fn get_auto_save_status(
         &self,
@@ -845,7 +845,7 @@ mod tests {
             .into_iter()
             .map(|t| t.name.to_string())
             .collect();
-        // Kiểm TẤT CẢ tool khai báo, không chỉ một tập con.
+        // Check ALL declared tools, not just a subset.
         for expected in [
             "health_check",
             "get_server_info",

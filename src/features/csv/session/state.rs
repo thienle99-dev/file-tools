@@ -1,4 +1,4 @@
-//! Trạng thái một session CSV: DataFrame, revision và trạng thái chưa lưu.
+//! State of one CSV session: DataFrame, revision and unsaved state.
 
 use std::sync::Arc;
 
@@ -7,32 +7,32 @@ use polars::prelude::DataFrame;
 use crate::features::csv::autosave::config::AutoSaveConfig;
 use crate::features::csv::autosave::scheduler::SharedScheduler;
 
-/// Một revision nhất quán của session.
+/// A consistent revision of the session.
 #[derive(Debug, Clone)]
 pub struct Revision {
-    /// Số thứ tự revision, tăng đơn điệu.
+    /// Revision sequence number, monotonically increasing.
     pub seq: u64,
-    /// Loại thao tác tạo revision.
+    /// Operation type that created the revision.
     pub operation: String,
-    /// Bảng sau thao tác.
+    /// Frame after the operation.
     pub frame: Arc<DataFrame>,
 }
 
-/// Trạng thái một session.
+/// State of one session.
 #[derive(Debug)]
 pub struct SessionState {
     pub session_id: String,
-    /// Đích ghi gắn với session, nếu có.
+    /// Write target tied to the session, if any.
     pub file_path: Option<String>,
-    /// Revision hiện tại.
+    /// Current revision.
     pub current: Option<Revision>,
-    /// Revision đã commit nhưng chưa lưu thành công.
+    /// Revision committed but not yet saved successfully.
     pub dirty_revision: Option<u64>,
-    /// Cấu hình auto-save. Mặc định tắt.
+    /// Auto-save configuration. Off by default.
     pub autosave: AutoSaveConfig,
-    /// Timer auto-save theo chu kỳ.
+    /// Periodic auto-save timer.
     pub scheduler: SharedScheduler,
-    /// Số revision đã commit, dùng cho tên backup/version.
+    /// Number of committed revisions, used for backup/version names.
     pub revision_seq: u64,
 }
 
@@ -49,7 +49,7 @@ impl SessionState {
         }
     }
 
-    /// Số dòng và số cột của bảng hiện tại.
+    /// Row count and column count of the current frame.
     pub fn shape(&self) -> Option<(usize, usize)> {
         self.current.as_ref().map(|r| r.frame.shape())
     }

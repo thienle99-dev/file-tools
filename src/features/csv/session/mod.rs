@@ -1,4 +1,4 @@
-//! Session CSV: registry, TTL, quota và khóa từng session.
+//! CSV session: registry, TTL, quota and per-session lock.
 
 pub mod manager;
 pub mod state;
