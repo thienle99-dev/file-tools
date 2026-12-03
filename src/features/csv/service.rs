@@ -436,6 +436,52 @@ impl CsvService {
         self.write_frame(path, &owner, &frame)
     }
 
+    /// Export the current frame to `path` in `format` (`csv`, `tsv`, `json`).
+    ///
+    /// `F` operation: writes through the shared write coordinator. An unsupported
+    /// format is rejected before any file is touched.
+    pub async fn export(
+        &self,
+        session_id: &str,
+        path: &std::path::Path,
+        format: &str,
+    ) -> Result<PathBuf, ServiceError> {
+        let handle = self.sessions.get(session_id).await?;
+        let session = handle.read().await;
+        let frame = session.frame().ok_or(ServiceError::EmptyDataFrame)?;
+        let owner = OwnerId::csv_session(session_id);
+
+        // Validate the format before acquiring the write.
+        let fmt = format.to_ascii_lowercase();
+        if !matches!(fmt.as_str(), "csv" | "tsv" | "json") {
+            return Err(ServiceError::FormatMismatch(format.to_string()));
+        }
+
+        let (key, _timing) = self
+            .coordinator
+            .write_profiled(path, &owner, true, |file| {
+                use polars::prelude::SerWriter;
+                let mut clone = (*frame).clone();
+                match fmt.as_str() {
+                    "csv" => polars::prelude::CsvWriter::new(file)
+                        .include_header(true)
+                        .finish(&mut clone)
+                        .map_err(std::io::Error::other),
+                    "tsv" => polars::prelude::CsvWriter::new(file)
+                        .with_separator(b'\t')
+                        .include_header(true)
+                        .finish(&mut clone)
+                        .map_err(std::io::Error::other),
+                    "json" => polars::prelude::JsonWriter::new(file)
+                        .with_json_format(polars::prelude::JsonFormat::Json)
+                        .finish(&mut clone)
+                        .map_err(std::io::Error::other),
+                    _ => unreachable!("format validated above"),
+                }
+            })?;
+        Ok(key)
+    }
+
     /// Restore the session to the state after the revision `operation_id`.
     ///
     /// `U` operation: does not create a revision, does not cut the redo branch.

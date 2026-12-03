@@ -449,3 +449,54 @@ fn history_restore_clear_export_over_mcp() {
     let info = s.call("get_session_info", json!({"session_id": sid}));
     assert_eq!(info["rows"], 2);
 }
+
+#[test]
+fn export_csv_formats_over_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let csv = write_csv(dir.path(), "d.csv", SAMPLE);
+    let mut s = Server::start();
+    let sid = s.call("load_csv", json!({"file_path": csv.to_string_lossy()}))["session_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // CSV export.
+    let out_csv = dir.path().join("out.csv");
+    let r = s.call(
+        "export_csv",
+        json!({"session_id": sid, "file_path": out_csv.to_string_lossy(), "format": "csv"}),
+    );
+    assert_eq!(r["success"], true, "csv export={r}");
+    assert!(out_csv.exists());
+
+    // JSON export: valid JSON array of row objects.
+    let out_json = dir.path().join("out.json");
+    let r = s.call(
+        "export_csv",
+        json!({"session_id": sid, "file_path": out_json.to_string_lossy(), "format": "json"}),
+    );
+    assert_eq!(r["success"], true, "json export={r}");
+    let text = std::fs::read_to_string(&out_json).unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(&text).expect("JSON hợp lệ");
+    assert!(parsed.is_array(), "JSON export phải là mảng: {text}");
+    assert_eq!(parsed.as_array().unwrap().len(), 4, "4 dòng");
+
+    // TSV export.
+    let out_tsv = dir.path().join("out.tsv");
+    let r = s.call(
+        "export_csv",
+        json!({"session_id": sid, "file_path": out_tsv.to_string_lossy(), "format": "tsv"}),
+    );
+    assert_eq!(r["success"], true, "tsv export={r}");
+    let tsv = std::fs::read_to_string(&out_tsv).unwrap();
+    assert!(tsv.contains('\t'), "TSV phải dùng tab: {tsv}");
+
+    // Unsupported format is rejected and writes nothing.
+    let out_bad = dir.path().join("out.xml");
+    let r = s.call(
+        "export_csv",
+        json!({"session_id": sid, "file_path": out_bad.to_string_lossy(), "format": "xml"}),
+    );
+    assert_eq!(r["success"], false, "format lạ phải bị từ chối: {r}");
+    assert!(!out_bad.exists(), "không được ghi file khi format lạ");
+}

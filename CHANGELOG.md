@@ -4,6 +4,20 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 
 ## Unreleased
 
+### 2026-12-03 — Phase 2: export CSV/TSV/JSON
+
+#### Added
+
+- `export_csv`: xuất session ra `csv`/`tsv`/`json` qua write coordinator (atomic + fingerprint). Format lạ trả `format_mismatch` **trước** khi ghi, không tạo file.
+- `CsvService::export`: dispatch CSV/TSV/JSON, validate format trước khi acquire quyền ghi.
+- Bật feature Polars `json` (kéo `polars-io/json`).
+- 1 integration test `export_csv_formats_over_mcp` (CSV, JSON hợp lệ là mảng 4 dòng, TSV dùng tab, format lạ bị từ chối và không ghi file).
+- Tổng 28 tool MCP.
+
+#### Ghi chú
+
+- Còn lại của IO: `load_csv_from_url`, export `excel`/`parquet`/`html`/`markdown`, encoding utf-16/BOM.
+
 ### 2026-12-03 — Phase 2: history restore/clear/export
 
 #### Added

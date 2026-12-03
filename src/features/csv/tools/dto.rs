@@ -229,6 +229,20 @@ fn default_json() -> String {
     "json".to_string()
 }
 
+/// `export_csv`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ExportCsvParams {
+    pub session_id: String,
+    pub file_path: String,
+    /// `csv` (default), `tsv`, `json`.
+    #[serde(default = "default_csv")]
+    pub format: String,
+}
+
+fn default_csv() -> String {
+    "csv".to_string()
+}
+
 /// `configure_auto_save`.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ConfigureAutoSaveParams {

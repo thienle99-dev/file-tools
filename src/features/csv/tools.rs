@@ -927,6 +927,28 @@ impl CsvServer {
         }
     }
 
+    /// Exports the session data to CSV, TSV or JSON.
+    #[tool(description = "Export session data to CSV, TSV or JSON.")]
+    async fn export_csv(
+        &self,
+        Parameters(p): Parameters<ExportCsvParams>,
+    ) -> Json<serde_json::Value> {
+        let path = std::path::PathBuf::from(&p.file_path);
+        match self.service.export(&p.session_id, &path, &p.format).await {
+            Ok(key) => {
+                let bytes = std::fs::metadata(&key).map(|m| m.len()).unwrap_or(0);
+                Json(serde_json::json!({
+                    "success": true,
+                    "session_id": p.session_id,
+                    "file_path": key.to_string_lossy(),
+                    "format": p.format,
+                    "bytes": bytes,
+                }))
+            }
+            Err(e) => Json(err(e)),
+        }
+    }
+
     /// Accesses the coordinator so other features share the same instance.
     pub fn coordinator(&self) -> &Arc<WriteCoordinator> {
         &self.coordinator
@@ -1130,6 +1152,7 @@ mod tests {
             "clear_history",
             "export_history",
             "save_csv",
+            "export_csv",
             "configure_auto_save",
             "get_auto_save_status",
         ] {
