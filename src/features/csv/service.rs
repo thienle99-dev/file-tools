@@ -490,7 +490,7 @@ impl CsvService {
     }
 
     /// Export the current frame to `path` in `format` (`csv`, `tsv`, `json`,
-    /// `html`, `markdown`).
+    /// `html`, `markdown`, `parquet`).
     ///
     /// `F` operation: writes through the shared write coordinator. An unsupported
     /// format is rejected before any file is touched.
@@ -507,7 +507,10 @@ impl CsvService {
 
         // Validate the format before acquiring the write.
         let fmt = format.to_ascii_lowercase();
-        if !matches!(fmt.as_str(), "csv" | "tsv" | "json" | "html" | "markdown") {
+        if !matches!(
+            fmt.as_str(),
+            "csv" | "tsv" | "json" | "html" | "markdown" | "parquet"
+        ) {
             return Err(ServiceError::FormatMismatch(format.to_string()));
         }
 
@@ -529,6 +532,9 @@ impl CsvService {
                         .map_err(std::io::Error::other),
                     "json" => polars::prelude::JsonWriter::new(file)
                         .with_json_format(polars::prelude::JsonFormat::Json)
+                        .finish(&mut clone)
+                        .map_err(std::io::Error::other),
+                    "parquet" => polars::prelude::ParquetWriter::new(file)
                         .finish(&mut clone)
                         .map_err(std::io::Error::other),
                     "html" => {
