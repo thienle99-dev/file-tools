@@ -19,6 +19,7 @@ Prototype CSV Editor bằng Rust + Polars đã chạy end-to-end qua MCP; benchm
 - [Báo cáo baseline](benchmarks/phase-0-baseline-report.md): baseline nguyên trạng, baseline tương đương chức năng, provenance, ngưỡng cổng quyết định.
 - [Báo cáo performance Phase 1](benchmarks/phase-1-performance.md): đo bốn cấu hình (Rust qua MCP, Rust engine trực tiếp, Python + Polars, baseline pandas) trên 10 MB, 100 MB và 500 MB, phân tích và giới hạn.
 - [Quyết định Phase 0](decisions/phase-0-decisions.md): 10 quyết định kỹ thuật kèm tradeoff và việc còn mở.
+- [Quyết định Phase 1](decisions/phase-1-decisions.md): D-14 chốt cổng Phase 1 đạt một phần (vs pandas đạt qua latency; vs Python + Polars đạt ở 100 MB, không đạt ở 500 MB), kèm tradeoff và việc còn mở.
 - [Review độc lập baseline patch](reviews/phase-0-baseline-patch-review.md): 8 finding Major + 2 Minor, kết luận chưa chấp nhận patch.
 - [Audit đối kháng baseline patch lần hai](reviews/phase-0-patch-second-audit.md): 3 lỗi thêm (TTL không dọn, double-wrap load content, eviction lock); review độc lập lần hai đã xác nhận 2026-12-01, còn B-01/B-02 mở.
 - [Audit đối kháng harness Phase 1](reviews/phase-1-harness-audit.md): 1 lỗi nghiêm trọng trong harness nhiều session (lock tuần tự hoá), đã sửa; không thay thế review độc lập.

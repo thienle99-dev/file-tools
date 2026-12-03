@@ -4,6 +4,27 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 
 ## Unreleased
 
+### 2026-12-03 — Phase 1: lần đo 7 sau review độc lập, chốt cổng đạt một phần
+
+#### Fixed
+
+- `benchmarks/run.py`: Rust MCP xác thực auto-save — kiểm file nguồn sau redo khớp số dòng/cột khi auto-save bật, thay vì chỉ tin `success` (review lần đo 6, M-3).
+- `benchmarks/startup.py`: đo pandas **đã patch** qua `pandas_server.py` thay vì `csv_editor.server` chưa patch, cùng baseline với flow (M-2).
+- `benchmarks/flow.py`, `benchmarks/startup.py`, `benchmarks/multi_session.py`: ghi manifest provenance + samples thô vào artifact (M-1); thêm `benchmarks/provenance.py` dùng chung.
+- `benchmarks/multi_session.py`: cả hai mode đo cùng workload — `shared` và `processes` đều gồm load, load chạy song song (asyncio.gather); trước đây `shared` loại load khỏi vùng đo còn `processes` tính cả load (H-3).
+- `src/bench.rs`: p95 trả `null` khi n<30, khớp chính sách harness (L-4).
+- Báo cáo performance: tính lại RSS-reduction từ đúng artifact (trước đây lấy từ lần đo 5), sửa claim sort "sau tối ưu" (nay có artifact thật), sửa khoảng "82–89%" thành 85–93% và claim group "<50 ms" (chỉ đúng khi auto-save tắt).
+
+#### Kết quả (lần đo 7)
+
+- Artifact: `phase-1-benchmark-2026-12-03T115325810463000.json` (SHA-256 `993a4e6e…`), `phase-1-startup-2026-12-03T115335.json` (`a6ed69b3…`), `phase-1-flow-2026-12-03T120531.json` (`0816b631…`), `phase-1-multisession-2026-12-03T120811.json` (`67afbf16…`). Provenance nhất quán: manifest và env cùng commit `7ddcabc`, cùng binary hash `775e219f…`.
+- vs pandas tương đương: luồng liên tục qua stdio giảm 86.3–92.7% latency ở 100/500 MB, auto-save bật/tắt; RSS Rust MCP thấp hơn 39% ở 100 MB và 26–27% ở 500 MB. Cổng đạt qua latency.
+- vs Python + Polars: RSS thấp hơn 34–37% ở 100 MB nhưng chỉ 16% ở 500 MB — **đạt một phần** (100 MB), không đạt ở 500 MB. Xem [quyết định D-14](docs/decisions/phase-1-decisions.md).
+- Sort sau tối ưu: Rust engine 500 MB 255.62 ms, gần ngang Polars Python 260.86 ms (lần đo 6: 1168.04 ms).
+- Startup: Rust 6.40 ms vs pandas đã patch 785.55 ms.
+- Nhiều session (100 MB): N=1 hai mode ngang nhau (182 vs 188 ms); `processes` scale tốt hơn `shared` ở N=8 (9.5 vs 7.6 sess/s).
+- 56 unit test + 7 integration test auto-save + 8 integration test CSV flow + 5 integration test MCP transport.
+
 ### 2026-12-01 — Phase 1: baseline pandas, startup và benchmark đủ 4 cấu hình
 
 #### Added

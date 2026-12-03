@@ -27,11 +27,11 @@ Phase 0 đã chốt contract, fixture correctness và baseline pandas tương đ
 
 ## Điều kiện nghiệm thu
 
-- [ ] Cả ba cấu hình tương đương chức năng vượt correctness trước khi đo; test bao gồm giữa checkpoint và qua ranh giới checkpoint.
-- [ ] Auto-save bật/tắt được đo riêng; khi bật phải chờ hoàn tất mọi lần ghi trong workload.
-- [ ] Sort nhiều cột, group count/sum/mean và luồng edit/undo/redo/save được đo ở các cỡ dữ liệu đã chốt. Báo byte phản hồi MCP và xác nhận schema/giới hạn preview giống nhau ở cả ba cấu hình tương đương.
-- [ ] Hai session cùng đích ghi và file bị sửa ngoài trả conflict theo chính sách; dữ liệu chưa lưu vẫn còn trong session. Coordinator từ chối hai owner khác feature ghi cùng đích; dùng owner giả lập để test, chưa triển khai feature mới.
-- [ ] Áp dụng ngưỡng theo từng ca chính với cả baseline pandas và Python + Polars. Ghi riêng OOM, tỷ lệ không tính được và lý do của mỗi ngoại lệ theo plan.
+- [x] Cả ba cấu hình tương đương chức năng vượt correctness trước khi đo; test bao gồm giữa checkpoint và qua ranh giới checkpoint. (pandas exact validation đạt cả 6 block ở lần đo 7; `verify_polars.py` 18/18; `cross_check.py` 8/8.)
+- [x] Auto-save bật/tắt được đo riêng; khi bật phải chờ hoàn tất mọi lần ghi trong workload. (Rust MCP kiểm file nguồn sau redo khớp số dòng/cột khi auto-save bật.)
+- [x] Sort nhiều cột, group count/sum/mean và luồng edit/undo/redo/save được đo ở các cỡ dữ liệu đã chốt. Báo byte phản hồi MCP và xác nhận schema/giới hạn preview giống nhau ở cả ba cấu hình tương đương. (Sort/group đo ở 10/100/500 MB; preview 5 dòng đồng nhất.)
+- [x] Hai session cùng đích ghi và file bị sửa ngoài trả conflict theo chính sách; dữ liệu chưa lưu vẫn còn trong session. Coordinator từ chối hai owner khác feature ghi cùng đích; dùng owner giả lập để test, chưa triển khai feature mới. (Fixture F-14/F-15 + test Rust.)
+- [x] Áp dụng ngưỡng theo từng ca chính với cả baseline pandas và Python + Polars. Ghi riêng OOM, tỷ lệ không tính được và lý do của mỗi ngoại lệ theo plan. (Cổng vs pandas đạt qua latency; vs Python + Polars đạt một phần — xem [quyết định D-14](../decisions/phase-1-decisions.md).)
 
 ## Điều hướng
 
