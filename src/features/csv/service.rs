@@ -412,6 +412,59 @@ impl CsvService {
         Ok(Some(status))
     }
 
+    /// Manual save triggered by the client. Saves regardless of the auto-save
+    /// mode, using the configured strategy target. Returns the target path and
+    /// save status.
+    pub async fn manual_save(
+        &self,
+        session_id: &str,
+    ) -> Result<(PathBuf, SaveStatus), ServiceError> {
+        let handle = self.sessions.get(session_id).await?;
+        let lock = {
+            let s = handle.read().await;
+            s.mutation_lock.clone()
+        };
+        let _guard = lock.lock().await;
+        let mut session = handle.write().await;
+
+        let frame = session.frame().ok_or(ServiceError::EmptyDataFrame)?;
+        let seq = session.state.revision_seq;
+        let source = session.state.file_path.clone().map(PathBuf::from);
+        let target = session
+            .state
+            .autosave
+            .target_for(&session.state.session_id, source.as_deref(), seq)
+            .ok_or_else(|| ServiceError::Engine("no_save_target".into()))?;
+        let owner = OwnerId::csv_session(&session.state.session_id);
+
+        let status = match self.write_frame(&target, &owner, &frame) {
+            Ok((key, write_timing)) => {
+                session.state.dirty_revision = None;
+                return Ok((
+                    key,
+                    SaveStatus {
+                        success: true,
+                        dirty: false,
+                        error: None,
+                        code: None,
+                        write_timing: Some(write_timing),
+                    },
+                ));
+            }
+            Err(e) => {
+                session.state.dirty_revision = Some(seq);
+                SaveStatus {
+                    success: false,
+                    dirty: true,
+                    error: Some(e.to_string()),
+                    code: Some(e.code().to_string()),
+                    write_timing: None,
+                }
+            }
+        };
+        Ok((target, status))
+    }
+
     /// Write the current frame to a file via the write coordinator.
     pub async fn save(
         &self,

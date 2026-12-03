@@ -1181,6 +1181,47 @@ impl CsvServer {
             dirty_revision: s.state.dirty_revision,
         }))
     }
+
+    /// Disables auto-save and stops the periodic timer.
+    #[tool(description = "Disable auto-save for a session and stop its timer.")]
+    async fn disable_auto_save(
+        &self,
+        Parameters(p): Parameters<SessionIdParams>,
+    ) -> Json<serde_json::Value> {
+        let handle = match self.sessions.get(&p.session_id).await {
+            Ok(h) => h,
+            Err(e) => return Json(err(ServiceError::Session(e))),
+        };
+        let scheduler = {
+            let mut s = handle.write().await;
+            s.state.autosave.enabled = false;
+            s.state.autosave.mode = crate::features::csv::autosave::AutoSaveMode::Disabled;
+            s.state.scheduler.clone()
+        };
+        // Stop the timer so it produces no further writes (contract §7.9).
+        scheduler.stop().await;
+        self.autosave_status(&p.session_id).await
+    }
+
+    /// Triggers a manual save using the configured strategy target.
+    #[tool(description = "Trigger a manual save for a session.")]
+    async fn trigger_manual_save(
+        &self,
+        Parameters(p): Parameters<SessionIdParams>,
+    ) -> Json<serde_json::Value> {
+        match self.service.manual_save(&p.session_id).await {
+            Ok((path, status)) => Json(serde_json::json!({
+                "success": status.success,
+                "session_id": p.session_id,
+                "save_path": path.to_string_lossy(),
+                "trigger": "manual",
+                "dirty": status.dirty,
+                "error": status.error,
+                "code": status.code,
+            })),
+            Err(e) => Json(err(e)),
+        }
+    }
 }
 
 #[tool_handler]
@@ -1246,6 +1287,8 @@ mod tests {
             "export_csv",
             "configure_auto_save",
             "get_auto_save_status",
+            "disable_auto_save",
+            "trigger_manual_save",
         ] {
             assert!(
                 names.contains(&expected.to_string()),

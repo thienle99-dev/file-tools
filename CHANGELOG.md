@@ -4,6 +4,16 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 
 ## Unreleased
 
+### 2026-12-03 — Phase 2: disable_auto_save và trigger_manual_save
+
+#### Added
+
+- `disable_auto_save`: tắt auto-save, đặt mode `disabled` và **dừng timer** để không phát sinh lượt ghi sau đó (behavior contract §7.9).
+- `trigger_manual_save`: lưu theo strategy target hiện tại (overwrite/backup/versioned/custom) qua write coordinator; trả `save_path`, `dirty`, `error`/`code` khi lỗi.
+- `CsvService::manual_save`: lưu bất kể mode, dùng mutation lock + target theo strategy.
+- 1 integration test `disable_and_manual_save_over_mcp` (custom target được ghi, disable trả `enabled=false`/`mode=disabled`).
+- Tổng 31 tool MCP.
+
 ### 2026-12-03 — Phase 2: load CSV từ URL
 
 #### Added

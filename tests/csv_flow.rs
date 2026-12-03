@@ -534,3 +534,33 @@ fn load_csv_from_url_over_mcp() {
     assert_eq!(r["source_url"], url);
     assert_eq!(r["preview"].as_array().unwrap().len(), 2);
 }
+
+#[test]
+fn disable_and_manual_save_over_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let csv = write_csv(dir.path(), "d.csv", SAMPLE);
+    let mut s = Server::start();
+    let sid = s.call("load_csv", json!({"file_path": csv.to_string_lossy()}))["session_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Configure auto-save with a custom target, then trigger a manual save.
+    let target = dir.path().join("manual.csv");
+    let c = s.call(
+        "configure_auto_save",
+        json!({"session_id": sid, "enabled": true, "mode": "after_operation",
+               "strategy": "custom", "custom_path": target.to_string_lossy()}),
+    );
+    assert_eq!(c["success"], true, "configure={c}");
+
+    let m = s.call("trigger_manual_save", json!({"session_id": sid}));
+    assert_eq!(m["success"], true, "manual save={m}");
+    assert!(target.exists(), "manual save phải ghi file đích");
+
+    // Disable auto-save: enabled=false, mode=disabled.
+    let d = s.call("disable_auto_save", json!({"session_id": sid}));
+    assert_eq!(d["success"], true, "disable={d}");
+    assert_eq!(d["enabled"], false);
+    assert_eq!(d["mode"], "disabled");
+}
