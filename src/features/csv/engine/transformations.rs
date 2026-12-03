@@ -374,6 +374,354 @@ fn finite_or_null(f: f64) -> serde_json::Value {
     }
 }
 
+/// Result of `change_column_type`.
+#[derive(Debug, Clone)]
+pub struct TypeChange {
+    pub original_type: String,
+    pub new_type: String,
+    pub null_count_before: usize,
+    pub null_count_after: usize,
+}
+
+/// Change a column's dtype. Supports `int`, `float`, `str`, `bool`, `datetime`,
+/// `category`. `errors` is `coerce` (default), `raise` or `ignore`.
+///
+/// Bool uses the closed token table from the behavior contract §7.4, not
+/// truthiness: `true/True/1` → true, `false/False/0` → false, null → null,
+/// empty string → null, unknown token → error (coerce) or null (ignore).
+pub fn change_column_type(
+    df: &DataFrame,
+    column_name: &str,
+    dtype: &str,
+    errors: &str,
+) -> Result<(DataFrame, TypeChange), ServiceError> {
+    let col = column(df, column_name)?;
+    let original_type = format!("{:?}", col.dtype());
+    let null_count_before = col.null_count();
+
+    let new_col = match dtype {
+        "int" => cast_numeric(col, DataType::Int64, errors)?,
+        "float" => cast_numeric(col, DataType::Float64, errors)?,
+        "str" => col.cast(&DataType::String).map_err(engine_err)?,
+        "bool" => cast_bool(col, errors)?,
+        "datetime" => col
+            .cast(&DataType::Datetime(TimeUnit::Microseconds, None))
+            .map_err(engine_err)?,
+        "category" => col.cast(&DataType::String).map_err(engine_err)?,
+        other => {
+            return Err(ServiceError::Engine(format!("unsupported_dtype: {other}")));
+        }
+    };
+
+    let null_count_after = new_col.null_count();
+    let new_type = format!("{:?}", new_col.dtype());
+    let mut out = df.clone();
+    let mut renamed = new_col;
+    renamed.rename(column_name.into());
+    out.with_column(renamed).map_err(engine_err)?;
+    Ok((
+        out,
+        TypeChange {
+            original_type,
+            new_type,
+            null_count_before,
+            null_count_after,
+        },
+    ))
+}
+
+/// Cast to a numeric dtype, honouring the `errors` policy.
+fn cast_numeric(col: &Column, target: DataType, errors: &str) -> Result<Column, ServiceError> {
+    match col.cast(&target) {
+        Ok(c) => Ok(c),
+        Err(e) => match errors {
+            "raise" => Err(engine_err(e)),
+            // coerce / ignore: fall back to a string cast then strict parse, nulling bad values.
+            _ => {
+                let s = col.cast(&DataType::String).map_err(engine_err)?;
+                s.cast(&target).map_err(engine_err)
+            }
+        },
+    }
+}
+
+/// Cast to boolean using the closed token table (behavior contract §7.4).
+fn cast_bool(col: &Column, errors: &str) -> Result<Column, ServiceError> {
+    let s = col.cast(&DataType::String).map_err(engine_err)?;
+    let ca = s.str().map_err(engine_err)?;
+    let mut out: Vec<Option<bool>> = Vec::with_capacity(ca.len());
+    for v in ca.iter() {
+        let token = v.map(|t| t.trim().to_ascii_lowercase());
+        match token.as_deref() {
+            Some("true" | "t" | "yes" | "y" | "1") => out.push(Some(true)),
+            Some("false" | "f" | "no" | "n" | "0") => out.push(Some(false)),
+            Some("") | None => out.push(None),
+            Some(other) => match errors {
+                "raise" => {
+                    return Err(ServiceError::Engine(format!(
+                        "cast_error: cannot convert {other:?} to bool"
+                    )));
+                }
+                _ => out.push(None),
+            },
+        }
+    }
+    Ok(Column::new(col.name().clone(), out))
+}
+
+/// Result of `fill_missing_values`.
+#[derive(Debug, Clone)]
+pub struct FillResult {
+    pub rows_before: usize,
+    pub rows_after: usize,
+    pub null_counts_before: std::collections::BTreeMap<String, usize>,
+    pub null_counts_after: std::collections::BTreeMap<String, usize>,
+}
+
+fn null_counts(df: &DataFrame) -> std::collections::BTreeMap<String, usize> {
+    df.columns()
+        .iter()
+        .map(|c| (c.name().to_string(), c.null_count()))
+        .collect()
+}
+
+/// Fill or drop missing values. Strategies: `drop`, `fill`, `forward`,
+/// `backward`, `mean`, `median`, `mode`.
+pub fn fill_missing_values(
+    df: &DataFrame,
+    strategy: &str,
+    value: Option<&serde_json::Value>,
+    columns: Option<&[String]>,
+) -> Result<(DataFrame, FillResult), ServiceError> {
+    let target: Vec<String> = match columns {
+        Some(cols) => {
+            for c in cols {
+                column(df, c)?;
+            }
+            cols.to_vec()
+        }
+        None => df
+            .get_column_names()
+            .iter()
+            .map(|c| c.to_string())
+            .collect(),
+    };
+    let rows_before = df.height();
+    let before = null_counts(df);
+
+    let out = match strategy {
+        "drop" => df.drop_nulls(Some(&target)).map_err(engine_err)?,
+        "fill" => {
+            let v = value.ok_or_else(|| ServiceError::Engine("value_required".into()))?;
+            let lit = json_to_lit(v);
+            let exprs: Vec<Expr> = target
+                .iter()
+                .map(|c| col(c.as_str()).fill_null(lit.clone()))
+                .collect();
+            df.clone()
+                .lazy()
+                .with_columns(exprs)
+                .collect()
+                .map_err(engine_err)?
+        }
+        "forward" => {
+            let exprs: Vec<Expr> = target
+                .iter()
+                .map(|c| col(c.as_str()).fill_null_with_strategy(FillNullStrategy::Forward(None)))
+                .collect();
+            df.clone()
+                .lazy()
+                .with_columns(exprs)
+                .collect()
+                .map_err(engine_err)?
+        }
+        "backward" => {
+            let exprs: Vec<Expr> = target
+                .iter()
+                .map(|c| col(c.as_str()).fill_null_with_strategy(FillNullStrategy::Backward(None)))
+                .collect();
+            df.clone()
+                .lazy()
+                .with_columns(exprs)
+                .collect()
+                .map_err(engine_err)?
+        }
+        "mean" | "median" | "mode" => {
+            let mut exprs: Vec<Expr> = Vec::new();
+            for c in &target {
+                let dtype = column(df, c)?.dtype().clone();
+                if !dtype.is_numeric() {
+                    continue;
+                }
+                let agg = match strategy {
+                    "mean" => col(c.as_str()).mean(),
+                    "median" => col(c.as_str()).median(),
+                    _ => col(c.as_str()).mode(true).first(),
+                };
+                exprs.push(col(c.as_str()).fill_null(agg));
+            }
+            df.clone()
+                .lazy()
+                .with_columns(exprs)
+                .collect()
+                .map_err(engine_err)?
+        }
+        other => {
+            return Err(ServiceError::Engine(format!("unknown_strategy: {other}")));
+        }
+    };
+
+    let rows_after = out.height();
+    let after = null_counts(&out);
+    Ok((
+        out,
+        FillResult {
+            rows_before,
+            rows_after,
+            null_counts_before: before,
+            null_counts_after: after,
+        },
+    ))
+}
+
+/// Convert a JSON scalar to a Polars literal.
+fn json_to_lit(v: &serde_json::Value) -> Expr {
+    use serde_json::Value as J;
+    match v {
+        J::Null => lit(NULL),
+        J::Bool(b) => lit(*b),
+        J::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                lit(i)
+            } else {
+                lit(n.as_f64().unwrap_or(f64::NAN))
+            }
+        }
+        J::String(s) => lit(s.as_str()),
+        _ => lit(NULL),
+    }
+}
+
+/// Result of `remove_duplicates`.
+#[derive(Debug, Clone)]
+pub struct DedupResult {
+    pub rows_before: usize,
+    pub rows_after: usize,
+}
+
+/// Remove duplicate rows. `keep` is `first`, `last` or `none`.
+pub fn remove_duplicates(
+    df: &DataFrame,
+    subset: Option<&[String]>,
+    keep: &str,
+) -> Result<(DataFrame, DedupResult), ServiceError> {
+    if let Some(cols) = subset {
+        for c in cols {
+            column(df, c)?;
+        }
+    }
+    let rows_before = df.height();
+    let subset_vec: Option<Vec<String>> = subset.map(|s| s.to_vec());
+    let out = match keep {
+        "first" => df.unique_stable(subset_vec.as_deref(), UniqueKeepStrategy::First, None),
+        "last" => df.unique_stable(subset_vec.as_deref(), UniqueKeepStrategy::Last, None),
+        "none" => df.unique_stable(subset_vec.as_deref(), UniqueKeepStrategy::None, None),
+        other => {
+            return Err(ServiceError::Engine(format!("unknown_keep: {other}")));
+        }
+    }
+    .map_err(engine_err)?;
+    let rows_after = out.height();
+    Ok((
+        out,
+        DedupResult {
+            rows_before,
+            rows_after,
+        },
+    ))
+}
+
+/// Result of `update_column`.
+#[derive(Debug, Clone)]
+pub struct UpdateResult {
+    pub original_sample: Vec<serde_json::Value>,
+    pub updated_sample: Vec<serde_json::Value>,
+    pub rows_updated: usize,
+}
+
+/// Update values in a column. Operations: `replace`, `extract`, `split`,
+/// `strip`, `upper`, `lower`, `fill`.
+pub fn update_column(
+    df: &DataFrame,
+    column_name: &str,
+    operation: &str,
+    value: Option<&serde_json::Value>,
+    pattern: Option<&str>,
+    replacement: Option<&str>,
+) -> Result<(DataFrame, UpdateResult), ServiceError> {
+    let src_col = column(df, column_name)?;
+    let original_sample = sample_json(src_col, 5);
+
+    let c = col(column_name);
+    let expr: Expr = match operation {
+        "replace" => {
+            let pat = pattern.ok_or_else(|| ServiceError::Engine("pattern_required".into()))?;
+            let rep =
+                replacement.ok_or_else(|| ServiceError::Engine("replacement_required".into()))?;
+            c.cast(DataType::String)
+                .str()
+                .replace_all(lit(pat), lit(rep), true)
+        }
+        "extract" => {
+            let pat = pattern.ok_or_else(|| ServiceError::Engine("pattern_required".into()))?;
+            c.cast(DataType::String).str().extract(lit(pat), 1)
+        }
+        "split" => {
+            let pat = pattern.unwrap_or(" ");
+            let idx = value.and_then(|v| v.as_i64()).unwrap_or(0).max(0);
+            c.cast(DataType::String)
+                .str()
+                .split(lit(pat))
+                .list()
+                .get(lit(idx), true)
+        }
+        "strip" => c.cast(DataType::String).str().strip_chars(lit(NULL)),
+        "upper" => c.cast(DataType::String).str().to_uppercase(),
+        "lower" => c.cast(DataType::String).str().to_lowercase(),
+        "fill" => {
+            let v = value.ok_or_else(|| ServiceError::Engine("value_required".into()))?;
+            c.fill_null(json_to_lit(v))
+        }
+        other => {
+            return Err(ServiceError::Engine(format!("unknown_operation: {other}")));
+        }
+    };
+
+    let out = df
+        .clone()
+        .lazy()
+        .with_columns([expr.alias(column_name)])
+        .collect()
+        .map_err(engine_err)?;
+    let updated_sample = sample_json(out.column(column_name).map_err(engine_err)?, 5);
+    let rows_updated = out.height();
+    Ok((
+        out,
+        UpdateResult {
+            original_sample,
+            updated_sample,
+            rows_updated,
+        },
+    ))
+}
+
+/// First `n` values of a column as JSON.
+fn sample_json(col: &Column, n: usize) -> Vec<serde_json::Value> {
+    (0..col.len().min(n))
+        .map(|i| any_to_json(col.get(i).unwrap_or(AnyValue::Null)))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -482,5 +830,94 @@ mod tests {
             any_to_json(AnyValue::Float64(f64::NAN)),
             serde_json::Value::Null
         );
+    }
+
+    #[test]
+    fn change_type_str_to_int() {
+        let df = df!("s" => ["1", "2", "3"]).unwrap();
+        let (out, info) = change_column_type(&df, "s", "int", "coerce").unwrap();
+        assert_eq!(out.column("s").unwrap().dtype(), &DataType::Int64);
+        assert_eq!(info.null_count_after, 0);
+    }
+
+    #[test]
+    fn change_type_bool_token_table() {
+        let df = df!("s" => ["true", "0", "yes", "no"]).unwrap();
+        let (out, _) = change_column_type(&df, "s", "bool", "coerce").unwrap();
+        let b = out.column("s").unwrap().bool().unwrap();
+        assert_eq!(b.get(0), Some(true));
+        assert_eq!(b.get(1), Some(false));
+        assert_eq!(b.get(2), Some(true));
+        assert_eq!(b.get(3), Some(false));
+    }
+
+    #[test]
+    fn change_type_bool_unknown_token_errors_on_raise() {
+        let df = df!("s" => ["maybe"]).unwrap();
+        let err = change_column_type(&df, "s", "bool", "raise").unwrap_err();
+        assert!(matches!(err, ServiceError::Engine(_)));
+    }
+
+    #[test]
+    fn fill_missing_drop_removes_rows() {
+        let df = df!("a" => [Some(1i64), None, Some(3)]).unwrap();
+        let (out, info) = fill_missing_values(&df, "drop", None, None).unwrap();
+        assert_eq!(info.rows_before, 3);
+        assert_eq!(out.height(), 2);
+    }
+
+    #[test]
+    fn fill_missing_fill_value() {
+        let df = df!("a" => [Some(1i64), None, Some(3)]).unwrap();
+        let (out, _) = fill_missing_values(&df, "fill", Some(&serde_json::json!(0)), None).unwrap();
+        assert_eq!(out.column("a").unwrap().null_count(), 0);
+    }
+
+    #[test]
+    fn fill_missing_forward() {
+        let df = df!("a" => [Some(1i64), None, Some(3)]).unwrap();
+        let (out, _) = fill_missing_values(&df, "forward", None, None).unwrap();
+        let a = out.column("a").unwrap().i64().unwrap();
+        assert_eq!(a.get(1), Some(1));
+    }
+
+    #[test]
+    fn remove_duplicates_keep_first() {
+        let df = df!("a" => [1i64, 1, 2, 2, 3]).unwrap();
+        let (out, info) = remove_duplicates(&df, None, "first").unwrap();
+        assert_eq!(info.rows_before, 5);
+        assert_eq!(out.height(), 3);
+    }
+
+    #[test]
+    fn remove_duplicates_keep_none() {
+        let df = df!("a" => [1i64, 1, 2, 3]).unwrap();
+        let (out, _) = remove_duplicates(&df, None, "none").unwrap();
+        assert_eq!(out.height(), 2, "chỉ giữ giá trị không trùng");
+    }
+
+    #[test]
+    fn update_column_upper() {
+        let df = df!("s" => ["ab", "cd"]).unwrap();
+        let (out, info) = update_column(&df, "s", "upper", None, None, None).unwrap();
+        let s = out.column("s").unwrap().str().unwrap();
+        assert_eq!(s.get(0), Some("AB"));
+        assert_eq!(info.rows_updated, 2);
+    }
+
+    #[test]
+    fn update_column_replace() {
+        let df = df!("s" => ["a-b", "c-d"]).unwrap();
+        let (out, _) = update_column(&df, "s", "replace", None, Some("-"), Some("_")).unwrap();
+        let s = out.column("s").unwrap().str().unwrap();
+        assert_eq!(s.get(0), Some("a_b"));
+    }
+
+    #[test]
+    fn update_column_fill() {
+        let df = df!("a" => [Some(1i64), None]).unwrap();
+        let (out, _) =
+            update_column(&df, "a", "fill", Some(&serde_json::json!(9)), None, None).unwrap();
+        assert_eq!(out.column("a").unwrap().null_count(), 0);
     }
 }

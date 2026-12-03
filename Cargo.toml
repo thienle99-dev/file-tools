@@ -43,6 +43,7 @@ polars = { version = "0.55", default-features = false, features = [
     "temporal",
     "is_in",
     "regex",
+    "mode",
 ] }
 polars-io = { version = "0.55", default-features = false, features = ["ipc"] }
 

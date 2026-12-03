@@ -581,6 +581,183 @@ impl CsvServer {
         }
     }
 
+    /// Change a column's data type.
+    #[tool(description = "Change the data type of a column.")]
+    async fn change_column_type(
+        &self,
+        Parameters(p): Parameters<ChangeColumnTypeParams>,
+    ) -> Json<serde_json::Value> {
+        let column = p.column.clone();
+        let dtype = p.dtype.clone();
+        let errors = p.errors.clone();
+        let info = Arc::new(std::sync::Mutex::new(None));
+        let info_c = info.clone();
+        match self
+            .service
+            .commit(&p.session_id, "change_type", move |df| {
+                let (out, change) = tf::change_column_type(df, &column, &dtype, &errors)?;
+                *info_c.lock().unwrap() = Some(change);
+                Ok(out)
+            })
+            .await
+        {
+            Ok(r) => {
+                let change = info
+                    .lock()
+                    .unwrap()
+                    .take()
+                    .expect("change info set on success");
+                Json(serde_json::json!({
+                    "success": true,
+                    "session_id": p.session_id,
+                    "revision_id": r.revision_id,
+                    "column": p.column,
+                    "original_type": change.original_type,
+                    "new_type": change.new_type,
+                    "null_count_before": change.null_count_before,
+                    "null_count_after": change.null_count_after,
+                    "save": save_info(r.save),
+                }))
+            }
+            Err(e) => Json(err(e)),
+        }
+    }
+
+    /// Fill or remove missing values.
+    #[tool(description = "Fill or remove missing values in a session.")]
+    async fn fill_missing_values(
+        &self,
+        Parameters(p): Parameters<FillMissingParams>,
+    ) -> Json<serde_json::Value> {
+        let strategy = p.strategy.clone();
+        let value = p.value.clone();
+        let columns = p.columns.clone();
+        let info = Arc::new(std::sync::Mutex::new(None));
+        let info_c = info.clone();
+        match self
+            .service
+            .commit(&p.session_id, "fill_missing", move |df| {
+                let (out, fill) =
+                    tf::fill_missing_values(df, &strategy, value.as_ref(), columns.as_deref())?;
+                *info_c.lock().unwrap() = Some(fill);
+                Ok(out)
+            })
+            .await
+        {
+            Ok(r) => {
+                let fill = info
+                    .lock()
+                    .unwrap()
+                    .take()
+                    .expect("fill info set on success");
+                Json(serde_json::json!({
+                    "success": true,
+                    "session_id": p.session_id,
+                    "revision_id": r.revision_id,
+                    "strategy": p.strategy,
+                    "rows_before": fill.rows_before,
+                    "rows_after": fill.rows_after,
+                    "null_counts_before": fill.null_counts_before,
+                    "null_counts_after": fill.null_counts_after,
+                    "save": save_info(r.save),
+                }))
+            }
+            Err(e) => Json(err(e)),
+        }
+    }
+
+    /// Remove duplicate rows.
+    #[tool(description = "Remove duplicate rows from a session.")]
+    async fn remove_duplicates(
+        &self,
+        Parameters(p): Parameters<RemoveDuplicatesParams>,
+    ) -> Json<serde_json::Value> {
+        let subset = p.subset.clone();
+        let keep = p.keep.clone();
+        let info = Arc::new(std::sync::Mutex::new(None));
+        let info_c = info.clone();
+        match self
+            .service
+            .commit(&p.session_id, "remove_duplicates", move |df| {
+                let (out, dedup) = tf::remove_duplicates(df, subset.as_deref(), &keep)?;
+                *info_c.lock().unwrap() = Some(dedup);
+                Ok(out)
+            })
+            .await
+        {
+            Ok(r) => {
+                let dedup = info
+                    .lock()
+                    .unwrap()
+                    .take()
+                    .expect("dedup info set on success");
+                Json(serde_json::json!({
+                    "success": true,
+                    "session_id": p.session_id,
+                    "revision_id": r.revision_id,
+                    "rows_before": dedup.rows_before,
+                    "rows_after": dedup.rows_after,
+                    "duplicates_removed": dedup.rows_before.saturating_sub(dedup.rows_after),
+                    "subset": p.subset,
+                    "keep": p.keep,
+                    "save": save_info(r.save),
+                }))
+            }
+            Err(e) => Json(err(e)),
+        }
+    }
+
+    /// Update values in a column.
+    #[tool(description = "Update values in a specific column.")]
+    async fn update_column(
+        &self,
+        Parameters(p): Parameters<UpdateColumnParams>,
+    ) -> Json<serde_json::Value> {
+        let column = p.column.clone();
+        let operation = p.operation.clone();
+        let value = p.value.clone();
+        let pattern = p.pattern.clone();
+        let replacement = p.replacement.clone();
+        let info = Arc::new(std::sync::Mutex::new(None));
+        let info_c = info.clone();
+        match self
+            .service
+            .commit(&p.session_id, "update_column", move |df| {
+                let (out, update) = tf::update_column(
+                    df,
+                    &column,
+                    &operation,
+                    value.as_ref(),
+                    pattern.as_deref(),
+                    replacement.as_deref(),
+                )?;
+                *info_c.lock().unwrap() = Some(update);
+                Ok(out)
+            })
+            .await
+        {
+            Ok(r) => {
+                let update = info
+                    .lock()
+                    .unwrap()
+                    .take()
+                    .expect("update info set on success");
+                Json(serde_json::json!({
+                    "success": true,
+                    "session_id": p.session_id,
+                    "revision_id": r.revision_id,
+                    "column": p.column,
+                    "operation": p.operation,
+                    "original_sample": update.original_sample,
+                    "updated_sample": update.updated_sample,
+                    "rows_updated": update.rows_updated,
+                    "save": save_info(r.save),
+                }))
+            }
+            Err(e) => Json(err(e)),
+        }
+    }
+
     /// Undo one operation.
     #[tool(description = "Undo the last operation in a session.")]
     async fn undo(&self, Parameters(p): Parameters<SessionIdParams>) -> Json<serde_json::Value> {
@@ -861,6 +1038,10 @@ mod tests {
             "remove_columns",
             "add_column",
             "group_by_aggregate",
+            "change_column_type",
+            "fill_missing_values",
+            "remove_duplicates",
+            "update_column",
             "undo",
             "redo",
             "get_history",

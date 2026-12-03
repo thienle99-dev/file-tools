@@ -138,6 +138,75 @@ pub struct SaveCsvParams {
     pub file_path: Option<String>,
 }
 
+/// `change_column_type`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ChangeColumnTypeParams {
+    pub session_id: String,
+    pub column: String,
+    /// `int`, `float`, `str`, `bool`, `datetime`, `category`.
+    pub dtype: String,
+    /// `coerce` (default), `raise`, `ignore`.
+    #[serde(default = "default_coerce")]
+    pub errors: String,
+}
+
+fn default_coerce() -> String {
+    "coerce".to_string()
+}
+
+/// `fill_missing_values`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct FillMissingParams {
+    pub session_id: String,
+    /// `drop`, `fill`, `forward`, `backward`, `mean`, `median`, `mode`.
+    #[serde(default = "default_drop")]
+    pub strategy: String,
+    /// Fill value for the `fill` strategy.
+    #[serde(default)]
+    pub value: Option<serde_json::Value>,
+    /// Columns to apply to. Leave empty for all.
+    #[serde(default)]
+    pub columns: Option<Vec<String>>,
+}
+
+fn default_drop() -> String {
+    "drop".to_string()
+}
+
+/// `remove_duplicates`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct RemoveDuplicatesParams {
+    pub session_id: String,
+    /// Columns to consider. Leave empty for all.
+    #[serde(default)]
+    pub subset: Option<Vec<String>>,
+    /// `first` (default), `last`, `none`.
+    #[serde(default = "default_first")]
+    pub keep: String,
+}
+
+fn default_first() -> String {
+    "first".to_string()
+}
+
+/// `update_column`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct UpdateColumnParams {
+    pub session_id: String,
+    pub column: String,
+    /// `replace`, `extract`, `split`, `strip`, `upper`, `lower`, `fill`.
+    pub operation: String,
+    /// Value for `fill`/`split`.
+    #[serde(default)]
+    pub value: Option<serde_json::Value>,
+    /// Pattern for `replace`/`extract`/`split`.
+    #[serde(default)]
+    pub pattern: Option<String>,
+    /// Replacement for `replace`.
+    #[serde(default)]
+    pub replacement: Option<String>,
+}
+
 /// `configure_auto_save`.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ConfigureAutoSaveParams {

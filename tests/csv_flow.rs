@@ -288,3 +288,54 @@ fn load_from_content_works() {
     assert_eq!(r["rows"], 2);
     assert_eq!(r["columns"], 2);
 }
+
+#[test]
+fn remaining_transformations_over_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    // Duplicate rows, a null-ish empty cell, and mixed-case strings.
+    let content = "name,dept,salary\nAn,Eng,100\nAn,Eng,100\nBinh,Eng,200\nChi,Sales,150\n";
+    let csv = write_csv(dir.path(), "d.csv", content);
+    let mut s = Server::start();
+    let sid = s.call("load_csv", json!({"file_path": csv.to_string_lossy()}))["session_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // remove_duplicates: 4 rows -> 3.
+    let d = s.call("remove_duplicates", json!({"session_id": sid}));
+    assert_eq!(d["success"], true, "dedup={d}");
+    assert_eq!(d["rows_before"], 4);
+    assert_eq!(d["rows_after"], 3);
+    assert_eq!(d["duplicates_removed"], 1);
+
+    // change_column_type: salary int -> float.
+    let c = s.call(
+        "change_column_type",
+        json!({"session_id": sid, "column": "salary", "dtype": "float"}),
+    );
+    assert_eq!(c["success"], true, "cast={c}");
+    assert_eq!(c["new_type"], "Float64");
+
+    // update_column: upper-case the name column.
+    let u = s.call(
+        "update_column",
+        json!({"session_id": sid, "column": "name", "operation": "upper"}),
+    );
+    assert_eq!(u["success"], true, "update={u}");
+    assert_eq!(u["updated_sample"][0], "AN");
+
+    // fill_missing_values: drop (no nulls here, so row count unchanged).
+    let f = s.call(
+        "fill_missing_values",
+        json!({"session_id": sid, "strategy": "drop"}),
+    );
+    assert_eq!(f["success"], true, "fill={f}");
+    assert_eq!(f["rows_after"], 3);
+
+    // Undo the fill, then the update, then the cast, then the dedup -> back to 4 rows.
+    for _ in 0..4 {
+        s.call("undo", json!({"session_id": sid}));
+    }
+    let info = s.call("get_session_info", json!({"session_id": sid}));
+    assert_eq!(info["rows"], 4, "undo hết phải về 4 dòng: {info}");
+}

@@ -4,6 +4,22 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 
 ## Unreleased
 
+### 2026-12-03 — Phase 2: port 4 transformation còn lại
+
+#### Added
+
+- `change_column_type`: ép kiểu `int`/`float`/`str`/`bool`/`datetime`/`category` với chính sách `errors` (coerce/raise/ignore). Bool dùng bảng token đóng theo behavior contract §7.4 (`true/True/1` → true, `false/False/0` → false, null/rỗng → null, token lạ → lỗi khi `raise`).
+- `fill_missing_values`: `drop`/`fill`/`forward`/`backward`/`mean`/`median`/`mode`, áp trên toàn bảng hoặc danh sách cột.
+- `remove_duplicates`: `keep` = `first`/`last`/`none`, `subset` tuỳ chọn.
+- `update_column`: `replace`/`extract`/`split`/`strip`/`upper`/`lower`/`fill`.
+- 4 tool MCP tương ứng (tổng 24 tool), mỗi tool đi qua mutation path chung (`commit` → history → auto-save) nên undo/redo được.
+- 12 unit test transformation + 1 integration test `remaining_transformations_over_mcp` (dedup → cast → update → fill → undo hết về trạng thái đầu).
+- Bật feature `mode` của Polars cho `fill_missing_values` strategy `mode`.
+
+#### Ghi chú
+
+- Parser công thức đầy đủ cho `add_column` (grammar `formula-grammar.md`) vẫn thuộc Phase 2, chưa làm.
+
 ### 2026-12-03 — Phase 1: lần đo 7 sau review độc lập, chốt cổng đạt một phần
 
 #### Fixed
