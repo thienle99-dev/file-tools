@@ -268,6 +268,24 @@ pub fn add_constant_column(
     Ok(out)
 }
 
+/// Add a column computed from a formula expression.
+pub fn add_formula_column(
+    df: &DataFrame,
+    name: &str,
+    expr: Expr,
+) -> Result<DataFrame, ServiceError> {
+    if df.get_column_names().iter().any(|c| c.as_str() == name) {
+        return Err(ServiceError::Engine(format!("column_exists: {name}")));
+    }
+    let out = df
+        .clone()
+        .lazy()
+        .with_columns([expr.alias(name)])
+        .collect()
+        .map_err(engine_err)?;
+    Ok(out)
+}
+
 /// Group by and aggregate.
 pub fn group_by_aggregate(
     df: &DataFrame,

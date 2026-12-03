@@ -8,6 +8,7 @@ CSV tools written in **Rust + Polars**, exposed over **MCP** (stdio/HTTP). Porte
 
 - [Features](#features)
 - [Build and run](#build-and-run)
+- [Connect to Codex and Claude](#connect-to-codex-and-claude)
 - [Runtime configuration](#runtime-configuration)
 - [CSV benchmark](#csv-benchmark)
 - [Reproducing the benchmark](#reproducing-the-benchmark)
@@ -15,10 +16,43 @@ CSV tools written in **Rust + Polars**, exposed over **MCP** (stdio/HTTP). Porte
 
 ## Features
 
-- **20 CSV tools**: `health_check`, `get_server_info`, `load_csv`, `load_csv_from_content`, `get_session_info`, `list_sessions`, `close_session`, `filter_rows`, `sort_data`, `select_columns`, `rename_columns`, `remove_columns`, `add_column`, `group_by_aggregate`, `undo`, `redo`, `get_history`, `save_csv`, `configure_auto_save`, `get_auto_save_status`.
+- **24 CSV tools** for loading, transforming, tracking, and saving CSV sessions.
 - **History**: snapshot after every operation, undo/redo moves exactly one step.
 - **Auto-save**: off by default; supports after-operation / periodic / hybrid × overwrite / backup / versioned / custom.
 - **Atomic writes**: shared write coordinator — per-target owner, BLAKE3 fingerprint, temp + fsync + replace, external-modification detection.
+
+## MCP tools
+
+Every operation on loaded data uses a `session_id`. `load_csv` and `load_csv_from_content` create a session when `session_id` is omitted; they return the ID to use in later calls. Parameters marked optional can be omitted.
+
+| Tool | Mô tả | Tham số chính |
+| --- | --- | --- |
+| `health_check` | Kiểm tra server và số session đang hoạt động. | Không có |
+| `get_server_info` | Xem phiên bản, giới hạn runtime và định dạng hỗ trợ. | Không có |
+| `load_csv` | Đọc CSV từ file vào session. | `file_path`; tùy chọn `delimiter`, `encoding`, `session_id` |
+| `load_csv_from_content` | Đọc CSV từ chuỗi nội dung. | `content`; tùy chọn `delimiter`, `has_header`, `session_id` |
+| `get_session_info` | Xem kích thước, tên cột và trạng thái undo/redo. | `session_id` |
+| `list_sessions` | Liệt kê session đang mở. | Không có |
+| `close_session` | Đóng và dọn session. | `session_id` |
+| `filter_rows` | Lọc hàng theo nhiều điều kiện kết hợp `and` hoặc `or`. | `session_id`, `conditions` (`column`, `operator`, `value`); tùy chọn `mode` |
+| `sort_data` | Sắp xếp theo một hoặc nhiều cột. | `session_id`, `columns` (`column`, `ascending`) |
+| `select_columns` | Chỉ giữ lại các cột được chọn. | `session_id`, `columns` |
+| `rename_columns` | Đổi tên cột theo mapping tên cũ sang tên mới. | `session_id`, `mapping` |
+| `remove_columns` | Xóa các cột được chỉ định. | `session_id`, `columns` |
+| `add_column` | Thêm cột mới bằng giá trị cố định hoặc công thức. | `session_id`, `name`; một trong `value` hoặc `formula` |
+| `group_by_aggregate` | Gom nhóm và tính tổng hợp (`count`, `sum`, `mean`, `min`, `max`). | `session_id`, `group_by`, `aggregations` |
+| `change_column_type` | Chuyển kiểu dữ liệu cột. | `session_id`, `column`, `dtype`; tùy chọn `errors` (`coerce`, `raise`, `ignore`) |
+| `fill_missing_values` | Xử lý giá trị thiếu: bỏ hàng, điền giá trị, forward/backward, mean, median hoặc mode. | `session_id`; tùy chọn `strategy`, `value`, `columns` |
+| `remove_duplicates` | Xóa hàng trùng lặp; có thể giới hạn theo tập cột. | `session_id`; tùy chọn `subset`, `keep` (`first`, `last`, `none`) |
+| `update_column` | Thay thế, trích xuất, tách, trim, đổi chữ hoa/thường hoặc điền giá trị cột. | `session_id`, `column`, `operation`; tùy chọn `value`, `pattern`, `replacement` |
+| `undo` | Hoàn tác thao tác gần nhất. | `session_id` |
+| `redo` | Làm lại thao tác vừa hoàn tác. | `session_id` |
+| `get_history` | Xem lịch sử revision của session. | `session_id` |
+| `save_csv` | Ghi session ra CSV; mặc định ghi đè file nguồn. | `session_id`; tùy chọn `file_path` |
+| `configure_auto_save` | Bật/tắt và cấu hình autosave (`after_operation`, `periodic`, `hybrid`; chiến lược `overwrite`, `backup`, `versioned`, `custom`). | `session_id`, `enabled`; tùy chọn `mode`, `strategy`, `interval_seconds`, `max_backups`, `backup_dir`, `custom_path` |
+| `get_auto_save_status` | Xem cấu hình và trạng thái autosave. | `session_id` |
+
+Với `filter_rows`, các toán tử gồm `==`, `!=`, `>`, `<`, `>=`, `<=`, `contains`, `starts_with`, `ends_with`, `in`, `not_in`, `is_null`, `not_null`. Với `add_column`, công thức phải theo grammar được hỗ trợ của server.
 
 ## Build and run
 
@@ -36,6 +70,59 @@ cargo build --release
 | `--host` | loopback only | `127.0.0.1` |
 | `--port` | port number | `8000` |
 | `--log-level` | log level | `info` |
+
+## Connect to Codex and Claude
+
+Build the server first from the repository root:
+
+```sh
+cargo build --release
+```
+
+Use the absolute path to the built executable in each client configuration. Replace `/absolute/path/to/file-tools` below with this repository's path.
+
+### Codex
+
+Add the server to Codex:
+
+```sh
+codex mcp add file-tools -- /Users/thienlvc/Documents/mcp/file-tools/target/release/file-tools --transport stdio
+```
+
+Alternatively, add this entry to `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.file-tools]
+command = "/absolute/path/to/file-tools/target/release/file-tools"
+args = ["--transport", "stdio"]
+```
+
+Restart Codex or start a new session after changing the configuration.
+
+### Claude Code
+
+From the repository root, register the server for this project:
+
+```sh
+claude mcp add --transport stdio file-tools -- /absolute/path/to/file-tools/target/release/file-tools --transport stdio
+```
+
+To register it in the project's `.mcp.json` manually, use:
+
+```json
+{
+  "mcpServers": {
+    "file-tools": {
+      "command": "/absolute/path/to/file-tools/target/release/file-tools",
+      "args": ["--transport", "stdio"]
+    }
+  }
+}
+```
+
+Claude Code may ask you to approve the project MCP server the first time it starts. To use the server in Claude Desktop instead, add the same `mcpServers` entry to Claude Desktop's `claude_desktop_config.json` and restart Claude Desktop.
+
+The server communicates over stdio; keep stdout reserved for MCP messages. Diagnostics are written to stderr. The default runtime limits can be changed with `CSV_MAX_FILE_SIZE`, `CSV_SESSION_TIMEOUT`, and `CSV_MAX_SESSIONS` in the client environment.
 
 ## Runtime configuration
 

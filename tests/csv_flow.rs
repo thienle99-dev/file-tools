@@ -339,3 +339,45 @@ fn remaining_transformations_over_mcp() {
     let info = s.call("get_session_info", json!({"session_id": sid}));
     assert_eq!(info["rows"], 4, "undo hết phải về 4 dòng: {info}");
 }
+
+#[test]
+fn add_formula_column_over_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let csv = write_csv(dir.path(), "d.csv", SAMPLE);
+    let mut s = Server::start();
+    let sid = s.call("load_csv", json!({"file_path": csv.to_string_lossy()}))["session_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // a + b style: salary * 2.
+    let r = s.call(
+        "add_column",
+        json!({"session_id": sid, "name": "double", "formula": "salary * 2"}),
+    );
+    assert_eq!(r["success"], true, "formula={r}");
+    assert_eq!(r["columns"], 4, "phải thêm 1 cột");
+
+    // Conditional formula.
+    let r2 = s.call(
+        "add_column",
+        json!({"session_id": sid, "name": "tier", "formula": "if(salary > 150, \"high\", \"low\")"}),
+    );
+    assert_eq!(r2["success"], true, "if-formula={r2}");
+    assert_eq!(r2["columns"], 5);
+
+    // Out-of-grammar formula is rejected with a stable code.
+    let bad = s.call(
+        "add_column",
+        json!({"session_id": sid, "name": "x", "formula": "lambda row: 1"}),
+    );
+    assert_eq!(bad["success"], false, "lambda phải bị từ chối: {bad}");
+    assert_eq!(bad["code"], "unsupported_expression");
+
+    // Unknown column is rejected.
+    let bad2 = s.call(
+        "add_column",
+        json!({"session_id": sid, "name": "y", "formula": "nosuchcol + 1"}),
+    );
+    assert_eq!(bad2["success"], false, "unknown column: {bad2}");
+}

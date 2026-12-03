@@ -496,7 +496,8 @@ impl CsvServer {
         &self,
         Parameters(p): Parameters<AddColumnParams>,
     ) -> Json<serde_json::Value> {
-        // A formula must pass the grammar validator before running.
+        // A formula is parsed against the closed grammar and compiled to a Polars
+        // expression before the mutation runs.
         if let Some(formula) = &p.formula {
             let frame = match self.service.frame(&p.session_id).await {
                 Ok(f) => f,
@@ -507,19 +508,36 @@ impl CsvServer {
                 .iter()
                 .map(|c| c.to_string())
                 .collect();
-            if let Err(e) = crate::features::csv::engine::expressions::validate(formula, &columns) {
-                return Json(serde_json::json!(ErrorResult {
-                    success: false,
-                    error: e.to_string(),
-                    code: crate::error::codes::UNSUPPORTED_EXPRESSION.to_string(),
-                }));
-            }
-            // The full parser belongs to Phase 2; Phase 1 only accepts constant columns.
-            return Json(serde_json::json!(ErrorResult {
-                success: false,
-                error: "formula chưa được hỗ trợ ở Phase 1; dùng value".to_string(),
-                code: "not_implemented".to_string(),
-            }));
+            let expr =
+                match crate::features::csv::engine::expressions::compile_formula(formula, &columns)
+                {
+                    Ok(e) => e,
+                    Err(e) => {
+                        return Json(serde_json::json!(ErrorResult {
+                            success: false,
+                            error: e.to_string(),
+                            code: crate::error::codes::UNSUPPORTED_EXPRESSION.to_string(),
+                        }));
+                    }
+                };
+            let name = p.name.clone();
+            return match self
+                .service
+                .commit(&p.session_id, "add_column", move |df| {
+                    tf::add_formula_column(df, &name, expr)
+                })
+                .await
+            {
+                Ok(r) => Json(serde_json::json!(MutationResult {
+                    success: true,
+                    session_id: p.session_id,
+                    revision_id: r.revision_id,
+                    rows: r.rows,
+                    columns: r.columns,
+                    save: save_info(r.save),
+                })),
+                Err(e) => Json(err(e)),
+            };
         }
 
         let name = p.name.clone();

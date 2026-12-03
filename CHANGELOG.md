@@ -4,6 +4,16 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 
 ## Unreleased
 
+### 2026-12-03 — Phase 2: parser công thức đầy đủ cho `add_column`
+
+#### Added
+
+- Parser công thức trong `features/csv/engine/expressions.rs`: tokenizer + AST recursive-descent theo grammar đóng `formula-grammar.md`, compile sang Polars `Expr`. Hỗ trợ số học (`+ - * / %`), so sánh (`== != < <= > >=`), logic (`and`/`or`/`not`), điều kiện `if(cond, a, b)`, hàm số `abs`/`round`/`min`/`max`, hàm chuỗi `len`/`upper`/`lower`/`trim`, null `is_null`/`coalesce`, và tên cột có ký tự đặc biệt qua backtick.
+- `add_column` nhận `formula`: parse + compile trước khi chạy mutation; lỗi trả mã `unsupported_expression`/`unknown_function`/`unknown_column` và không đổi bảng.
+- `tf::add_formula_column`: thêm cột từ `Expr` qua lazy `with_columns`.
+- 10 unit test parser (bao gồm F-19/F-20/F-21: `a.sum()` → `unknown_function`, `a @ b`/`Q{...}` → `unsupported_expression`, cột backtick) + 1 integration test `add_formula_column_over_mcp`.
+- Bật feature Polars `abs` và `round_series`.
+
 ### 2026-12-03 — Phase 2: port 4 transformation còn lại
 
 #### Added

@@ -44,6 +44,8 @@ polars = { version = "0.55", default-features = false, features = [
     "is_in",
     "regex",
     "mode",
+    "abs",
+    "round_series",
 ] }
 polars-io = { version = "0.55", default-features = false, features = ["ipc"] }
 
