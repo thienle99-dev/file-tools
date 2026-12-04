@@ -596,3 +596,24 @@ fn export_html_markdown_over_mcp() {
     let md = std::fs::read_to_string(&out_md).unwrap();
     assert!(md.contains("| name |"), "markdown header: {md}");
 }
+
+#[test]
+fn export_parquet_over_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let csv = write_csv(dir.path(), "d.csv", SAMPLE);
+    let mut s = Server::start();
+    let sid = s.call("load_csv", json!({"file_path": csv.to_string_lossy()}))["session_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let out_parquet = dir.path().join("out.parquet");
+    let r = s.call(
+        "export_csv",
+        json!({"session_id": &sid, "file_path": out_parquet.to_string_lossy(), "format": "parquet"}),
+    );
+    assert_eq!(r["success"], true, "parquet export={r}");
+    assert!(out_parquet.exists(), "parquet file must exist");
+    let meta = std::fs::metadata(&out_parquet).unwrap();
+    assert!(meta.len() > 0, "parquet file must not be empty");
+}

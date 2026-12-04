@@ -257,3 +257,139 @@ fn reconfigure_keeps_single_timer() {
     let st = s.call("get_auto_save_status", json!({"session_id": sid}));
     assert_eq!(st["timer_running"], true);
 }
+
+#[test]
+fn autosave_versioned_creates_sequential_versions() {
+    let dir = tempfile::tempdir().unwrap();
+    let (csv, mut s, sid) = setup(dir.path());
+    let backup_dir = dir.path().join("versions");
+
+    s.call(
+        "configure_auto_save",
+        json!({"session_id": sid, "enabled": true, "mode": "after_operation",
+               "strategy": "versioned", "backup_dir": backup_dir.to_string_lossy()}),
+    );
+
+    // Perform 3 mutations to create 3 versions.
+    for filter in [
+        json!({"column": "salary", "operator": ">", "value": 150}),
+        json!({"column": "salary", "operator": ">", "value": 200}),
+        json!({"column": "salary", "operator": ">", "value": 250}),
+    ]
+    .iter()
+    {
+        let result = s.call(
+            "filter_rows",
+            json!({"session_id": &sid, "conditions": [*filter]}),
+        );
+        assert!(result.get("success").is_some() || result.get("error").is_none(),
+            "filter_rows must succeed: {result}");
+    }
+
+    // Source file should be untouched (backup strategy, not overwrite).
+    assert_eq!(
+        std::fs::read_to_string(&csv).unwrap(),
+        SAMPLE,
+        "versioned không đụng file nguồn"
+    );
+
+    // Verify version files exist with correct naming pattern.
+    let files: Vec<_> = std::fs::read_dir(&backup_dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(files.len(), 3, "phải có 3 phiên bản: {files:?}");
+
+    // Check naming convention: version_<session>_v<NNNN>.csv
+    for f in &files {
+        let name = f.to_string_lossy();
+        assert!(
+            name.starts_with("version_") && name.ends_with(".csv"),
+            "tên file phải theo pattern version_<session>_v<NNNN>.csv: {name}"
+        );
+    }
+}
+
+#[test]
+fn autosave_custom_writes_to_fixed_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_csv, mut s, sid) = setup(dir.path());
+    let custom_path = dir.path().join("custom_export.csv");
+
+    s.call(
+        "configure_auto_save",
+        json!({"session_id": sid, "enabled": true, "mode": "after_operation",
+               "strategy": "custom", "custom_path": custom_path.to_string_lossy()}),
+    );
+
+    s.call(
+        "filter_rows",
+        json!({"session_id": &sid, "conditions": [{"column": "salary", "operator": ">", "value": 150}]}),
+    );
+
+    // Custom path must exist and contain filtered data.
+    let text = std::fs::read_to_string(&custom_path).unwrap();
+    assert!(text.contains("Binh"));
+    assert!(text.contains("Dung"));
+    assert!(!text.contains("An"));
+}
+
+#[test]
+fn backup_retention_removes_old_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_csv, mut s, sid) = setup(dir.path());
+    let backup_dir = dir.path().join("retention_test");
+
+    s.call(
+        "configure_auto_save",
+        json!({"session_id": &sid, "enabled": true, "mode": "after_operation",
+               "strategy": "backup", "max_backups": 2,
+               "backup_dir": backup_dir.to_string_lossy()}),
+    );
+
+    // Perform 4 mutations → should create 4 backups, but retention keeps only 2.
+    for i in 0..4 {
+        s.call(
+            "filter_rows",
+            json!({"session_id": &sid, "conditions": [{"column": "salary", "operator": ">", "value": 100 + i * 50}]}),
+        );
+    }
+
+    let files: Vec<_> = std::fs::read_dir(&backup_dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(files.len(), 2, "retention max_backups=2, có {files:?}");
+}
+
+#[test]
+fn versioned_retention_removes_old_versions() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_csv, mut s, sid) = setup(dir.path());
+    let backup_dir = dir.path().join("versioned_retention");
+
+    s.call(
+        "configure_auto_save",
+        json!({"session_id": &sid, "enabled": true, "mode": "after_operation",
+               "strategy": "versioned", "max_backups": 3,
+               "backup_dir": backup_dir.to_string_lossy()}),
+    );
+
+    // Perform 5 mutations → should keep only 3 newest versions.
+    for i in 0..5 {
+        s.call(
+            "filter_rows",
+            json!({"session_id": &sid, "conditions": [{"column": "salary", "operator": ">", "value": 100 + i * 50}]}),
+        );
+    }
+
+    let files: Vec<_> = std::fs::read_dir(&backup_dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(
+        files.len(),
+        3,
+        "retention max_backups=3 cho versioned, có {files:?}"
+    );
+}
