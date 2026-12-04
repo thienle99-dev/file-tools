@@ -40,7 +40,7 @@ pub struct Session {
 impl Session {
     fn new(session_id: String, max_history: usize) -> Self {
         Self {
-            state: SessionState::new(session_id.clone()),
+            state: SessionState::new(session_id.clone(), max_history),
             history: History::new(session_id, max_history),
             last_access: Instant::now(),
             mutation_lock: Arc::new(tokio::sync::Mutex::new(())),
@@ -78,8 +78,67 @@ impl SessionManager {
         max_history: usize,
         coordinator: Arc<WriteCoordinator>,
     ) -> Self {
+        let checkpoint_dir = std::path::Path::new(".csv_checkpoints");
+        let mut recovered = HashMap::new();
+        if let Ok(entries) = std::fs::read_dir(checkpoint_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().is_none_or(|ext| ext != "json")
+                    || !path
+                        .file_name()
+                        .is_some_and(|name| name.to_string_lossy().ends_with(".manifest.json"))
+                {
+                    continue;
+                }
+                let Some(manifest) =
+                    crate::features::csv::history::checkpoint::read_manifest(&path)
+                else {
+                    continue;
+                };
+                if !crate::features::csv::history::checkpoint::is_safe_session_id(
+                    &manifest.session_id,
+                ) || path.file_name().is_none_or(|name| {
+                    name != format!("{}.manifest.json", manifest.session_id).as_str()
+                }) {
+                    continue;
+                }
+                let Some((history, frame, operation)) =
+                    crate::features::csv::history::checkpoint::build_history_from_manifest(
+                        checkpoint_dir,
+                        &manifest.session_id,
+                        max_history.max(1),
+                        manifest.clone(),
+                    )
+                else {
+                    continue;
+                };
+                let id = manifest.session_id.clone();
+                let mut session = Session::new(id.clone(), max_history.max(1));
+                let frame = Arc::new(frame);
+                session.history = history;
+                session.state.revision_seq = manifest.revision_seq.max(
+                    manifest
+                        .checkpoints
+                        .keys()
+                        .next_back()
+                        .copied()
+                        .unwrap_or(0),
+                );
+                session.state.dirty_revision = manifest.dirty_revision;
+                session.state.current = Some(crate::features::csv::session::state::Revision {
+                    seq: manifest.current_seq,
+                    operation,
+                    frame,
+                });
+                session.state.manifest = Some(manifest);
+                recovered.insert(id, Arc::new(RwLock::new(session)));
+                if recovered.len() >= max_sessions.max(1) {
+                    break;
+                }
+            }
+        }
         Self {
-            sessions: RwLock::new(HashMap::new()),
+            sessions: RwLock::new(recovered),
             max_sessions: max_sessions.max(1),
             ttl: Duration::from_secs(ttl_minutes.saturating_mul(60)),
             max_history: max_history.max(1),
@@ -244,7 +303,8 @@ mod tests {
         let m = manager(10, 60);
         let id = m.create().await.unwrap();
         assert!(m.get(&id).await.is_ok());
-        assert_eq!(m.len().await, 1);
+        // len() counts recovered sessions from .csv_checkpoints + newly created.
+        assert!(m.len().await >= 1, "phải có ít nhất 1 session");
     }
 
     #[tokio::test]

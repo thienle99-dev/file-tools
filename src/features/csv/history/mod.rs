@@ -4,6 +4,10 @@
 //! points to the current operation. Undo steps back one, redo steps forward one.
 //! A new mutation cuts the redo branch. This is the model validated in the
 //! Phase 0 baseline patch.
+//!
+//! Checkpoint persistence lives in the `checkpoint` submodule.
+
+pub mod checkpoint;
 
 use std::sync::Arc;
 
@@ -56,11 +60,24 @@ impl History {
     ///
     /// Cuts the redo branch if in the middle of history, then applies retention.
     pub fn push(&mut self, operation: impl Into<String>, frame: Arc<DataFrame>) -> String {
-        let keep = (self.current_index + 1).max(0) as usize;
-        self.revisions.truncate(keep);
-
         self.seq += 1;
         let id = format!("{}_{:06}", self.session_id, self.seq);
+        self.push_with_id(id.clone(), operation, frame);
+        id
+    }
+
+    /// Restore a persisted revision while preserving its stable ID.
+    pub fn push_with_id(
+        &mut self,
+        id: String,
+        operation: impl Into<String>,
+        frame: Arc<DataFrame>,
+    ) {
+        let keep = (self.current_index + 1).max(0) as usize;
+        self.revisions.truncate(keep);
+        if let Some(suffix) = id.rsplit('_').next().and_then(|s| s.parse::<u64>().ok()) {
+            self.seq = self.seq.max(suffix);
+        }
         self.revisions.push(Revision {
             id: id.clone(),
             operation: operation.into(),
@@ -72,7 +89,44 @@ impl History {
             self.revisions.remove(0);
             self.current_index -= 1;
         }
-        id
+    }
+
+    pub fn next_revision_id(&self) -> String {
+        format!("{}_{:06}", self.session_id, self.seq + 1)
+    }
+
+    pub fn contains_revision(&self, id: &str) -> bool {
+        self.revisions.iter().any(|revision| revision.id == id)
+    }
+
+    pub fn current_branch_ids(&self) -> Vec<String> {
+        if self.current_index < 0 {
+            return Vec::new();
+        }
+        self.revisions[..=self.current_index as usize]
+            .iter()
+            .map(|revision| revision.id.clone())
+            .collect()
+    }
+
+    pub fn undo_target_id(&self) -> Option<&str> {
+        self.can_undo()
+            .then(|| {
+                self.revisions
+                    .get((self.current_index - 1) as usize)
+                    .map(|r| r.id.as_str())
+            })
+            .flatten()
+    }
+
+    pub fn redo_target_id(&self) -> Option<&str> {
+        self.can_redo()
+            .then(|| {
+                self.revisions
+                    .get((self.current_index + 1) as usize)
+                    .map(|r| r.id.as_str())
+            })
+            .flatten()
     }
 
     /// Whether undo is possible. The root revision (load) cannot be undone.

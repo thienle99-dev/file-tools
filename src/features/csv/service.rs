@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use polars::prelude::DataFrame;
 
 use crate::error::Error;
+use crate::features::csv::history::checkpoint as cp;
 use crate::features::csv::session::manager::{Session, SessionError, SessionManager};
 use crate::shared::file_io::write_coordinator::{
     Fingerprint, OwnerId, WriteCoordinator, WriteTiming,
@@ -90,6 +91,16 @@ pub struct LoadTiming {
     pub fingerprint: Duration,
 }
 
+struct CheckpointSnapshot<'a> {
+    seq: u64,
+    operation: &'a str,
+    revision_id: &'a str,
+    dirty_revision: Option<u64>,
+    retained_revision_ids: &'a [String],
+    reset_history: bool,
+    frame: &'a DataFrame,
+}
+
 /// Service CSV.
 #[derive(Debug)]
 pub struct CsvService {
@@ -151,11 +162,29 @@ impl CsvService {
 
         let frame = Arc::new(frame);
         let (rows, columns) = frame.shape();
-        let revision_id = session.history.push("load", frame.clone());
+        let mut history =
+            crate::features::csv::history::History::new(session_id, session.state.max_history);
+        let revision_id = session.history.next_revision_id();
+        self.persist_checkpoint(
+            &mut session,
+            CheckpointSnapshot {
+                seq: 0,
+                operation: "load",
+                revision_id: &revision_id,
+                dirty_revision: None,
+                retained_revision_ids: &[],
+                reset_history: true,
+                frame: &frame,
+            },
+        )?;
+        history.push_with_id(revision_id.clone(), "load", frame.clone());
+        session.history = history;
+        session.state.revision_seq = 0;
+        session.state.dirty_revision = None;
         session.state.current = Some(crate::features::csv::session::state::Revision {
             seq: 0,
             operation: "load".to_string(),
-            frame,
+            frame: frame.clone(),
         });
         session.state.file_path = file_path.as_ref().map(|p| p.to_string_lossy().to_string());
         let session_time = started.elapsed();
@@ -212,12 +241,31 @@ impl CsvService {
         let frame = Arc::new(next);
         let (rows, columns) = frame.shape();
 
-        let revision_id = session.history.push(operation, frame.clone());
-        session.state.revision_seq += 1;
+        let next_seq = session.state.revision_seq + 1;
+        let revision_id = session.history.next_revision_id();
+        let mut retained_ids = session.history.current_branch_ids();
+        retained_ids.push(revision_id.clone());
+        self.persist_checkpoint(
+            &mut session,
+            CheckpointSnapshot {
+                seq: next_seq,
+                operation,
+                revision_id: &revision_id,
+                dirty_revision: Some(next_seq),
+                retained_revision_ids: &retained_ids,
+                reset_history: false,
+                frame: &frame,
+            },
+        )?;
+        session
+            .history
+            .push_with_id(revision_id.clone(), operation, frame.clone());
+        session.state.revision_seq = next_seq;
+        session.state.dirty_revision = Some(next_seq);
         session.state.current = Some(crate::features::csv::session::state::Revision {
             seq: session.state.revision_seq,
             operation: operation.to_string(),
-            frame,
+            frame: frame.clone(),
         });
 
         // Auto-save runs AFTER the revision is committed.
@@ -249,28 +297,136 @@ impl CsvService {
                 .target_for(&session.state.session_id, source.as_deref(), seq)?;
         let owner = OwnerId::csv_session(&session.state.session_id);
 
-        match self.write_frame(&target, &owner, &frame) {
+        // Ensure the backup directory exists before writing.
+        let _ = std::fs::create_dir_all(&session.state.autosave.backup_dir);
+
+        let mut status = match self.write_frame(&target, &owner, &frame) {
             Ok((_, write_timing)) => {
                 session.state.dirty_revision = None;
-                Some(SaveStatus {
+                // Enforce retention for backup/versioned strategies.
+                let _ = session.state.autosave.prune_backups(
+                    &session.state.session_id,
+                    session.state.autosave.max_backups,
+                );
+                SaveStatus {
                     success: true,
                     dirty: false,
                     error: None,
                     code: None,
                     write_timing: Some(write_timing),
-                })
+                }
             }
             Err(e) => {
                 session.state.dirty_revision = Some(seq);
-                Some(SaveStatus {
+                SaveStatus {
                     success: false,
                     dirty: true,
                     error: Some(e.to_string()),
                     code: Some(e.code().to_string()),
                     write_timing: None,
-                })
+                }
             }
+        };
+        if let Err(error) = self.persist_manifest_state(session) {
+            status.success = false;
+            status.dirty = true;
+            status.error = Some(format!("checkpoint_state_persist_failed: {error}"));
+            status.code = Some("checkpoint_persist_failed".to_string());
         }
+        Some(status)
+    }
+
+    /// Persist the current revision as a checkpoint on disk.
+    ///
+    /// Creates or updates the manifest in a dedicated `.csv_checkpoints/`
+    /// directory. Persistence errors are returned to the caller.
+    fn persist_checkpoint(
+        &self,
+        session: &mut Session,
+        snapshot: CheckpointSnapshot<'_>,
+    ) -> Result<(), ServiceError> {
+        let checkpoint_dir = PathBuf::from(".csv_checkpoints");
+        let session_id = session.state.session_id.clone();
+
+        // Build or load the manifest.
+        let mut manifest =
+            cp::load_or_create_manifest(&checkpoint_dir, &session_id, session.state.max_history);
+
+        // Write the checkpoint and update the manifest.
+        let new_checkpoint_file = format!("checkpoint_{}_{}.ipc", session_id, snapshot.seq);
+        let obsolete: Vec<_> = manifest
+            .checkpoints
+            .iter()
+            .filter(|(_, entry)| {
+                !snapshot.retained_revision_ids.contains(&entry.revision_id)
+                    && entry.file != new_checkpoint_file
+            })
+            .map(|(_, entry)| entry.clone())
+            .collect();
+        manifest
+            .checkpoints
+            .retain(|_, entry| snapshot.retained_revision_ids.contains(&entry.revision_id));
+        if snapshot.reset_history {
+            manifest.revision_seq = 0;
+        }
+        manifest.dirty_revision = snapshot.dirty_revision;
+        let updated = cp::write_checkpoint(
+            &checkpoint_dir,
+            manifest,
+            snapshot.seq,
+            snapshot.operation,
+            snapshot.revision_id,
+            snapshot.frame,
+        )
+        .map_err(|e| ServiceError::Engine(format!("checkpoint_persist_failed: {e}")))?;
+        for entry in obsolete {
+            let _ = cp::remove_checkpoint_file(&checkpoint_dir, &session_id, &entry);
+        }
+        session.state.manifest = Some(cp::apply_retention(
+            &checkpoint_dir,
+            updated,
+            session.state.max_history,
+        ));
+        Ok(())
+    }
+
+    fn persist_manifest_state(&self, session: &mut Session) -> Result<(), ServiceError> {
+        let Some(manifest) = session.state.manifest.as_mut() else {
+            return Ok(());
+        };
+        manifest.dirty_revision = session.state.dirty_revision;
+        let path = PathBuf::from(".csv_checkpoints")
+            .join(format!("{}.manifest.json", manifest.session_id));
+        cp::write_manifest(&path, manifest)
+            .map_err(|e| ServiceError::Engine(format!("checkpoint_state_persist_failed: {e}")))
+    }
+
+    fn persist_history_cursor(
+        &self,
+        session: &mut Session,
+        revision_id: &str,
+    ) -> Result<(), ServiceError> {
+        let Some(manifest) = session.state.manifest.as_mut() else {
+            return Err(ServiceError::Engine(
+                "checkpoint_manifest_missing".to_string(),
+            ));
+        };
+        let Some((&seq, _)) = manifest
+            .checkpoints
+            .iter()
+            .find(|(_, entry)| entry.revision_id == revision_id)
+        else {
+            return Err(ServiceError::Engine(format!(
+                "checkpoint_revision_missing: {revision_id}"
+            )));
+        };
+        manifest.current_seq = seq;
+        manifest.dirty_revision = Some(seq);
+        session.state.dirty_revision = Some(seq);
+        let path = PathBuf::from(".csv_checkpoints")
+            .join(format!("{}.manifest.json", manifest.session_id));
+        cp::write_manifest(&path, manifest)
+            .map_err(|e| ServiceError::Engine(format!("checkpoint_cursor_persist_failed: {e}")))
     }
 
     /// Write a frame to the target via the write coordinator.
@@ -311,6 +467,12 @@ impl CsvService {
         let _guard = lock.lock().await;
         let mut session = handle.write().await;
 
+        let target_id = session
+            .history
+            .undo_target_id()
+            .ok_or(ServiceError::NoUndo)?
+            .to_string();
+        self.persist_history_cursor(&mut session, &target_id)?;
         let step = session.history.undo().ok_or(ServiceError::NoUndo)?;
         let (rows, columns) = step.frame.shape();
         session.state.current = Some(crate::features::csv::session::state::Revision {
@@ -337,6 +499,12 @@ impl CsvService {
         let _guard = lock.lock().await;
         let mut session = handle.write().await;
 
+        let target_id = session
+            .history
+            .redo_target_id()
+            .ok_or(ServiceError::NoRedo)?
+            .to_string();
+        self.persist_history_cursor(&mut session, &target_id)?;
         let step = session.history.redo().ok_or(ServiceError::NoRedo)?;
         let (rows, columns) = step.frame.shape();
         session.state.current = Some(crate::features::csv::session::state::Revision {
@@ -409,6 +577,7 @@ impl CsvService {
                 }
             }
         };
+        self.persist_manifest_state(&mut session)?;
         Ok(Some(status))
     }
 
@@ -440,6 +609,7 @@ impl CsvService {
         let status = match self.write_frame(&target, &owner, &frame) {
             Ok((key, write_timing)) => {
                 session.state.dirty_revision = None;
+                self.persist_manifest_state(&mut session)?;
                 return Ok((
                     key,
                     SaveStatus {
@@ -462,6 +632,7 @@ impl CsvService {
                 }
             }
         };
+        self.persist_manifest_state(&mut session)?;
         Ok((target, status))
     }
 
@@ -536,6 +707,7 @@ impl CsvService {
                         .map_err(std::io::Error::other),
                     "parquet" => polars::prelude::ParquetWriter::new(file)
                         .finish(&mut clone)
+                        .map(|_| ())
                         .map_err(std::io::Error::other),
                     "html" => {
                         let text = render_html(&clone);
@@ -569,6 +741,12 @@ impl CsvService {
         let _guard = lock.lock().await;
         let mut session = handle.write().await;
 
+        if !session.history.contains_revision(operation_id) {
+            return Err(ServiceError::Engine(format!(
+                "operation_not_found: {operation_id}"
+            )));
+        }
+        self.persist_history_cursor(&mut session, operation_id)?;
         let step = session
             .history
             .restore(operation_id)
@@ -599,10 +777,32 @@ impl CsvService {
         let _guard = lock.lock().await;
         let mut session = handle.write().await;
 
+        let frame = session.frame().ok_or(ServiceError::EmptyDataFrame)?;
+        let next_seq = session.state.revision_seq + 1;
+        let dirty_revision = session.state.dirty_revision;
+        let baseline_id = session.history.next_revision_id();
+        self.persist_checkpoint(
+            &mut session,
+            CheckpointSnapshot {
+                seq: next_seq,
+                operation: "clear_baseline",
+                revision_id: &baseline_id,
+                dirty_revision,
+                retained_revision_ids: &[],
+                reset_history: false,
+                frame: &frame,
+            },
+        )?;
         let anchor = session
             .history
             .clear()
             .ok_or(ServiceError::EmptyDataFrame)?;
+        session.state.revision_seq = next_seq;
+        session.state.current = Some(crate::features::csv::session::state::Revision {
+            seq: next_seq,
+            operation: "clear_baseline".to_string(),
+            frame: anchor.clone(),
+        });
         let (rows, columns) = anchor.shape();
         let revision_id = session
             .history

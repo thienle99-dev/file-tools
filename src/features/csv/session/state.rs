@@ -6,6 +6,7 @@ use polars::prelude::DataFrame;
 
 use crate::features::csv::autosave::config::AutoSaveConfig;
 use crate::features::csv::autosave::scheduler::SharedScheduler;
+use crate::features::csv::history::checkpoint::Manifest;
 
 /// A consistent revision of the session.
 #[derive(Debug, Clone)]
@@ -34,10 +35,14 @@ pub struct SessionState {
     pub scheduler: SharedScheduler,
     /// Number of committed revisions, used for backup/version names.
     pub revision_seq: u64,
+    /// Manifest for checkpoint persistence.
+    pub manifest: Option<Manifest>,
+    /// Maximum history size (for retention).
+    pub max_history: usize,
 }
 
 impl SessionState {
-    pub fn new(session_id: impl Into<String>) -> Self {
+    pub fn new(session_id: impl Into<String>, max_history: usize) -> Self {
         Self {
             session_id: session_id.into(),
             file_path: None,
@@ -46,6 +51,8 @@ impl SessionState {
             autosave: AutoSaveConfig::default(),
             scheduler: Arc::new(crate::features::csv::autosave::scheduler::Scheduler::new()),
             revision_seq: 0,
+            manifest: None,
+            max_history,
         }
     }
 
