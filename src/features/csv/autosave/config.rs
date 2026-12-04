@@ -94,6 +94,59 @@ impl AutoSaveConfig {
             AutoSaveStrategy::Custom => self.custom_path.clone(),
         }
     }
+
+    /// Prune old backup/versioned files, keeping at most `max_backups`.
+    ///
+    /// Only applies when the strategy produces files in `backup_dir` with a
+    /// predictable naming pattern. Returns the number of files removed.
+    pub fn prune_backups(&self, session_id: &str, max_backups: usize) -> std::io::Result<usize> {
+        let prefix = match self.strategy {
+            AutoSaveStrategy::Backup => "backup_",
+            AutoSaveStrategy::Versioned => "version_",
+            _ => return Ok(0),
+        };
+
+        let mut entries: Vec<(u64, PathBuf)> = match std::fs::read_dir(&self.backup_dir) {
+            Ok(rd) => rd,
+            Err(e) => {
+                eprintln!("[prune_backups] read_dir error: {}", e);
+                return Ok(0);
+            }
+        }
+        .filter_map(|entry_result| {
+            let entry = entry_result.ok()?;
+            let name = entry.file_name().to_string_lossy().to_string();
+            let full_prefix = format!("{}{}", prefix, session_id);
+            if !(name.starts_with(&full_prefix) && name.ends_with(".csv")) {
+                return None;
+            }
+            let num = if self.strategy == AutoSaveStrategy::Backup {
+                name.split('_')
+                    .next_back()
+                    .and_then(|s| s.trim_end_matches(".csv").parse::<u64>().ok())
+            } else {
+                // version_<id>_v<NNNN>.csv → last segment is v<NNNN>.csv
+                name.split('_')
+                    .next_back()
+                    .and_then(|s| s.strip_prefix('v'))
+                    .and_then(|s| s.trim_end_matches(".csv").parse::<u64>().ok())
+            };
+            num.map(|n| (n, entry.path()))
+        })
+        .collect();
+
+        // Sort ascending by sequence number; remove the oldest beyond max_backups.
+        entries.sort_by_key(|(n, _)| *n);
+        let to_remove = entries.len().saturating_sub(max_backups);
+        let mut removed = 0;
+        for (i, (_, path)) in entries.into_iter().enumerate() {
+            if i < to_remove {
+                std::fs::remove_file(path)?;
+                removed += 1;
+            }
+        }
+        Ok(removed)
+    }
 }
 
 #[cfg(test)]
@@ -162,5 +215,68 @@ mod tests {
         let a = c.target_for("s", None, 1).unwrap();
         let b = c.target_for("s", None, 2).unwrap();
         assert_ne!(a, b, "mỗi revision phải có đích riêng");
+    }
+
+    #[test]
+    fn prune_backups_removes_old_backup_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let sid = "test-sess-123";
+        let config = AutoSaveConfig {
+            enabled: true,
+            strategy: AutoSaveStrategy::Backup,
+            backup_dir: dir.path().to_path_buf(),
+            ..Default::default()
+        };
+
+        // Create 5 backup files.
+        for i in 1..=5 {
+            let path = dir.path().join(format!("backup_{sid}_{i:06}.csv"));
+            std::fs::write(&path, "data").unwrap();
+        }
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 5);
+
+        // Prune to 2.
+        let removed = config.prune_backups(sid, 2).unwrap();
+        assert_eq!(removed, 3, "phải xóa 3 file cũ");
+
+        let remaining: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(remaining.len(), 2);
+        assert!(remaining.iter().any(|f| f.contains("000004")));
+        assert!(remaining.iter().any(|f| f.contains("000005")));
+    }
+
+    #[test]
+    fn prune_backups_removes_old_versioned_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let sid = "test-sess-456";
+        let config = AutoSaveConfig {
+            enabled: true,
+            strategy: AutoSaveStrategy::Versioned,
+            backup_dir: dir.path().to_path_buf(),
+            ..Default::default()
+        };
+
+        // Create 5 versioned files.
+        for i in 1..=5 {
+            let path = dir.path().join(format!("version_{sid}_v{i:04}.csv"));
+            std::fs::write(&path, "data").unwrap();
+        }
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 5);
+
+        // Prune to 3.
+        let removed = config.prune_backups(sid, 3).unwrap();
+        assert_eq!(removed, 2, "phải xóa 2 file cũ");
+
+        let remaining: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(remaining.len(), 3);
+        assert!(remaining.iter().any(|f| f.contains("v0003")));
+        assert!(remaining.iter().any(|f| f.contains("v0004")));
+        assert!(remaining.iter().any(|f| f.contains("v0005")));
     }
 }
