@@ -247,7 +247,7 @@ fn default_json() -> String {
 pub struct ExportCsvParams {
     pub session_id: String,
     pub file_path: String,
-    /// `csv` (default), `tsv`, `json`, `html`, `markdown`.
+    /// `csv` (default), `tsv`, `json`, `html`, `markdown`, `parquet`.
     #[serde(default = "default_csv")]
     pub format: String,
 }

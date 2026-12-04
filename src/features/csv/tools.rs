@@ -1017,8 +1017,8 @@ impl CsvServer {
         }
     }
 
-    /// Exports the session data to CSV, TSV or JSON.
-    #[tool(description = "Export session data to CSV, TSV or JSON.")]
+    /// Exports the session data to CSV, TSV, JSON, HTML, Markdown or Parquet.
+    #[tool(description = "Export session data to CSV, TSV, JSON, HTML, Markdown or Parquet.")]
     async fn export_csv(
         &self,
         Parameters(p): Parameters<ExportCsvParams>,
