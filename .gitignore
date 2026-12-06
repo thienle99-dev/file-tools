@@ -10,6 +10,7 @@ __pycache__/
 
 # Rust (khi bắt đầu Phase 1)
 /target/
+/.csv_checkpoints/
 
 # Dữ liệu benchmark sinh ra (tái lập được từ seed, không commit)
 benchmarks/data/
