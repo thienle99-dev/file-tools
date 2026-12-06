@@ -92,6 +92,17 @@ pub fn read_manifest(path: &Path) -> Option<Manifest> {
 
 /// Atomic replacement with a unique same-directory temporary file.
 pub fn write_manifest(path: &Path, manifest: &Manifest) -> std::io::Result<()> {
+    write_manifest_with_directory_sync(path, manifest, |dir| std::fs::File::open(dir)?.sync_all())
+}
+
+fn write_manifest_with_directory_sync<F>(
+    path: &Path,
+    manifest: &Manifest,
+    sync_directory: F,
+) -> std::io::Result<()>
+where
+    F: FnOnce(&Path) -> std::io::Result<()>,
+{
     let dir = path
         .parent()
         .ok_or_else(|| std::io::Error::other("manifest has no parent"))?;
@@ -100,17 +111,40 @@ pub fn write_manifest(path: &Path, manifest: &Manifest) -> std::io::Result<()> {
     serde_json::to_writer(tmp.as_file(), manifest)?;
     tmp.as_file().sync_all()?;
     tmp.persist(path).map_err(|e| e.error)?;
-    std::fs::File::open(dir)?.sync_all()
+    sync_directory(dir)
 }
 
 pub fn write_checkpoint(
+    manifest_dir: &Path,
+    manifest: Manifest,
+    seq: u64,
+    operation: &str,
+    revision_id: &str,
+    frame: &DataFrame,
+) -> std::io::Result<Manifest> {
+    write_checkpoint_with_manifest_writer(
+        manifest_dir,
+        manifest,
+        seq,
+        operation,
+        revision_id,
+        frame,
+        write_manifest,
+    )
+}
+
+fn write_checkpoint_with_manifest_writer<F>(
     manifest_dir: &Path,
     mut manifest: Manifest,
     seq: u64,
     operation: &str,
     revision_id: &str,
     frame: &DataFrame,
-) -> std::io::Result<Manifest> {
+    write_manifest_fn: F,
+) -> std::io::Result<Manifest>
+where
+    F: FnOnce(&Path, &Manifest) -> std::io::Result<()>,
+{
     if !is_safe_session_id(&manifest.session_id) {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -147,7 +181,7 @@ pub fn write_checkpoint(
     manifest.current_seq = seq;
     manifest.revision_seq = manifest.revision_seq.max(seq);
     let path = manifest_dir.join(format!("{}.manifest.json", manifest.session_id));
-    if let Err(err) = write_manifest(&path, &manifest) {
+    if let Err(err) = write_manifest_fn(&path, &manifest) {
         // The manifest may already have been replaced before its parent
         // directory sync failed. Keep the immutable checkpoint so a visible
         // manifest can never point at an artifact removed here. If replacement
@@ -424,6 +458,54 @@ mod tests {
     }
 
     #[test]
+    fn directory_sync_failure_after_manifest_replace_keeps_committed_checkpoint_recoverable() {
+        let dir = tempfile::tempdir().unwrap();
+        let committed = write_checkpoint(
+            dir.path(),
+            Manifest {
+                session_id: "s1".into(),
+                revision_seq: 0,
+                current_seq: 0,
+                dirty_revision: None,
+                checkpoints: BTreeMap::new(),
+            },
+            0,
+            "load",
+            "s1_000001",
+            &df!("a" => [1i64]).unwrap(),
+        )
+        .unwrap();
+
+        let result = write_checkpoint_with_manifest_writer(
+            dir.path(),
+            committed,
+            1,
+            "edit",
+            "s1_000002",
+            &df!("a" => [2i64]).unwrap(),
+            |path, manifest| {
+                write_manifest_with_directory_sync(path, manifest, |_| {
+                    Err(std::io::Error::other("injected directory fsync failure"))
+                })
+            },
+        );
+
+        assert!(result.is_err(), "directory sync failure must be reported");
+        let visible_manifest = read_manifest(&dir.path().join("s1.manifest.json"))
+            .expect("manifest replacement should already be visible");
+        assert_eq!(visible_manifest.current_seq, 1);
+        let (history, recovered_frame, operation) =
+            build_history_from_manifest(dir.path(), "s1", 100, visible_manifest)
+                .expect("the replaced manifest and referenced checkpoint must recover");
+        assert_eq!(operation, "edit");
+        assert!(history.can_undo());
+        assert_eq!(
+            recovered_frame.column("a").unwrap().i64().unwrap().get(0),
+            Some(2)
+        );
+    }
+
+    #[test]
     fn retention_keeps_current_checkpoint() {
         let dir = tempfile::tempdir().unwrap();
         let mut manifest = Manifest {
@@ -447,5 +529,70 @@ mod tests {
         let retained = apply_retention(dir.path(), manifest, 2);
         assert_eq!(retained.checkpoints.len(), 2);
         assert!(retained.checkpoints.contains_key(&retained.current_seq));
+    }
+
+    #[test]
+    fn retention_after_100_revisions_prunes_old_files_and_keeps_current() {
+        const MAX_HISTORY: usize = 100;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut manifest = Manifest {
+            session_id: "s1".into(),
+            revision_seq: 0,
+            current_seq: 0,
+            dirty_revision: None,
+            checkpoints: BTreeMap::new(),
+        };
+        let mut all_entries = BTreeMap::new();
+
+        for seq in 0..=105 {
+            manifest = write_checkpoint(
+                dir.path(),
+                manifest,
+                seq,
+                if seq == 0 { "load" } else { "edit" },
+                &format!("s1_{seq:06}"),
+                &df!("a" => [seq as i64]).unwrap(),
+            )
+            .unwrap();
+            all_entries.insert(seq, manifest.checkpoints[&seq].clone());
+            manifest = apply_retention(dir.path(), manifest, MAX_HISTORY);
+        }
+
+        assert_eq!(manifest.checkpoints.len(), MAX_HISTORY);
+        assert_eq!(manifest.current_seq, 105);
+        assert!(manifest.checkpoints.contains_key(&105));
+        for seq in 0..6 {
+            assert!(
+                !dir.path().join(&all_entries[&seq].file).exists(),
+                "pruned checkpoint {seq} should be removed after manifest commit"
+            );
+        }
+        for (seq, entry) in manifest.checkpoints.iter() {
+            let checkpoint_path = dir.path().join(&entry.file);
+            assert!(checkpoint_path.is_file());
+            assert_eq!(*seq, entry.seq);
+            let retained_frame = IpcReader::new(std::fs::File::open(checkpoint_path).unwrap())
+                .finish()
+                .unwrap();
+            assert_eq!(
+                retained_frame.column("a").unwrap().i64().unwrap().get(0),
+                Some(*seq as i64),
+                "retained checkpoint {seq} must keep its original revision data"
+            );
+        }
+        let on_disk = read_manifest(&dir.path().join("s1.manifest.json")).unwrap();
+        assert_eq!(on_disk.checkpoints.len(), MAX_HISTORY);
+        assert_eq!(on_disk.current_seq, 105);
+        assert_eq!(
+            read_latest_checkpoint(dir.path(), &on_disk)
+                .unwrap()
+                .column("a")
+                .unwrap()
+                .i64()
+                .unwrap()
+                .get(0),
+            Some(105)
+        );
     }
 }

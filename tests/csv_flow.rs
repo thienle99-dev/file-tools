@@ -259,6 +259,41 @@ fn restart_recovery_skips_session_with_missing_checkpoint() {
 }
 
 #[test]
+fn restart_recovery_skips_session_with_corrupt_manifest() {
+    let dir = tempfile::tempdir().unwrap();
+    let csv = write_csv(dir.path(), "corrupt-manifest.csv", SAMPLE);
+    let mut server = Server::start_in(Some(dir.path()));
+
+    let load = server.call("load_csv", json!({"file_path": csv.to_string_lossy()}));
+    assert_eq!(load["success"], true, "load={load}");
+    let session_id = load["session_id"].as_str().unwrap().to_string();
+    drop(server);
+
+    let manifest_path = dir
+        .path()
+        .join(".csv_checkpoints")
+        .join(format!("{session_id}.manifest.json"));
+    std::fs::write(&manifest_path, b"{corrupt json").unwrap();
+
+    let mut restarted = Server::start_in(Some(dir.path()));
+    let info = restarted.call("get_session_info", json!({"session_id": session_id}));
+    assert_eq!(
+        info["success"], false,
+        "corrupt manifest session should be skipped: {info}"
+    );
+    assert_eq!(
+        info["code"], "invalid_session",
+        "unexpected recovery result: {info}"
+    );
+
+    let another_load = restarted.call("load_csv", json!({"file_path": csv.to_string_lossy()}));
+    assert_eq!(
+        another_load["success"], true,
+        "server should remain usable after skipping corrupt manifest: {another_load}"
+    );
+}
+
+#[test]
 fn preview_is_limited_to_five_rows() {
     let dir = tempfile::tempdir().unwrap();
     let mut content = String::from("a,b\n");

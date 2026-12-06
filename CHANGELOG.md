@@ -19,9 +19,12 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 - Thêm integration test chạy server trong working directory tạm riêng, thực hiện edit → undo → restart → redo và kiểm tra session, cursor cùng nhánh redo được khôi phục.
 - Thêm coverage clear_history → restart → edit → undo, xác nhận revision baseline ẩn được phục hồi và undo mới trở về đúng frame đã clear.
 - Thêm coverage restart với checkpoint bị thiếu: server khởi động được nhưng bỏ qua session không thể phục hồi đầy đủ.
+- Thêm coverage restart với manifest JSON bị hỏng: session đó bị bỏ qua và server vẫn nhận load session mới.
 - Thêm unit test lỗi ghi manifest trước khi replace: checkpoint đã commit cũ vẫn đọc được; revision mới không được xem là đã commit.
+- Thêm unit test tiêm lỗi đồng bộ thư mục sau manifest replace: thao tác trả lỗi durability, nhưng manifest đã hiển thị cùng checkpoint mới vẫn phục hồi được frame và lịch sử.
+- Thêm unit test retention qua 106 revision với giới hạn 100: manifest giữ 100 checkpoint mới nhất, nội dung từng file còn tham chiếu không bị ghi đè, current revision đọc được và sáu file đã bỏ tham chiếu được dọn.
 - Sửa `write_checkpoint` để giữ IPC artifact nếu manifest write trả lỗi sau khi replacement có thể đã xảy ra; lỗi trước replacement có thể để lại artifact mồ côi để cleanup sau.
-- Checkpoint unit tests: 5/5 đạt; ba restart recovery MCP integration: 3/3 đạt. `rustfmt --check` cho các file Rust trong slice và `git diff --check` đạt.
+- Checkpoint unit tests: 7/7 đạt; bốn restart recovery MCP integration: 4/4 đạt. `rustfmt --check` cho các file Rust trong slice và `git diff --check` đạt.
 
 ### 2026-12-06 — Phase 2: Excel và UTF-16 CSV/TSV export
 
