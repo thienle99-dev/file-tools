@@ -199,6 +199,33 @@ impl CsvServer {
         })
     }
 
+    #[tool(description = "Read a UTF-8 text file, including Markdown files.")]
+    fn read_text_file(&self, Parameters(p): Parameters<TextPathParams>) -> Json<serde_json::Value> {
+        match crate::features::text::read(std::path::Path::new(&p.file_path), self.info.max_file_size_bytes) {
+            Ok(content) => Json(serde_json::json!({"success":true,"file_path":p.file_path,"content":content})),
+            Err(e) => Json(serde_json::json!({"success":false,"error":e,"code":e.split(':').next().unwrap_or("io_error")})),
+        }
+    }
+
+    #[tool(description = "Create or overwrite a UTF-8 text file, including Markdown files.")]
+    fn write_text_file(&self, Parameters(p): Parameters<WriteTextParams>) -> Json<serde_json::Value> {
+        if p.content.len() as u64 > self.info.max_file_size_bytes {
+            return Json(serde_json::json!({"success":false,"error":"file_too_large","code":"file_too_large"}));
+        }
+        match crate::features::text::write(&self.coordinator, std::path::Path::new(&p.file_path), &p.content) {
+            Ok(()) => Json(serde_json::json!({"success":true,"file_path":p.file_path,"bytes":p.content.len()})),
+            Err(e) => Json(serde_json::json!({"success":false,"error":e,"code":"io_error"})),
+        }
+    }
+
+    #[tool(description = "Append UTF-8 text to a file, creating it if missing.")]
+    fn append_text_file(&self, Parameters(p): Parameters<WriteTextParams>) -> Json<serde_json::Value> {
+        match crate::features::text::append(&self.coordinator, std::path::Path::new(&p.file_path), &p.content, self.info.max_file_size_bytes) {
+            Ok(()) => Json(serde_json::json!({"success":true,"file_path":p.file_path,"bytes":p.content.len()})),
+            Err(e) => Json(serde_json::json!({"success":false,"error":e,"code":"file_error"})),
+        }
+    }
+
     /// Loads a CSV file into a session.
     #[tool(description = "Load a CSV file into a session.")]
     async fn load_csv(&self, Parameters(p): Parameters<LoadCsvParams>) -> Json<serde_json::Value> {
@@ -1267,6 +1294,9 @@ mod tests {
         for expected in [
             "health_check",
             "get_server_info",
+            "read_text_file",
+            "write_text_file",
+            "append_text_file",
             "load_csv",
             "load_csv_from_content",
             "load_csv_from_url",

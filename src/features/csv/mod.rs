@@ -23,5 +23,8 @@ pub fn registrations() -> Vec<ToolRegistration> {
             name: "get_server_info".to_string(),
             feature: "csv".to_string(),
         },
+        ToolRegistration { name: "read_text_file".into(), feature: "text".into() },
+        ToolRegistration { name: "write_text_file".into(), feature: "text".into() },
+        ToolRegistration { name: "append_text_file".into(), feature: "text".into() },
     ]
 }

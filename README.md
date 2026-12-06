@@ -17,6 +17,7 @@ CSV tools written in **Rust + Polars**, exposed over **MCP** (stdio/HTTP). Porte
 ## Features
 
 - **24 CSV tools** for loading, transforming, tracking, and saving CSV sessions.
+- **3 text file tools** for reading, writing, and appending UTF-8 text, including Markdown.
 - **History**: snapshot after every operation, undo/redo moves exactly one step.
 - **Auto-save**: off by default; supports after-operation / periodic / hybrid × overwrite / backup / versioned / custom.
 - **Atomic writes**: shared write coordinator — per-target owner, BLAKE3 fingerprint, temp + fsync + replace, external-modification detection.
@@ -29,6 +30,9 @@ Every operation on loaded data uses a `session_id`. `load_csv` and `load_csv_fro
 | --- | --- | --- |
 | `health_check` | Kiểm tra server và số session đang hoạt động. | Không có |
 | `get_server_info` | Xem phiên bản, giới hạn runtime và định dạng hỗ trợ. | Không có |
+| `read_text_file` | Đọc file text UTF-8 (bao gồm Markdown). | `file_path` |
+| `write_text_file` | Tạo hoặc ghi đè file text UTF-8. | `file_path`, `content` |
+| `append_text_file` | Nối nguyên văn vào file text; tạo file nếu chưa có. | `file_path`, `content` |
 | `load_csv` | Đọc CSV từ file vào session. | `file_path`; tùy chọn `delimiter`, `encoding`, `session_id` |
 | `load_csv_from_content` | Đọc CSV từ chuỗi nội dung. | `content`; tùy chọn `delimiter`, `has_header`, `session_id` |
 | `get_session_info` | Xem kích thước, tên cột và trạng thái undo/redo. | `session_id` |

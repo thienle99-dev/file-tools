@@ -9,6 +9,12 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 pub struct EmptyParams {}
 
+#[derive(Debug, serde::Deserialize, JsonSchema)]
+pub struct TextPathParams { pub file_path: String }
+
+#[derive(Debug, serde::Deserialize, JsonSchema)]
+pub struct WriteTextParams { pub file_path: String, pub content: String }
+
 /// `load_csv`.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct LoadCsvParams {
