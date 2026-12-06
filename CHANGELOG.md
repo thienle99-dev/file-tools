@@ -17,8 +17,11 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 #### Added
 
 - Thêm integration test chạy server trong working directory tạm riêng, thực hiện edit → undo → restart → redo và kiểm tra session, cursor cùng nhánh redo được khôi phục.
+- Thêm coverage clear_history → restart → edit → undo, xác nhận revision baseline ẩn được phục hồi và undo mới trở về đúng frame đã clear.
+- Thêm coverage restart với checkpoint bị thiếu: server khởi động được nhưng bỏ qua session không thể phục hồi đầy đủ.
+- Thêm unit test lỗi ghi manifest trước khi replace: checkpoint đã commit cũ vẫn đọc được; revision mới không được xem là đã commit.
 - Sửa `write_checkpoint` để giữ IPC artifact nếu manifest write trả lỗi sau khi replacement có thể đã xảy ra; lỗi trước replacement có thể để lại artifact mồ côi để cleanup sau.
-- Checkpoint unit tests: 4/4 đạt; restart recovery MCP integration: 1/1 đạt. `rustfmt --check` cho hai file Rust trong slice và `git diff --check` đạt.
+- Checkpoint unit tests: 5/5 đạt; ba restart recovery MCP integration: 3/3 đạt. `rustfmt --check` cho các file Rust trong slice và `git diff --check` đạt.
 
 ### 2026-12-06 — Phase 2: Excel và UTF-16 CSV/TSV export
 

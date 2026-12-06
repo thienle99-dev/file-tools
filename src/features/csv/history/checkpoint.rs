@@ -375,6 +375,55 @@ mod tests {
     }
 
     #[test]
+    fn manifest_failure_before_replace_keeps_previous_checkpoint_intact() {
+        let dir = tempfile::tempdir().unwrap();
+        let committed = write_checkpoint(
+            dir.path(),
+            Manifest {
+                session_id: "s1".into(),
+                revision_seq: 0,
+                current_seq: 0,
+                dirty_revision: None,
+                checkpoints: BTreeMap::new(),
+            },
+            0,
+            "load",
+            "s1_000001",
+            &df!("a" => [1i64]).unwrap(),
+        )
+        .unwrap();
+        let manifest_path = dir.path().join("s1.manifest.json");
+        let previous_manifest = dir.path().join("previous.manifest.json");
+        std::fs::rename(&manifest_path, &previous_manifest).unwrap();
+        std::fs::create_dir(&manifest_path).unwrap();
+
+        let result = write_checkpoint(
+            dir.path(),
+            committed.clone(),
+            1,
+            "edit",
+            "s1_000002",
+            &df!("a" => [2i64]).unwrap(),
+        );
+
+        assert!(result.is_err(), "manifest replacement should fail");
+        assert_eq!(
+            read_latest_checkpoint(dir.path(), &committed)
+                .unwrap()
+                .column("a")
+                .unwrap()
+                .i64()
+                .unwrap()
+                .get(0),
+            Some(1),
+            "the previously committed revision must remain readable"
+        );
+        let persisted_prior = read_manifest(&previous_manifest).unwrap();
+        assert_eq!(persisted_prior.current_seq, 0);
+        assert!(persisted_prior.checkpoints.contains_key(&0));
+    }
+
+    #[test]
     fn retention_keeps_current_checkpoint() {
         let dir = tempfile::tempdir().unwrap();
         let mut manifest = Manifest {

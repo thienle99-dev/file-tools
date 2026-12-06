@@ -170,6 +170,95 @@ fn restart_recovery_edit_undo_redo() {
 }
 
 #[test]
+fn restart_recovery_after_clear_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let csv = write_csv(dir.path(), "clear-recovery.csv", SAMPLE);
+    let mut server = Server::start_in(Some(dir.path()));
+
+    let load = server.call("load_csv", json!({"file_path": csv.to_string_lossy()}));
+    assert_eq!(load["success"], true, "load={load}");
+    let session_id = load["session_id"].as_str().unwrap().to_string();
+    let first_edit = server.call(
+        "filter_rows",
+        json!({
+            "session_id": session_id,
+            "conditions": [{"column": "salary", "operator": ">", "value": 100}]
+        }),
+    );
+    assert_eq!(first_edit["rows_after"], 3);
+
+    let clear = server.call("clear_history", json!({"session_id": session_id}));
+    assert_eq!(clear["success"], true, "clear={clear}");
+    assert_eq!(clear["rows"], 3);
+    drop(server);
+
+    let mut recovered = Server::start_in(Some(dir.path()));
+    let info = recovered.call("get_session_info", json!({"session_id": session_id}));
+    assert_eq!(info["success"], true, "recovered session missing: {info}");
+    assert_eq!(
+        info["rows"], 3,
+        "restart must keep the cleared frame: {info}"
+    );
+    assert_eq!(
+        info["can_undo"], false,
+        "clear anchor is not undoable itself"
+    );
+
+    let second_edit = recovered.call(
+        "filter_rows",
+        json!({
+            "session_id": session_id,
+            "conditions": [{"column": "salary", "operator": ">", "value": 200}]
+        }),
+    );
+    assert_eq!(second_edit["rows_after"], 1);
+    let undo = recovered.call("undo", json!({"session_id": session_id}));
+    assert_eq!(undo["success"], true, "undo after clear={undo}");
+    assert_eq!(
+        undo["rows"], 3,
+        "undo must return to the clear anchor: {undo}"
+    );
+}
+
+#[test]
+fn restart_recovery_skips_session_with_missing_checkpoint() {
+    let dir = tempfile::tempdir().unwrap();
+    let csv = write_csv(dir.path(), "missing-checkpoint.csv", SAMPLE);
+    let mut server = Server::start_in(Some(dir.path()));
+
+    let load = server.call("load_csv", json!({"file_path": csv.to_string_lossy()}));
+    assert_eq!(load["success"], true, "load={load}");
+    let session_id = load["session_id"].as_str().unwrap().to_string();
+    drop(server);
+
+    let manifest_path = dir
+        .path()
+        .join(".csv_checkpoints")
+        .join(format!("{session_id}.manifest.json"));
+    let manifest: Value = serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
+    let checkpoint_file = manifest["checkpoints"]
+        .as_object()
+        .unwrap()
+        .values()
+        .next()
+        .unwrap()["file"]
+        .as_str()
+        .unwrap();
+    std::fs::remove_file(dir.path().join(".csv_checkpoints").join(checkpoint_file)).unwrap();
+
+    let mut restarted = Server::start_in(Some(dir.path()));
+    let info = restarted.call("get_session_info", json!({"session_id": session_id}));
+    assert_eq!(
+        info["success"], false,
+        "incomplete recovery should be skipped: {info}"
+    );
+    assert_eq!(
+        info["code"], "invalid_session",
+        "unexpected recovery result: {info}"
+    );
+}
+
+#[test]
 fn preview_is_limited_to_five_rows() {
     let dir = tempfile::tempdir().unwrap();
     let mut content = String::from("a,b\n");
