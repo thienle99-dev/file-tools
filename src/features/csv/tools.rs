@@ -1017,14 +1017,20 @@ impl CsvServer {
         }
     }
 
-    /// Exports the session data to CSV, TSV, JSON, HTML, Markdown or Parquet.
-    #[tool(description = "Export session data to CSV, TSV, JSON, HTML, Markdown or Parquet.")]
+    /// Exports the session data to CSV, TSV, JSON, Excel, HTML, Markdown or Parquet.
+    #[tool(
+        description = "Export session data to CSV, TSV, JSON, Excel, HTML, Markdown or Parquet. CSV/TSV support utf-8, utf-16, utf-16-le and utf-16-be encoding."
+    )]
     async fn export_csv(
         &self,
         Parameters(p): Parameters<ExportCsvParams>,
     ) -> Json<serde_json::Value> {
         let path = std::path::PathBuf::from(&p.file_path);
-        match self.service.export(&p.session_id, &path, &p.format).await {
+        match self
+            .service
+            .export_with_encoding(&p.session_id, &path, &p.format, &p.encoding)
+            .await
+        {
             Ok(key) => {
                 let bytes = std::fs::metadata(&key).map(|m| m.len()).unwrap_or(0);
                 Json(serde_json::json!({
@@ -1032,6 +1038,7 @@ impl CsvServer {
                     "session_id": p.session_id,
                     "file_path": key.to_string_lossy(),
                     "format": p.format,
+                    "encoding": p.encoding,
                     "bytes": bytes,
                 }))
             }

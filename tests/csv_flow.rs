@@ -4,7 +4,7 @@
 //! behaviors: load, filter, sort, group, undo/redo, save, close, plus the
 //! error cases.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use serde_json::{json, Value};
@@ -469,6 +469,34 @@ fn export_csv_formats_over_mcp() {
     assert_eq!(r["success"], true, "csv export={r}");
     assert!(out_csv.exists());
 
+    let out_utf16 = dir.path().join("out-utf16.csv");
+    let r = s.call(
+        "export_csv",
+        json!({"session_id": sid, "file_path": out_utf16.to_string_lossy(), "format": "csv", "encoding": "utf-16-le"}),
+    );
+    assert_eq!(r["success"], true, "utf-16-le csv export={r}");
+    let utf16_bytes = std::fs::read(&out_utf16).unwrap();
+    assert!(!utf16_bytes.starts_with(&[0xff, 0xfe]));
+    let units: Vec<u16> = utf16_bytes
+        .chunks_exact(2)
+        .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
+        .collect();
+    assert!(String::from_utf16(&units).unwrap().contains("name"));
+
+    let out_utf16_tsv = dir.path().join("out-utf16.tsv");
+    let r = s.call(
+        "export_csv",
+        json!({"session_id": sid, "file_path": out_utf16_tsv.to_string_lossy(), "format": "tsv", "encoding": "utf-16-be"}),
+    );
+    assert_eq!(r["success"], true, "utf-16-be tsv export={r}");
+    let utf16_tsv_bytes = std::fs::read(&out_utf16_tsv).unwrap();
+    assert!(!utf16_tsv_bytes.starts_with(&[0xfe, 0xff]));
+    let units: Vec<u16> = utf16_tsv_bytes
+        .chunks_exact(2)
+        .map(|chunk| u16::from_be_bytes([chunk[0], chunk[1]]))
+        .collect();
+    assert!(String::from_utf16(&units).unwrap().contains('\t'));
+
     // JSON export: valid JSON array of row objects.
     let out_json = dir.path().join("out.json");
     let r = s.call(
@@ -490,6 +518,46 @@ fn export_csv_formats_over_mcp() {
     assert_eq!(r["success"], true, "tsv export={r}");
     let tsv = std::fs::read_to_string(&out_tsv).unwrap();
     assert!(tsv.contains('\t'), "TSV phải dùng tab: {tsv}");
+
+    // Excel export is a zipped XLSX workbook written through the MCP tool.
+    let out_excel = dir.path().join("out.xlsx");
+    let r = s.call(
+        "export_csv",
+        json!({"session_id": sid, "file_path": out_excel.to_string_lossy(), "format": "excel"}),
+    );
+    assert_eq!(r["success"], true, "Excel export={r}");
+    let excel_bytes = std::fs::read(&out_excel).unwrap();
+    assert!(excel_bytes.starts_with(b"PK\x03\x04"));
+    assert!(
+        excel_bytes.len() > 100,
+        "XLSX payload should contain a workbook"
+    );
+    let mut workbook = zip::ZipArchive::new(std::fs::File::open(&out_excel).unwrap()).unwrap();
+    let mut worksheet = String::new();
+    workbook
+        .by_name("xl/worksheets/sheet1.xml")
+        .unwrap()
+        .read_to_string(&mut worksheet)
+        .unwrap();
+    let mut strings = String::new();
+    if let Ok(mut shared_strings) = workbook.by_name("xl/sharedStrings.xml") {
+        shared_strings.read_to_string(&mut strings).unwrap();
+    }
+    let text_cells = format!("{worksheet}{strings}");
+    assert!(text_cells.contains("name") && text_cells.contains("An"));
+    assert!(
+        worksheet.contains("<v>100</v>"),
+        "numeric cells should remain numeric: {worksheet}"
+    );
+
+    // UTF-16 is only valid for CSV/TSV and must not touch an Excel target.
+    let invalid_excel = dir.path().join("invalid-encoding.xlsx");
+    let r = s.call(
+        "export_csv",
+        json!({"session_id": sid, "file_path": invalid_excel.to_string_lossy(), "format": "excel", "encoding": "utf-16-le"}),
+    );
+    assert_eq!(r["success"], false, "Excel must reject UTF-16 encoding={r}");
+    assert!(!invalid_excel.exists());
 
     // Unsupported format is rejected and writes nothing.
     let out_bad = dir.path().join("out.xml");

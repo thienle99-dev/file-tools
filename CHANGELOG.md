@@ -4,6 +4,22 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 
 ## Unreleased
 
+### 2026-12-06 — Phase 2: Excel và UTF-16 CSV/TSV export
+
+#### Added
+
+- `export_csv` hỗ trợ `excel` qua `rust_xlsxwriter` ở chế độ constant-memory, ghi từng dòng trong cùng write coordinator và atomic replace. Workbook có header, phân loại cell cho boolean/số/text cơ bản; giá trị null và non-finite để trống. Integer 64-bit vượt miền chính xác của Excel được ghi dạng text; datetime, decimal, binary và kiểu lồng nhau ghi dạng text.
+- `export_csv` nhận `encoding` mặc định `utf-8`; CSV/TSV hỗ trợ `utf-16` (BOM theo byte order native), `utf-16-le` và `utf-16-be` (không BOM). Encoding UTF-16 bị từ chối cho các format khác trước khi ghi.
+- Bổ sung MCP coverage cho UTF-16 CSV/TSV và XLSX archive; cập nhật compatibility matrix và tiến độ Phase 2.
+- Pin `rust_xlsxwriter` 0.105.0; tăng MSRV khai báo của package từ Rust 1.85 lên 1.88 theo yêu cầu của crate.
+
+#### Trạng thái kiểm tra
+
+- `cargo check --all-targets` đạt.
+- UTF-16 unit tests: 2/2 đạt.
+- MCP export integration: 1/1 đạt, kiểm tra UTF-16 CSV/TSV, XLSX worksheet text/numeric cells, ZIP archive và lỗi encoding cho Excel. Excel unit tests: 2/2 đạt, kiểm tra cell types/null/precision fallback và giới hạn worksheet.
+- Phase 2 còn nghiệm thu round-trip và giới hạn định dạng, cùng các hạng mục persistence, autosave và engine trong checklist.
+
 ### 2026-12-03 — Phase 2: export HTML và Markdown
 
 #### Added

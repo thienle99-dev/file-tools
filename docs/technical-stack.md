@@ -200,4 +200,4 @@ Ghi chú:
 
 - **Không có `rustup`** trên máy này; toolchain do Homebrew cài. `rust-toolchain.toml` vẫn ghi channel `1.99.1` để CI và máy khác tái lập được.
 - `polars` kéo theo `polars-parquet`, `polars-io`, `polars-lazy` dù chưa bật feature `parquet`; đây là dependency bắc cầu, cần kiểm tra lại khi chốt release build.
-- MSRV ghi trong manifest là `1.85`; chưa kiểm chứng bằng toolchain 1.85 thật.
+- MSRV ghi trong manifest là `1.88`; chưa kiểm chứng bằng toolchain 1.88 thật. `rust_xlsxwriter` 0.105.0 yêu cầu Rust 1.88.

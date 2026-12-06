@@ -247,13 +247,21 @@ fn default_json() -> String {
 pub struct ExportCsvParams {
     pub session_id: String,
     pub file_path: String,
-    /// `csv` (default), `tsv`, `json`, `html`, `markdown`, `parquet`.
+    /// `csv` (default), `tsv`, `json`, `excel`, `html`, `markdown`, `parquet`.
     #[serde(default = "default_csv")]
     pub format: String,
+    /// Text encoding. `utf-16`, `utf-16-le`, and `utf-16-be` apply to CSV/TSV;
+    /// other formats accept `utf-8` only.
+    #[serde(default = "default_utf8")]
+    pub encoding: String,
 }
 
 fn default_csv() -> String {
     "csv".to_string()
+}
+
+fn default_utf8() -> String {
+    "utf-8".to_string()
 }
 
 /// `configure_auto_save`.

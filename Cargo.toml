@@ -2,7 +2,7 @@
 name = "file-tools"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.85"
+rust-version = "1.88"
 description = "MCP server cho thao tác CSV, port từ csv-editor Python sang Rust + Polars"
 license = "MIT"
 publish = false
@@ -68,6 +68,7 @@ reqwest = { version = "0.12", default-features = false, features = [
     "stream",
 ] }
 futures-util = "0.3"
+rust_xlsxwriter = { version = "=0.105.0", default-features = false, features = ["constant_memory"] }
 
 # Đọc peak RSS qua getrusage trong bench.
 [target.'cfg(unix)'.dependencies]
@@ -75,6 +76,7 @@ libc = "0.2"
 
 [dev-dependencies]
 tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "test-util"] }
+zip = { version = "=9.9.0", default-features = false, features = ["deflate"] }
 
 [profile.release]
 opt-level = 3

@@ -671,6 +671,19 @@ impl CsvService {
         path: &std::path::Path,
         format: &str,
     ) -> Result<PathBuf, ServiceError> {
+        self.export_with_encoding(session_id, path, format, "utf-8")
+            .await
+    }
+
+    /// Export text-delimited data using UTF-8 or one of the supported UTF-16
+    /// byte orders. Non-delimited formats accept UTF-8 only.
+    pub async fn export_with_encoding(
+        &self,
+        session_id: &str,
+        path: &std::path::Path,
+        format: &str,
+        encoding: &str,
+    ) -> Result<PathBuf, ServiceError> {
         let handle = self.sessions.get(session_id).await?;
         let session = handle.read().await;
         let frame = session.frame().ok_or(ServiceError::EmptyDataFrame)?;
@@ -678,9 +691,32 @@ impl CsvService {
 
         // Validate the format before acquiring the write.
         let fmt = format.to_ascii_lowercase();
+        let encoding = encoding.trim().to_ascii_lowercase().replace('_', "-");
+        let utf16 = match encoding.as_str() {
+            "utf-8" | "utf8" => None,
+            "utf-16" if matches!(fmt.as_str(), "csv" | "tsv") => {
+                Some(if cfg!(target_endian = "little") {
+                    Utf16Endian::Little
+                } else {
+                    Utf16Endian::Big
+                })
+            }
+            "utf-16-le" if matches!(fmt.as_str(), "csv" | "tsv") => Some(Utf16Endian::Little),
+            "utf-16-be" if matches!(fmt.as_str(), "csv" | "tsv") => Some(Utf16Endian::Big),
+            "utf-16" | "utf-16-le" | "utf-16-be" if fmt == "excel" => {
+                return Err(ServiceError::FormatMismatch(format!(
+                    "encoding: {encoding}"
+                )))
+            }
+            _ => {
+                return Err(ServiceError::FormatMismatch(format!(
+                    "encoding: {encoding}"
+                )))
+            }
+        };
         if !matches!(
             fmt.as_str(),
-            "csv" | "tsv" | "json" | "html" | "markdown" | "parquet"
+            "csv" | "tsv" | "json" | "excel" | "html" | "markdown" | "parquet"
         ) {
             return Err(ServiceError::FormatMismatch(format.to_string()));
         }
@@ -692,15 +728,25 @@ impl CsvService {
                 use std::io::Write;
                 let mut clone = (*frame).clone();
                 match fmt.as_str() {
-                    "csv" => polars::prelude::CsvWriter::new(file)
-                        .include_header(true)
-                        .finish(&mut clone)
-                        .map_err(std::io::Error::other),
-                    "tsv" => polars::prelude::CsvWriter::new(file)
-                        .with_separator(b'\t')
-                        .include_header(true)
-                        .finish(&mut clone)
-                        .map_err(std::io::Error::other),
+                    "csv" | "tsv" => {
+                        let separator = if fmt == "tsv" { b'\t' } else { b',' };
+                        if let Some(endian) = utf16 {
+                            let mut writer =
+                                Utf16CsvWriter::new(file, endian, encoding == "utf-16")?;
+                            polars::prelude::CsvWriter::new(&mut writer)
+                                .with_separator(separator)
+                                .include_header(true)
+                                .finish(&mut clone)
+                                .map_err(std::io::Error::other)?;
+                            writer.finish()
+                        } else {
+                            polars::prelude::CsvWriter::new(file)
+                                .with_separator(separator)
+                                .include_header(true)
+                                .finish(&mut clone)
+                                .map_err(std::io::Error::other)
+                        }
+                    }
                     "json" => polars::prelude::JsonWriter::new(file)
                         .with_json_format(polars::prelude::JsonFormat::Json)
                         .finish(&mut clone)
@@ -709,6 +755,7 @@ impl CsvService {
                         .finish(&mut clone)
                         .map(|_| ())
                         .map_err(std::io::Error::other),
+                    "excel" => write_excel(&clone, file),
                     "html" => {
                         let text = render_html(&clone);
                         file.write_all(text.as_bytes())
@@ -886,6 +933,206 @@ fn cell_text(col: &polars::prelude::Column, i: usize) -> String {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Utf16Endian {
+    Little,
+    Big,
+}
+
+/// Converts the UTF-8 chunks emitted by Polars into UTF-16 without buffering
+/// the full export. `utf-16` adds a BOM; explicit endian labels do not.
+struct Utf16CsvWriter<'a, W: std::io::Write> {
+    inner: &'a mut W,
+    endian: Utf16Endian,
+    pending: Vec<u8>,
+}
+
+impl<'a, W: std::io::Write> Utf16CsvWriter<'a, W> {
+    fn new(inner: &'a mut W, endian: Utf16Endian, bom: bool) -> std::io::Result<Self> {
+        if bom {
+            inner.write_all(match endian {
+                Utf16Endian::Little => &[0xff, 0xfe],
+                Utf16Endian::Big => &[0xfe, 0xff],
+            })?;
+        }
+        Ok(Self {
+            inner,
+            endian,
+            pending: Vec::with_capacity(4),
+        })
+    }
+
+    fn finish(self) -> std::io::Result<()> {
+        if !self.pending.is_empty() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "incomplete UTF-8 sequence in delimited export",
+            ));
+        }
+        self.inner.flush()
+    }
+}
+
+impl<W: std::io::Write> std::io::Write for Utf16CsvWriter<'_, W> {
+    fn write(&mut self, input: &[u8]) -> std::io::Result<usize> {
+        let mut bytes = std::mem::take(&mut self.pending);
+        bytes.extend_from_slice(input);
+        let mut pending = Vec::new();
+        let text = match std::str::from_utf8(&bytes) {
+            Ok(text) => text,
+            Err(error) if error.error_len().is_none() => {
+                let valid = error.valid_up_to();
+                pending = bytes.split_off(valid);
+                std::str::from_utf8(&bytes).map_err(std::io::Error::other)?
+            }
+            Err(error) => return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, error)),
+        };
+
+        let mut encoded = Vec::with_capacity(text.len() * 2);
+        for unit in text.encode_utf16() {
+            let bytes = match self.endian {
+                Utf16Endian::Little => unit.to_le_bytes(),
+                Utf16Endian::Big => unit.to_be_bytes(),
+            };
+            encoded.extend_from_slice(&bytes);
+        }
+        self.inner.write_all(&encoded)?;
+        self.pending = pending;
+        Ok(input.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+/// Write a DataFrame into an XLSX workbook using row-major writes so the
+/// workbook can keep its constant-memory mode enabled.
+fn write_excel(frame: &DataFrame, file: &mut std::fs::File) -> std::io::Result<()> {
+    use polars::prelude::AnyValue;
+    use rust_xlsxwriter::Workbook;
+
+    const EXACT_INTEGER_LIMIT: u64 = 9_007_199_254_740_992;
+
+    validate_excel_dimensions(frame.height(), frame.width())?;
+
+    let mut workbook = Workbook::new();
+    let worksheet = workbook.add_worksheet();
+
+    for (col_index, column) in frame.columns().iter().enumerate() {
+        worksheet
+            .write_string(0, col_index as u16, column.name().as_str())
+            .map_err(std::io::Error::other)?;
+    }
+
+    for row_index in 0..frame.height() {
+        let excel_row = (row_index + 1) as u32;
+        for (col_index, column) in frame.columns().iter().enumerate() {
+            let excel_col = col_index as u16;
+            let value = column.get(row_index).map_err(std::io::Error::other)?;
+            match value {
+                AnyValue::Null => {}
+                AnyValue::Boolean(value) => {
+                    worksheet
+                        .write_boolean(excel_row, excel_col, value)
+                        .map_err(std::io::Error::other)?;
+                }
+                AnyValue::UInt8(value) => {
+                    worksheet
+                        .write_number(excel_row, excel_col, f64::from(value))
+                        .map_err(std::io::Error::other)?;
+                }
+                AnyValue::UInt16(value) => {
+                    worksheet
+                        .write_number(excel_row, excel_col, f64::from(value))
+                        .map_err(std::io::Error::other)?;
+                }
+                AnyValue::UInt32(value) => {
+                    worksheet
+                        .write_number(excel_row, excel_col, f64::from(value))
+                        .map_err(std::io::Error::other)?;
+                }
+                AnyValue::UInt64(value) if value <= EXACT_INTEGER_LIMIT => {
+                    worksheet
+                        .write_number(excel_row, excel_col, value as f64)
+                        .map_err(std::io::Error::other)?;
+                }
+                AnyValue::Int8(value) => {
+                    worksheet
+                        .write_number(excel_row, excel_col, f64::from(value))
+                        .map_err(std::io::Error::other)?;
+                }
+                AnyValue::Int16(value) => {
+                    worksheet
+                        .write_number(excel_row, excel_col, f64::from(value))
+                        .map_err(std::io::Error::other)?;
+                }
+                AnyValue::Int32(value) => {
+                    worksheet
+                        .write_number(excel_row, excel_col, f64::from(value))
+                        .map_err(std::io::Error::other)?;
+                }
+                AnyValue::Int64(value) if value.unsigned_abs() <= EXACT_INTEGER_LIMIT => {
+                    worksheet
+                        .write_number(excel_row, excel_col, value as f64)
+                        .map_err(std::io::Error::other)?;
+                }
+                AnyValue::Float32(value) if value.is_finite() => {
+                    worksheet
+                        .write_number(excel_row, excel_col, f64::from(value))
+                        .map_err(std::io::Error::other)?;
+                }
+                AnyValue::Float64(value) if value.is_finite() => {
+                    worksheet
+                        .write_number(excel_row, excel_col, value)
+                        .map_err(std::io::Error::other)?;
+                }
+                AnyValue::String(value) => {
+                    worksheet
+                        .write_string(excel_row, excel_col, value)
+                        .map_err(std::io::Error::other)?;
+                }
+                AnyValue::StringOwned(value) => {
+                    worksheet
+                        .write_string(excel_row, excel_col, value.as_str())
+                        .map_err(std::io::Error::other)?;
+                }
+                AnyValue::UInt64(value) => {
+                    worksheet
+                        .write_string(excel_row, excel_col, value.to_string())
+                        .map_err(std::io::Error::other)?;
+                }
+                AnyValue::Int64(value) => {
+                    worksheet
+                        .write_string(excel_row, excel_col, value.to_string())
+                        .map_err(std::io::Error::other)?;
+                }
+                AnyValue::Float32(_) | AnyValue::Float64(_) => {}
+                other => {
+                    worksheet
+                        .write_string(excel_row, excel_col, other.str_value().as_ref())
+                        .map_err(std::io::Error::other)?;
+                }
+            };
+        }
+    }
+
+    workbook.save_to_writer(file).map_err(std::io::Error::other)
+}
+
+fn validate_excel_dimensions(rows: usize, columns: usize) -> std::io::Result<()> {
+    const MAX_ROWS_WITH_HEADER: usize = 1_048_575;
+    const MAX_COLUMNS: usize = 16_384;
+
+    if rows > MAX_ROWS_WITH_HEADER || columns > MAX_COLUMNS {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("Excel worksheet limit exceeded: {rows} rows, {columns} columns"),
+        ));
+    }
+    Ok(())
+}
+
 /// Render a frame as a standalone HTML table.
 fn render_html(df: &DataFrame) -> String {
     let mut out = String::from(
@@ -951,6 +1198,135 @@ mod tests {
 
     fn frame(vals: &[i64]) -> DataFrame {
         df!("a" => vals.to_vec()).unwrap()
+    }
+
+    #[test]
+    fn utf16_writer_handles_utf8_sequences_split_across_chunks() {
+        use std::io::Write;
+
+        let text = "Hà Nội 🐈";
+        let source = text.as_bytes();
+        let mut output = Vec::new();
+        let mut writer = Utf16CsvWriter::new(&mut output, Utf16Endian::Little, false).unwrap();
+        writer.write_all(&source[..2]).unwrap();
+        writer.write_all(&source[2..7]).unwrap();
+        writer.write_all(&source[7..]).unwrap();
+        writer.finish().unwrap();
+
+        let units: Vec<u16> = output
+            .chunks_exact(2)
+            .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
+            .collect();
+        assert_eq!(String::from_utf16(&units).unwrap(), text);
+    }
+
+    #[tokio::test]
+    async fn export_csv_supports_utf16_endians_and_bom_contract() {
+        let (svc, _) = service();
+        let id = svc.sessions().create().await.unwrap();
+        let data = df!("city" => ["Hà Nội 🐈"]).unwrap();
+        svc.load(&id, data, None).await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+
+        for (encoding, endian, bom) in [
+            ("utf-16-le", Utf16Endian::Little, false),
+            ("utf-16-be", Utf16Endian::Big, false),
+            (
+                "utf-16",
+                if cfg!(target_endian = "little") {
+                    Utf16Endian::Little
+                } else {
+                    Utf16Endian::Big
+                },
+                true,
+            ),
+        ] {
+            let path = dir.path().join(format!("{encoding}.csv"));
+            svc.export_with_encoding(&id, &path, "csv", encoding)
+                .await
+                .unwrap();
+            let bytes = std::fs::read(path).unwrap();
+            let payload = if bom {
+                if matches!(endian, Utf16Endian::Little) {
+                    assert!(bytes.starts_with(&[0xff, 0xfe]));
+                } else {
+                    assert!(bytes.starts_with(&[0xfe, 0xff]));
+                }
+                &bytes[2..]
+            } else {
+                assert!(!bytes.starts_with(&[0xff, 0xfe]) && !bytes.starts_with(&[0xfe, 0xff]));
+                &bytes[..]
+            };
+            let units: Vec<u16> = payload
+                .chunks_exact(2)
+                .map(|chunk| match endian {
+                    Utf16Endian::Little => u16::from_le_bytes([chunk[0], chunk[1]]),
+                    Utf16Endian::Big => u16::from_be_bytes([chunk[0], chunk[1]]),
+                })
+                .collect();
+            assert!(String::from_utf16(&units).unwrap().contains("Hà Nội 🐈"));
+        }
+
+        let json_path = dir.path().join("unsupported-encoding.json");
+        assert!(svc
+            .export_with_encoding(&id, &json_path, "json", "utf-16-le")
+            .await
+            .is_err());
+        assert!(!json_path.exists());
+    }
+
+    #[test]
+    fn excel_export_preserves_common_cell_types_and_nulls() {
+        use std::io::{Read, Seek, SeekFrom};
+
+        let frame = df!(
+            "integer" => [42i64, 9_007_199_254_740_993i64],
+            "float" => [1.5f64, f64::INFINITY],
+            "boolean" => [true, false],
+            "text" => ["alpha", "beta"],
+            "nullable" => [Some(7i64), None]
+        )
+        .unwrap();
+        let mut file = tempfile::tempfile().unwrap();
+        write_excel(&frame, &mut file).unwrap();
+        file.seek(SeekFrom::Start(0)).unwrap();
+
+        let mut archive = ::zip::ZipArchive::new(file).unwrap();
+        let mut worksheet = String::new();
+        archive
+            .by_name("xl/worksheets/sheet1.xml")
+            .unwrap()
+            .read_to_string(&mut worksheet)
+            .unwrap();
+        let mut strings = String::new();
+        if let Ok(mut shared_strings) = archive.by_name("xl/sharedStrings.xml") {
+            shared_strings.read_to_string(&mut strings).unwrap();
+        }
+        let contents = format!("{worksheet}{strings}");
+
+        assert!(worksheet.contains("<v>42</v>"));
+        assert!(worksheet.contains("<v>1.5</v>"));
+        assert!(
+            worksheet.contains("t=\"b\""),
+            "boolean cell should retain boolean type"
+        );
+        assert!(contents.contains("alpha") && contents.contains("beta"));
+        assert!(contents.contains("9007199254740993"));
+        assert!(
+            !worksheet.contains("r=\"B3\""),
+            "infinity should become an empty cell"
+        );
+        assert!(
+            !worksheet.contains("r=\"E3\""),
+            "null should become an empty cell"
+        );
+    }
+
+    #[test]
+    fn excel_export_checks_worksheet_bounds_without_allocating_large_frames() {
+        assert!(validate_excel_dimensions(1_048_575, 16_384).is_ok());
+        assert!(validate_excel_dimensions(1_048_576, 1).is_err());
+        assert!(validate_excel_dimensions(1, 16_385).is_err());
     }
 
     /// Giữ dòng có `a > threshold`, dùng mask boolean của cột.
