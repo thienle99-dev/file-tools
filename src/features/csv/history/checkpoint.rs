@@ -44,9 +44,20 @@ fn checkpoint_path(
     session_id: &str,
     entry: &CheckpointEntry,
 ) -> Option<PathBuf> {
-    if !is_safe_session_id(session_id)
-        || entry.file != format!("checkpoint_{session_id}_{}.ipc", entry.seq)
-    {
+    let legacy_name = format!("checkpoint_{session_id}_{}.ipc", entry.seq);
+    let immutable_prefix = format!("checkpoint_{session_id}_{}_", entry.seq);
+    let is_immutable_name = entry
+        .file
+        .strip_prefix(&immutable_prefix)
+        .is_some_and(|suffix| {
+            suffix.strip_suffix(".ipc").is_some_and(|id| {
+                !id.is_empty()
+                    && id
+                        .bytes()
+                        .all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
+            })
+        });
+    if !is_safe_session_id(session_id) || (entry.file != legacy_name && !is_immutable_name) {
         return None;
     }
     let relative = Path::new(&entry.file);
@@ -107,7 +118,14 @@ pub fn write_checkpoint(
         ));
     }
     std::fs::create_dir_all(manifest_dir)?;
-    let filename = format!("checkpoint_{}_{}.ipc", manifest.session_id, seq);
+    // Checkpoint files are immutable. A new artifact must never overwrite one
+    // that the old manifest may still reference if the manifest commit fails.
+    let filename = format!(
+        "checkpoint_{}_{}_{}.ipc",
+        manifest.session_id,
+        seq,
+        uuid::Uuid::new_v4()
+    );
     let filepath = manifest_dir.join(&filename);
     let tmp = tempfile::NamedTempFile::new_in(manifest_dir)?;
     let mut clone = frame.clone();
@@ -305,6 +323,51 @@ mod tests {
                 .unwrap()
                 .height(),
             3
+        );
+    }
+
+    #[test]
+    fn writing_same_sequence_keeps_old_manifest_checkpoint_readable() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = write_checkpoint(
+            dir.path(),
+            Manifest {
+                session_id: "s1".into(),
+                revision_seq: 0,
+                current_seq: 0,
+                dirty_revision: None,
+                checkpoints: BTreeMap::new(),
+            },
+            0,
+            "load",
+            "s1_000001",
+            &df!("a" => [1i64]).unwrap(),
+        )
+        .unwrap();
+
+        let replacement = write_checkpoint(
+            dir.path(),
+            original.clone(),
+            0,
+            "load",
+            "s1_000002",
+            &df!("a" => [2i64]).unwrap(),
+        )
+        .unwrap();
+
+        assert_ne!(
+            original.checkpoints[&0].file,
+            replacement.checkpoints[&0].file
+        );
+        assert_eq!(
+            read_latest_checkpoint(dir.path(), &original)
+                .unwrap()
+                .column("a")
+                .unwrap()
+                .i64()
+                .unwrap()
+                .get(0),
+            Some(1)
         );
     }
 
