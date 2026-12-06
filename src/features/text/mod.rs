@@ -309,6 +309,67 @@ pub struct MarkdownLink {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct MarkdownSearchMatch {
+    pub source: String,
+    pub line: usize,
+    pub text: String,
+    pub line_truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct MarkdownSearchResult {
+    pub matches: Vec<MarkdownSearchMatch>,
+    pub truncated: bool,
+}
+
+pub fn search_markdown(
+    path: &Path,
+    max_file_bytes: u64,
+    query: &str,
+    case_sensitive: bool,
+    max_results: usize,
+) -> Result<MarkdownSearchResult, String> {
+    if query.is_empty() {
+        return Err("empty_query: query must not be empty".into());
+    }
+    if max_results == 0 {
+        return Err("invalid_max_results: must be at least 1".into());
+    }
+    let max_results = max_results.min(1000);
+    let query_folded = query.to_lowercase();
+    let mut files = Vec::new();
+    collect_markdown_files(path, &mut files).map_err(|e| format!("io_error: {e}"))?;
+    files.sort();
+    let mut matches = Vec::new();
+    let mut truncated = false;
+    'files: for source in files {
+        let content = read(&source, max_file_bytes)?;
+        for (line_no, line) in content.lines().enumerate() {
+            let matched = if case_sensitive {
+                line.contains(query)
+            } else {
+                line.to_lowercase().contains(&query_folded)
+            };
+            if matched {
+                if matches.len() == max_results {
+                    truncated = true;
+                    break 'files;
+                }
+                let mut chars = line.chars();
+                let text: String = chars.by_ref().take(1000).collect();
+                matches.push(MarkdownSearchMatch {
+                    source: source.to_string_lossy().into_owned(),
+                    line: line_no + 1,
+                    text,
+                    line_truncated: chars.next().is_some(),
+                });
+            }
+        }
+    }
+    Ok(MarkdownSearchResult { matches, truncated })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct MarkdownImageIssue {
     pub source: String,
     pub line: usize,
@@ -1057,5 +1118,22 @@ mod tests {
         assert_eq!(report.definitions.len(), 1);
         assert_eq!(report.unresolved.len(), 1);
         assert_eq!(report.unresolved[0].identifier, "missing");
+    }
+
+    #[test]
+    fn searches_recursively_with_case_mode_and_result_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("nested")).unwrap();
+        std::fs::write(dir.path().join("a.md"), "Rust\nrust\nother\n").unwrap();
+        std::fs::write(dir.path().join("nested/b.md"), "RUST\n").unwrap();
+        let insensitive = search_markdown(dir.path(), 1000, "rust", false, 2).unwrap();
+        assert_eq!(insensitive.matches.len(), 2);
+        assert!(insensitive.truncated);
+        let sensitive = search_markdown(dir.path(), 1000, "Rust", true, 10).unwrap();
+        assert_eq!(sensitive.matches.len(), 1);
+        assert_eq!(
+            sensitive.matches[0].source,
+            dir.path().join("a.md").to_string_lossy()
+        );
     }
 }

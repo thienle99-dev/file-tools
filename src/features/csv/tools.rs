@@ -464,6 +464,34 @@ impl CsvServer {
     }
 
     #[tool(
+        description = "Search Markdown literal text in a file or recursively in a directory; defaults to case-insensitive and returns at most 200 matches."
+    )]
+    fn search_markdown(
+        &self,
+        Parameters(p): Parameters<SearchMarkdownParams>,
+    ) -> Json<serde_json::Value> {
+        match crate::features::text::search_markdown(
+            std::path::Path::new(&p.file_path),
+            self.info.max_file_size_bytes,
+            &p.query,
+            p.case_sensitive.unwrap_or(false),
+            p.max_results.unwrap_or(200),
+        ) {
+            Ok(result) => Json(serde_json::json!({
+                "success": true,
+                "file_path": p.file_path,
+                "matches": result.matches,
+                "truncated": result.truncated,
+            })),
+            Err(e) => Json(serde_json::json!({
+                "success": false,
+                "error": e,
+                "code": e.split(':').next().unwrap_or("io_error"),
+            })),
+        }
+    }
+
+    #[tool(
         description = "Replace the body under a Markdown heading while preserving the heading and the rest of the file."
     )]
     fn replace_markdown_section(
@@ -1571,6 +1599,7 @@ mod tests {
             "validate_markdown_images",
             "extract_markdown_tables",
             "get_markdown_references",
+            "search_markdown",
             "replace_markdown_section",
             "load_csv",
             "load_csv_from_content",

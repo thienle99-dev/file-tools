@@ -72,6 +72,10 @@ pub fn registrations() -> Vec<ToolRegistration> {
             feature: "text".into(),
         },
         ToolRegistration {
+            name: "search_markdown".into(),
+            feature: "text".into(),
+        },
+        ToolRegistration {
             name: "replace_markdown_section".into(),
             feature: "text".into(),
         },

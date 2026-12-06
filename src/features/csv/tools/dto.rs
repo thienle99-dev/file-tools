@@ -38,6 +38,16 @@ pub struct ReplaceMarkdownSectionParams {
     pub occurrence: Option<usize>,
 }
 
+#[derive(Debug, serde::Deserialize, JsonSchema)]
+pub struct SearchMarkdownParams {
+    pub file_path: String,
+    pub query: String,
+    #[serde(default)]
+    pub case_sensitive: Option<bool>,
+    #[serde(default)]
+    pub max_results: Option<usize>,
+}
+
 /// `load_csv`.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct LoadCsvParams {

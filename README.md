@@ -17,7 +17,7 @@ CSV tools written in **Rust + Polars**, exposed over **MCP** (stdio/HTTP). Porte
 ## Features
 
 - **24 CSV tools** for loading, transforming, tracking, and saving CSV sessions.
-- **13 text/Markdown tools** for text file I/O, Markdown outlines, sections, tables, and document checks.
+- **14 text/Markdown tools** for text file I/O, Markdown outlines, sections, search, tables, and document checks.
 - **History**: snapshot after every operation, undo/redo moves exactly one step.
 - **Auto-save**: off by default; supports after-operation / periodic / hybrid × overwrite / backup / versioned / custom.
 - **Atomic writes**: shared write coordinator — per-target owner, BLAKE3 fingerprint, temp + fsync + replace, external-modification detection.
@@ -42,6 +42,7 @@ Every operation on loaded data uses a `session_id`. `load_csv` and `load_csv_fro
 | `validate_markdown_images` | Báo ảnh thiếu alt text hoặc đường dẫn ảnh tương đối bị thiếu. | `file_path` |
 | `extract_markdown_tables` | Trích xuất bảng pipe thành headers và rows. | `file_path` |
 | `get_markdown_references` | Liệt kê định nghĩa link tham chiếu và tham chiếu chưa khai báo. | `file_path` |
+| `search_markdown` | Tìm chuỗi literal trong file/thư mục Markdown; mặc định không phân biệt hoa thường. | `file_path`, `query`; tùy chọn `case_sensitive`, `max_results` |
 | `replace_markdown_section` | Thay phần thân dưới heading, giữ nguyên heading và nội dung khác. | `file_path`, `heading`, `content`; tùy chọn `occurrence` nếu trùng tiêu đề |
 | `load_csv` | Đọc CSV từ file vào session. | `file_path`; tùy chọn `delimiter`, `encoding`, `session_id` |
 | `load_csv_from_content` | Đọc CSV từ chuỗi nội dung. | `content`; tùy chọn `delimiter`, `has_header`, `session_id` |
