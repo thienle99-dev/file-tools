@@ -18,6 +18,7 @@ Phase 1 đã ghi quyết định tiếp tục port. Nếu cổng benchmark chưa
 
 - Engine biến đổi, history/checkpoint và cơ chế lưu file được kiểm chứng.
 - Đặc tả recovery sau restart: session nào được phục hồi, revision nào bền vững, và cách xử lý metadata/checkpoint thiếu hoặc hỏng.
+- **Hành vi recovery hiện có (chưa nghiệm thu):** lúc khởi động, server quét `.csv_checkpoints/*.manifest.json` và chỉ nạp session có session ID an toàn, tên manifest khớp ID, manifest hợp lệ, cùng toàn bộ checkpoint được tham chiếu đọc được. Manifest lỗi, checkpoint thiếu/hỏng hoặc cursor không hợp lệ làm bỏ qua toàn bộ session đó; không phục hồi một phần. `current_seq` chọn revision hiện tại, các revision còn trong manifest được dựng lại để giữ undo/redo. File nguồn/đích lưu, cấu hình autosave và timer không được phục hồi; dirty revision được giữ trong metadata. Các artifact không được manifest tham chiếu không tham gia recovery. Việc cô lập metadata hỏng, chẩn đoán cho người dùng, cleanup artifact mồ côi và xác minh thứ tự commit vẫn còn mở.
 - Mapping input/output formats và các khác biệt tương thích đã được ghi rõ.
 
 ## Điều kiện nghiệm thu

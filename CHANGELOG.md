@@ -4,6 +4,22 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 
 ## Unreleased
 
+### 2026-12-06 — Phase 2: ghi nhận hành vi recovery hiện tại
+
+#### Documentation
+
+- Ghi rõ quy tắc startup recovery hiện hành trong checklist Phase 2: chỉ khôi phục session khi manifest và tất cả checkpoint được tham chiếu hợp lệ; metadata/checkpoint lỗi làm bỏ qua session đó. Cursor hiện tại khôi phục từ `current_seq`; file path, autosave config và timer không được phục hồi.
+- Giữ checkpoint IPC mới nếu ghi manifest trả lỗi sau bước replace có thể đã xảy ra; nếu manifest chưa replace, artifact chỉ còn là orphan để dọn sau.
+- Liệt kê các việc còn mở: kiểm thử restart/commit, xử lý metadata hỏng có chẩn đoán, và dọn artifact mồ côi an toàn.
+
+### 2026-12-06 — Phase 2: thêm ca restart undo/redo qua MCP
+
+#### Added
+
+- Thêm integration test chạy server trong working directory tạm riêng, thực hiện edit → undo → restart → redo và kiểm tra session, cursor cùng nhánh redo được khôi phục.
+- Sửa `write_checkpoint` để giữ IPC artifact nếu manifest write trả lỗi sau khi replacement có thể đã xảy ra; lỗi trước replacement có thể để lại artifact mồ côi để cleanup sau.
+- Checkpoint unit tests: 4/4 đạt; restart recovery MCP integration: 1/1 đạt. `rustfmt --check` cho hai file Rust trong slice và `git diff --check` đạt.
+
 ### 2026-12-06 — Phase 2: Excel và UTF-16 CSV/TSV export
 
 #### Added

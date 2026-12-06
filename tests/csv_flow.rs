@@ -27,11 +27,16 @@ fn bin_path() -> std::path::PathBuf {
 
 impl Server {
     fn start() -> Self {
+        Self::start_in(None)
+    }
+
+    fn start_in(directory: Option<&std::path::Path>) -> Self {
         let mut child = Command::new(bin_path())
             .args(["--transport", "stdio", "--log-level", "error"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
+            .current_dir(directory.unwrap_or_else(|| std::path::Path::new(".")))
             .spawn()
             .expect("spawn server");
         let stdin = child.stdin.take().expect("stdin");
@@ -118,6 +123,50 @@ fn load_filter_undo_redo_roundtrip() {
 
     let r = s.call("redo", json!({"session_id": sid}));
     assert_eq!(r["rows"], 2, "redo phải về 2 dòng: {r}");
+}
+
+#[test]
+fn restart_recovery_edit_undo_redo() {
+    let dir = tempfile::tempdir().unwrap();
+    let csv = write_csv(dir.path(), "recovery.csv", SAMPLE);
+    let mut server = Server::start_in(Some(dir.path()));
+
+    let load = server.call("load_csv", json!({"file_path": csv.to_string_lossy()}));
+    assert_eq!(load["success"], true, "load={load}");
+    let session_id = load["session_id"].as_str().unwrap().to_string();
+
+    let edit = server.call(
+        "filter_rows",
+        json!({
+            "session_id": session_id,
+            "conditions": [{"column": "salary", "operator": ">", "value": 100}]
+        }),
+    );
+    assert_eq!(edit["success"], true, "edit={edit}");
+    assert_eq!(edit["rows_after"], 3);
+
+    let undo = server.call("undo", json!({"session_id": session_id}));
+    assert_eq!(undo["success"], true, "undo={undo}");
+    assert_eq!(undo["rows"], 4);
+    drop(server);
+
+    let mut recovered = Server::start_in(Some(dir.path()));
+    let info = recovered.call("get_session_info", json!({"session_id": session_id}));
+    assert_eq!(info["success"], true, "recovered session missing: {info}");
+    assert_eq!(
+        info["rows"], 4,
+        "restart must preserve the undo cursor: {info}"
+    );
+
+    let redo = recovered.call("redo", json!({"session_id": session_id}));
+    assert_eq!(
+        redo["success"], true,
+        "redo branch was not recovered: {redo}"
+    );
+    assert_eq!(
+        redo["rows"], 3,
+        "redo must restore the edited revision: {redo}"
+    );
 }
 
 #[test]
