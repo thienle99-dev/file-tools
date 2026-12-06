@@ -23,8 +23,57 @@ pub fn registrations() -> Vec<ToolRegistration> {
             name: "get_server_info".to_string(),
             feature: "csv".to_string(),
         },
-        ToolRegistration { name: "read_text_file".into(), feature: "text".into() },
-        ToolRegistration { name: "write_text_file".into(), feature: "text".into() },
-        ToolRegistration { name: "append_text_file".into(), feature: "text".into() },
+        ToolRegistration {
+            name: "read_text_file".into(),
+            feature: "text".into(),
+        },
+        ToolRegistration {
+            name: "write_text_file".into(),
+            feature: "text".into(),
+        },
+        ToolRegistration {
+            name: "append_text_file".into(),
+            feature: "text".into(),
+        },
+        ToolRegistration {
+            name: "get_markdown_outline".into(),
+            feature: "text".into(),
+        },
+        ToolRegistration {
+            name: "read_markdown_section".into(),
+            feature: "text".into(),
+        },
+        ToolRegistration {
+            name: "check_markdown_links".into(),
+            feature: "text".into(),
+        },
+        ToolRegistration {
+            name: "get_markdown_links".into(),
+            feature: "text".into(),
+        },
+        ToolRegistration {
+            name: "validate_markdown_headings".into(),
+            feature: "text".into(),
+        },
+        ToolRegistration {
+            name: "generate_markdown_toc".into(),
+            feature: "text".into(),
+        },
+        ToolRegistration {
+            name: "validate_markdown_images".into(),
+            feature: "text".into(),
+        },
+        ToolRegistration {
+            name: "extract_markdown_tables".into(),
+            feature: "text".into(),
+        },
+        ToolRegistration {
+            name: "get_markdown_references".into(),
+            feature: "text".into(),
+        },
+        ToolRegistration {
+            name: "replace_markdown_section".into(),
+            feature: "text".into(),
+        },
     ]
 }

@@ -10,10 +10,33 @@ use serde::{Deserialize, Serialize};
 pub struct EmptyParams {}
 
 #[derive(Debug, serde::Deserialize, JsonSchema)]
-pub struct TextPathParams { pub file_path: String }
+pub struct TextPathParams {
+    pub file_path: String,
+}
 
 #[derive(Debug, serde::Deserialize, JsonSchema)]
-pub struct WriteTextParams { pub file_path: String, pub content: String }
+pub struct WriteTextParams {
+    pub file_path: String,
+    pub content: String,
+}
+
+#[derive(Debug, serde::Deserialize, JsonSchema)]
+pub struct MarkdownSectionParams {
+    pub file_path: String,
+    pub heading: String,
+    /// One-based occurrence when the heading title is repeated.
+    #[serde(default)]
+    pub occurrence: Option<usize>,
+}
+
+#[derive(Debug, serde::Deserialize, JsonSchema)]
+pub struct ReplaceMarkdownSectionParams {
+    pub file_path: String,
+    pub heading: String,
+    pub content: String,
+    #[serde(default)]
+    pub occurrence: Option<usize>,
+}
 
 /// `load_csv`.
 #[derive(Debug, Deserialize, JsonSchema)]

@@ -17,7 +17,7 @@ CSV tools written in **Rust + Polars**, exposed over **MCP** (stdio/HTTP). Porte
 ## Features
 
 - **24 CSV tools** for loading, transforming, tracking, and saving CSV sessions.
-- **3 text file tools** for reading, writing, and appending UTF-8 text, including Markdown.
+- **13 text/Markdown tools** for text file I/O, Markdown outlines, sections, tables, and document checks.
 - **History**: snapshot after every operation, undo/redo moves exactly one step.
 - **Auto-save**: off by default; supports after-operation / periodic / hybrid × overwrite / backup / versioned / custom.
 - **Atomic writes**: shared write coordinator — per-target owner, BLAKE3 fingerprint, temp + fsync + replace, external-modification detection.
@@ -33,6 +33,16 @@ Every operation on loaded data uses a `session_id`. `load_csv` and `load_csv_fro
 | `read_text_file` | Đọc file text UTF-8 (bao gồm Markdown). | `file_path` |
 | `write_text_file` | Tạo hoặc ghi đè file text UTF-8. | `file_path`, `content` |
 | `append_text_file` | Nối nguyên văn vào file text; tạo file nếu chưa có. | `file_path`, `content` |
+| `get_markdown_outline` | Liệt kê heading Markdown, cấp và số dòng. | `file_path` |
+| `read_markdown_section` | Đọc nội dung dưới heading đến heading cùng cấp/cấp cao hơn tiếp theo. | `file_path`, `heading`; tùy chọn `occurrence` nếu trùng tiêu đề |
+| `check_markdown_links` | Kiểm tra link inline tương đối trong file hoặc thư mục Markdown. | `file_path` |
+| `get_markdown_links` | Liệt kê link inline cùng file nguồn và số dòng. | `file_path` |
+| `validate_markdown_headings` | Báo heading trùng, nhiều H1 và nhảy cấp kèm số dòng. | `file_path` |
+| `generate_markdown_toc` | Tạo mục lục Markdown từ heading, không sửa file nguồn. | `file_path` |
+| `validate_markdown_images` | Báo ảnh thiếu alt text hoặc đường dẫn ảnh tương đối bị thiếu. | `file_path` |
+| `extract_markdown_tables` | Trích xuất bảng pipe thành headers và rows. | `file_path` |
+| `get_markdown_references` | Liệt kê định nghĩa link tham chiếu và tham chiếu chưa khai báo. | `file_path` |
+| `replace_markdown_section` | Thay phần thân dưới heading, giữ nguyên heading và nội dung khác. | `file_path`, `heading`, `content`; tùy chọn `occurrence` nếu trùng tiêu đề |
 | `load_csv` | Đọc CSV từ file vào session. | `file_path`; tùy chọn `delimiter`, `encoding`, `session_id` |
 | `load_csv_from_content` | Đọc CSV từ chuỗi nội dung. | `content`; tùy chọn `delimiter`, `has_header`, `session_id` |
 | `get_session_info` | Xem kích thước, tên cột và trạng thái undo/redo. | `session_id` |
