@@ -2492,4 +2492,178 @@ mod tests {
         );
         assert_eq!(read(&path, 100).unwrap(), "x = 1;\nx = 1;\n");
     }
+
+    #[test]
+    fn byte_reads_and_content_search_handle_binary_and_multiple_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let nested = dir.path().join("nested");
+        std::fs::create_dir(&nested).unwrap();
+        let binary = dir.path().join("binary.bin");
+        std::fs::write(&binary, [0x00, 0x7f, 0xff, 0x10]).unwrap();
+        let first = dir.path().join("first.rs");
+        let second = nested.join("second.rs");
+        std::fs::write(&first, "fn alpha() {}\nfn beta() {}\n").unwrap();
+        std::fs::write(&second, "fn gamma() {}\n").unwrap();
+
+        let bytes = read_file_bytes(&binary, 1, 2).unwrap();
+        assert_eq!(bytes.hex, "7fff");
+        assert_eq!(bytes.next_offset, Some(3));
+        let matches = find_files_by_content(dir.path(), 100, r"^fn ", true, false, 10).unwrap();
+        assert_eq!(matches.files.len(), 2);
+        assert_eq!(matches.files[0].matching_lines, 2);
+        assert_eq!(matches.skipped_files, 1);
+    }
+
+    #[test]
+    fn batch_reads_and_patches_preflight_all_files_before_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        let one = dir.path().join("one.txt");
+        let two = dir.path().join("two.txt");
+        std::fs::write(&one, "one=1\n").unwrap();
+        std::fs::write(&two, "two=2\n").unwrap();
+        let paths = vec![one.clone(), two.clone()];
+        let read = batch_read_files(&paths, 100).unwrap();
+        assert_eq!(read.len(), 2);
+        assert_eq!(read[1].content, "two=2\n");
+
+        let coordinator = WriteCoordinator::new();
+        let invalid = vec![
+            TextPatch {
+                path: one.clone(),
+                expected_text: "one=1".into(),
+                replacement_text: "one=9".into(),
+            },
+            TextPatch {
+                path: two.clone(),
+                expected_text: "missing".into(),
+                replacement_text: "two=9".into(),
+            },
+        ];
+        assert!(batch_apply_patches(&coordinator, &invalid, 100, false).is_err());
+        assert_eq!(std::fs::read_to_string(&one).unwrap(), "one=1\n");
+
+        let valid = vec![
+            TextPatch {
+                path: one.clone(),
+                expected_text: "one=1".into(),
+                replacement_text: "one=9".into(),
+            },
+            TextPatch {
+                path: two.clone(),
+                expected_text: "two=2".into(),
+                replacement_text: "two=9".into(),
+            },
+        ];
+        let preview = batch_apply_patches(&coordinator, &valid, 100, true).unwrap();
+        assert!(preview.iter().all(|patch| !patch.applied));
+        assert_eq!(std::fs::read_to_string(&one).unwrap(), "one=1\n");
+        let applied = batch_apply_patches(&coordinator, &valid, 100, false).unwrap();
+        assert!(applied.iter().all(|patch| patch.applied));
+        assert_eq!(std::fs::read_to_string(&two).unwrap(), "two=9\n");
+    }
+
+    #[test]
+    fn directory_tree_respects_entry_and_depth_limits() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("a/b")).unwrap();
+        std::fs::write(dir.path().join("a/one.txt"), "1").unwrap();
+        std::fs::write(dir.path().join("a/b/two.txt"), "22").unwrap();
+        let tree = get_directory_tree(dir.path(), 1, 10).unwrap();
+        assert_eq!(tree.entries.len(), 1);
+        assert_eq!(tree.entries[0].kind, "directory");
+        let limited = get_directory_tree(dir.path(), 5, 1).unwrap();
+        assert_eq!(limited.entries.len(), 1);
+        assert!(limited.truncated);
+    }
+
+    #[test]
+    fn zip_archive_preview_create_and_extract_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.txt");
+        let archive = dir.path().join("bundle.zip");
+        let destination = dir.path().join("extracted");
+        std::fs::write(&source, "hello archive\n").unwrap();
+        let coordinator = WriteCoordinator::new();
+        let preview = archive_files(
+            &coordinator,
+            "create",
+            &archive,
+            std::slice::from_ref(&source),
+            None,
+            1024,
+            true,
+            false,
+        )
+        .unwrap();
+        assert!(!preview.applied);
+        assert!(!archive.exists());
+        archive_files(
+            &coordinator,
+            "create",
+            &archive,
+            std::slice::from_ref(&source),
+            None,
+            1024,
+            false,
+            false,
+        )
+        .unwrap();
+        let extract_preview = archive_files(
+            &coordinator,
+            "extract",
+            &archive,
+            &[],
+            Some(&destination),
+            1024,
+            true,
+            false,
+        )
+        .unwrap();
+        assert!(!extract_preview.applied);
+        assert!(!destination.exists());
+        archive_files(
+            &coordinator,
+            "extract",
+            &archive,
+            &[],
+            Some(&destination),
+            1024,
+            false,
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(destination.join("source.txt")).unwrap(),
+            "hello archive\n"
+        );
+    }
+
+    #[test]
+    fn zip_extraction_rejects_path_traversal_before_writing() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let archive_path = dir.path().join("unsafe.zip");
+        let file = std::fs::File::create(&archive_path).unwrap();
+        let mut archive = zip::ZipWriter::new(file);
+        archive
+            .start_file("../escape.txt", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        archive.write_all(b"nope").unwrap();
+        archive.finish().unwrap();
+
+        let destination = dir.path().join("output");
+        let error = archive_files(
+            &WriteCoordinator::new(),
+            "extract",
+            &archive_path,
+            &[],
+            Some(&destination),
+            1024,
+            false,
+            false,
+        )
+        .unwrap_err();
+        assert!(error.starts_with("unsafe_archive_path:"), "{error}");
+        assert!(!dir.path().join("escape.txt").exists());
+    }
 }
