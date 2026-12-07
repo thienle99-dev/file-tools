@@ -136,6 +136,64 @@ pub struct UpdateVisualPropertiesParams {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct VisualFormatTargetParams {
+    pub session_id: String,
+    pub visual: String,
+    pub page: Option<String>,
+    pub dry_run: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SetVisualFormatParams {
+    pub session_id: String,
+    pub visual: String,
+    pub page: Option<String>,
+    /// Compatible legacy `singleVisual` formatting properties.
+    pub format: Value,
+    pub dry_run: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CopyVisualFormatParams {
+    pub session_id: String,
+    pub source_visual: String,
+    pub source_page: Option<String>,
+    pub target_visual: String,
+    pub target_page: Option<String>,
+    pub dry_run: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct VisualFormatBucketParams {
+    pub session_id: String,
+    pub visual: String,
+    pub page: Option<String>,
+    /// Compatible properties for the selected legacy visual formatting bucket.
+    pub properties: Value,
+    pub dry_run: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SetVisualAxesParams {
+    pub session_id: String,
+    pub visual: String,
+    pub page: Option<String>,
+    pub x_axis: Option<Value>,
+    pub y_axis: Option<Value>,
+    pub dry_run: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct BatchFormatVisualsParams {
+    pub session_id: String,
+    pub page: Option<String>,
+    pub visuals: Vec<String>,
+    /// Formatting object deep-merged into each visual's `singleVisual`.
+    pub format: Value,
+    pub dry_run: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct CreateVisualParams {
     pub session_id: String,
     pub page: String,
@@ -1734,6 +1792,143 @@ pub fn update_properties(
         "path": path,
         "updated_keys": properties.as_object().map(|map| map.keys().cloned().collect::<Vec<_>>()).unwrap_or_default(),
     }))
+}
+
+/// Return only the visual's formatting buckets, leaving query and field data out.
+pub fn get_visual_format(doc: &Value, page: Option<&str>, visual: &str) -> Result<Value, String> {
+    let info = get_visual(doc, page, visual)?;
+    let single = &info["config"]["singleVisual"];
+    let mut format = Map::new();
+    for key in ["objects", "vcObjects", "visualStyles"] {
+        if let Some(value) = single.get(key) {
+            format.insert(key.to_string(), value.clone());
+        }
+    }
+    Ok(json!({"page": info["page"], "name": info["name"], "type": info["type"], "format": format}))
+}
+
+pub fn set_visual_format(
+    doc: &mut Value,
+    page: Option<&str>,
+    visual: &str,
+    format: &Value,
+) -> Result<Value, String> {
+    if !format.is_object() {
+        return Err("invalid_visual_format: format must be a JSON object".into());
+    }
+    update_properties(doc, page, visual, format, Some("/singleVisual"))
+}
+
+pub fn reset_visual_format(
+    doc: &mut Value,
+    page: Option<&str>,
+    visual: &str,
+) -> Result<Value, String> {
+    let location = find_visual(doc, page, visual)?;
+    let section = &mut sections_mut(doc)?[location.page_index];
+    let container = &mut section["visualContainers"][location.visual_index];
+    let config = ensure_visual_config(container)?;
+    let single = config
+        .get_mut("singleVisual")
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| "invalid_visual_config: singleVisual must be an object".to_string())?;
+    let removed: Vec<String> = ["objects", "vcObjects", "visualStyles"]
+        .into_iter()
+        .filter(|key| single.remove(*key).is_some())
+        .map(str::to_string)
+        .collect();
+    store_visual_config(container)?;
+    Ok(json!({"page": page_name(section)?, "name": visual, "removed": removed}))
+}
+
+pub fn copy_visual_format(
+    doc: &mut Value,
+    source_page: Option<&str>,
+    source_visual: &str,
+    target_page: Option<&str>,
+    target_visual: &str,
+) -> Result<Value, String> {
+    let source = get_visual(doc, source_page, source_visual)?;
+    let source_format = get_visual_format(doc, source_page, source_visual)?["format"].clone();
+    let target = get_visual(doc, target_page, target_visual)?;
+    if source["type"] != target["type"] {
+        return Err("incompatible_visual_types: formatting can only be copied between visuals of the same type".into());
+    }
+    let location = find_visual(doc, target_page, target_visual)?;
+    let section = &mut sections_mut(doc)?[location.page_index];
+    let container = &mut section["visualContainers"][location.visual_index];
+    let config = ensure_visual_config(container)?;
+    let single = config
+        .get_mut("singleVisual")
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| "invalid_visual_config: singleVisual must be an object".to_string())?;
+    for key in ["objects", "vcObjects", "visualStyles"] {
+        single.remove(key);
+    }
+    if let Some(format) = source_format.as_object() {
+        single.extend(
+            format
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone())),
+        );
+    }
+    store_visual_config(container)?;
+    Ok(json!({"source": source["name"], "target": target["name"], "format": source_format}))
+}
+
+pub fn set_visual_format_bucket(
+    doc: &mut Value,
+    page: Option<&str>,
+    visual: &str,
+    path: &str,
+    properties: &Value,
+) -> Result<Value, String> {
+    update_properties(doc, page, visual, properties, Some(path))
+}
+
+pub fn set_visual_axes(
+    doc: &mut Value,
+    page: Option<&str>,
+    visual: &str,
+    x_axis: Option<&Value>,
+    y_axis: Option<&Value>,
+) -> Result<Value, String> {
+    let mut axes = Map::new();
+    if let Some(value) = x_axis {
+        axes.insert("categoryAxis".into(), value.clone());
+    }
+    if let Some(value) = y_axis {
+        axes.insert("valueAxis".into(), value.clone());
+    }
+    if axes.is_empty() {
+        return Err("invalid_visual_axes: provide x_axis or y_axis".into());
+    }
+    set_visual_format_bucket(
+        doc,
+        page,
+        visual,
+        "/singleVisual/objects",
+        &Value::Object(axes),
+    )
+}
+
+pub fn batch_format_visuals(
+    doc: &mut Value,
+    page: Option<&str>,
+    visuals: &[String],
+    format: &Value,
+) -> Result<Value, String> {
+    if visuals.is_empty() {
+        return Err("invalid_visuals: provide at least one visual".into());
+    }
+    if !format.is_object() {
+        return Err("invalid_visual_format: format must be a JSON object".into());
+    }
+    let mut results = Vec::with_capacity(visuals.len());
+    for visual in visuals {
+        results.push(set_visual_format(doc, page, visual, format)?);
+    }
+    Ok(json!({"count": results.len(), "results": results}))
 }
 
 fn parse_pointer(path: &str) -> Result<Vec<String>, String> {
