@@ -8,7 +8,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use polars::prelude::{ParquetReader, SerReader};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 struct Server {
     child: Child,
@@ -1370,16 +1370,12 @@ fn schema_quality_and_anomaly_validation_work_over_mcp() {
     assert_eq!(schema["success"], true, "schema response={schema}");
     assert_eq!(schema["is_valid"], false);
     let schema_errors = schema["validation_errors"].as_array().unwrap();
-    assert!(
-        schema_errors
-            .iter()
-            .any(|e| e["column"] == "label" && e["rule"] == "pattern")
-    );
-    assert!(
-        schema_errors
-            .iter()
-            .any(|e| e["column"] == "absent" && e["rule"] == "column")
-    );
+    assert!(schema_errors
+        .iter()
+        .any(|e| e["column"] == "label" && e["rule"] == "pattern"));
+    assert!(schema_errors
+        .iter()
+        .any(|e| e["column"] == "absent" && e["rule"] == "column"));
 
     let quality = s.call(
         "check_data_quality",
@@ -1412,12 +1408,10 @@ fn schema_quality_and_anomaly_validation_work_over_mcp() {
     );
     assert_eq!(anomalies["success"], true, "anomalies={anomalies}");
     assert_eq!(anomalies["sensitivity"], 0.95);
-    assert!(
-        anomalies["anomalies"]["summary"]["anomaly_score"]
-            .as_f64()
-            .unwrap()
-            .is_finite()
-    );
+    assert!(anomalies["anomalies"]["summary"]["anomaly_score"]
+        .as_f64()
+        .unwrap()
+        .is_finite());
 }
 
 #[test]
@@ -1433,12 +1427,10 @@ fn analytics_tools_work_over_mcp() {
     assert_eq!(stats["success"], true, "stats={stats}");
     assert_eq!(stats["statistics"]["x"]["count"], 5);
     assert_eq!(stats["statistics"]["x"]["percentiles"]["50"], 3.0);
-    assert!(
-        !stats["columns_analyzed"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("tag"))
-    );
+    assert!(!stats["columns_analyzed"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("tag")));
 
     let column_stats = s.call(
         "get_column_statistics",
@@ -1465,20 +1457,16 @@ fn analytics_tools_work_over_mcp() {
     );
     assert_eq!(counts["success"], true, "counts={counts}");
     assert_eq!(counts["null_count"], 1);
-    assert!(
-        counts["value_counts"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|entry| entry["value"] == "NaN" && entry["is_null"] == false)
-    );
-    assert!(
-        counts["value_counts"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|entry| entry["value"].is_null() && entry["is_null"] == true)
-    );
+    assert!(counts["value_counts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry["value"] == "NaN" && entry["is_null"] == false));
+    assert!(counts["value_counts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry["value"].is_null() && entry["is_null"] == true));
 
     let outliers = s.call(
         "detect_outliers",

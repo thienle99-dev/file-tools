@@ -2,19 +2,18 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use calamine::{Reader, SheetVisible, open_workbook_auto};
+use calamine::{open_workbook_auto, Reader, SheetVisible};
 use polars::prelude::DataFrame;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use tokio::sync::RwLock;
 
 use crate::shared::file_io::write_coordinator::{OwnerId, WriteCoordinator};
 
 use super::io::{range_to_frame, write_xlsx};
 use super::types::{
-    CellFormat, CellMetadata, CellRange, MAX_WORKBOOK_SHEETS, SheetProtection,
-    SheetProtectionState, SheetVisibility, WorkbookSheet, WorkbookSnapshot, find_sheet,
-    find_sheet_mut, select_sheets, sheet_protection_json, sheet_protection_state, used_range,
-    validate_sheet_names,
+    find_sheet, find_sheet_mut, select_sheets, sheet_protection_json, sheet_protection_state,
+    used_range, validate_sheet_names, CellFormat, CellMetadata, CellRange, SheetProtection,
+    SheetProtectionState, SheetVisibility, WorkbookSheet, WorkbookSnapshot, MAX_WORKBOOK_SHEETS,
 };
 
 #[derive(Debug)]

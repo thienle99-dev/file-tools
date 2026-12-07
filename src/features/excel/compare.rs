@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use polars::prelude::DataFrame;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::features::csv::engine::transformations::any_to_json;
 

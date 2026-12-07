@@ -188,6 +188,64 @@ pub struct ArchiveFilesParams {
 }
 
 #[derive(Debug, serde::Deserialize, JsonSchema)]
+pub struct InspectArchiveParams {
+    pub archive_path: String,
+}
+#[derive(Debug, serde::Deserialize, JsonSchema)]
+pub struct ListArchiveEntriesParams {
+    pub archive_path: String,
+}
+#[derive(Debug, serde::Deserialize, JsonSchema)]
+pub struct ExtractArchiveParams {
+    pub archive_path: String,
+    pub destination_directory: String,
+    #[serde(default)]
+    pub dry_run: Option<bool>,
+}
+#[derive(Debug, serde::Deserialize, JsonSchema)]
+pub struct ExtractArchiveEntryParams {
+    pub archive_path: String,
+    pub entry_path: String,
+    pub destination_path: String,
+    #[serde(default)]
+    pub overwrite: Option<bool>,
+}
+#[derive(Debug, serde::Deserialize, JsonSchema)]
+pub struct ReadArchiveEntryParams {
+    pub archive_path: String,
+    pub entry_path: String,
+    #[serde(default)]
+    pub max_bytes: Option<u64>,
+}
+#[derive(Debug, serde::Deserialize, JsonSchema)]
+pub struct ReplaceArchiveEntryParams {
+    pub archive_path: String,
+    pub entry_path: String,
+    pub content: String,
+    /// `utf-8` or `hex`.
+    #[serde(default)]
+    pub encoding: Option<String>,
+    #[serde(default)]
+    pub dry_run: Option<bool>,
+}
+#[derive(Debug, serde::Deserialize, JsonSchema)]
+pub struct PackArchiveParams {
+    pub source_directory: String,
+    pub archive_path: String,
+    #[serde(default)]
+    pub recursive: Option<bool>,
+    #[serde(default)]
+    pub dry_run: Option<bool>,
+    #[serde(default)]
+    pub overwrite: Option<bool>,
+}
+#[derive(Debug, serde::Deserialize, JsonSchema)]
+pub struct CompareArchivesParams {
+    pub left_path: String,
+    pub right_path: String,
+}
+
+#[derive(Debug, serde::Deserialize, JsonSchema)]
 pub struct DirectoryTreeParams {
     pub directory: String,
     #[serde(default)]

@@ -1,7 +1,7 @@
 //! Cell and range operations over workbook sheets.
 
 use polars::prelude::{DataFrame, NamedFrom, Series};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::features::csv::engine::transformations::any_to_json;
 

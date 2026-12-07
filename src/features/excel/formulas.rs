@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use super::cells::{
     column_name, find_sheet_mut, frame_grid, grid_frame, grow_grid, parse_cell, parse_range,
@@ -79,13 +79,11 @@ impl WorkbookManager {
         let area = range.map(parse_range).transpose()?;
         let snapshot = self.get(id).await?;
         let sheets = match sheet_name {
-            Some(name) => vec![
-                snapshot
-                    .sheets
-                    .iter()
-                    .find(|s| s.name.eq_ignore_ascii_case(name))
-                    .ok_or_else(|| format!("sheet_not_found: {name}"))?,
-            ],
+            Some(name) => vec![snapshot
+                .sheets
+                .iter()
+                .find(|s| s.name.eq_ignore_ascii_case(name))
+                .ok_or_else(|| format!("sheet_not_found: {name}"))?],
             None => snapshot.sheets.iter().collect(),
         };
         let formulas=sheets.into_iter().flat_map(|sheet|sheet.cell_metadata.iter().filter_map(move |(&(row,column),meta)|{
@@ -133,13 +131,11 @@ impl WorkbookManager {
         let handle = self.handle(id).await?;
         let mut record = handle.write().await;
         let sheets = if let Some(name) = sheet_name {
-            vec![
-                record
-                    .sheets
-                    .iter()
-                    .position(|s| s.name.eq_ignore_ascii_case(name))
-                    .ok_or_else(|| format!("sheet_not_found: {name}"))?,
-            ]
+            vec![record
+                .sheets
+                .iter()
+                .position(|s| s.name.eq_ignore_ascii_case(name))
+                .ok_or_else(|| format!("sheet_not_found: {name}"))?]
         } else {
             (0..record.sheets.len()).collect()
         };
@@ -275,12 +271,10 @@ fn selected_sheets<'a>(
     name: Option<&str>,
 ) -> Result<Vec<&'a WorkbookSheet>, String> {
     match name {
-        Some(name) => Ok(vec![
-            sheets
-                .iter()
-                .find(|s| s.name.eq_ignore_ascii_case(name))
-                .ok_or_else(|| format!("sheet_not_found: {name}"))?,
-        ]),
+        Some(name) => Ok(vec![sheets
+            .iter()
+            .find(|s| s.name.eq_ignore_ascii_case(name))
+            .ok_or_else(|| format!("sheet_not_found: {name}"))?]),
         None => Ok(sheets.iter().collect()),
     }
 }

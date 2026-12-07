@@ -81,13 +81,11 @@ async fn creates_default_workbook_and_validates_sheet_names() {
     let created = manager.create(Vec::new()).await.unwrap();
     assert_eq!(created.sheets.len(), 1);
     assert_eq!(created.sheets[0].name, "Sheet1");
-    assert!(
-        manager
-            .create(vec!["Data".into(), "data".into()])
-            .await
-            .unwrap_err()
-            .starts_with("duplicate_sheet_name:")
-    );
+    assert!(manager
+        .create(vec!["Data".into(), "data".into()])
+        .await
+        .unwrap_err()
+        .starts_with("duplicate_sheet_name:"));
 }
 
 #[tokio::test]
@@ -124,13 +122,11 @@ async fn manages_worksheet_order_visibility_and_protection() {
     let sheets = manager.list_sheets(&workbook.workbook_id).await.unwrap();
     assert_eq!(sheets["sheets"][0]["name"], "Data Copy");
     assert_eq!(sheets["sheets"][0]["position"], 1);
-    assert!(
-        manager
-            .delete_sheet(&workbook.workbook_id, "missing")
-            .await
-            .unwrap_err()
-            .starts_with("sheet_not_found:")
-    );
+    assert!(manager
+        .delete_sheet(&workbook.workbook_id, "missing")
+        .await
+        .unwrap_err()
+        .starts_with("sheet_not_found:"));
 
     manager
         .set_sheet_visibility(&workbook.workbook_id, "Data", "hidden")
@@ -144,24 +140,20 @@ async fn manages_worksheet_order_visibility_and_protection() {
         .set_sheet_visibility(&workbook.workbook_id, "Notes", "very_hidden")
         .await
         .unwrap();
-    assert!(
-        manager
-            .set_sheet_visibility(&workbook.workbook_id, "Data Copy", "hidden")
-            .await
-            .unwrap_err()
-            .starts_with("last_visible_sheet:")
-    );
+    assert!(manager
+        .set_sheet_visibility(&workbook.workbook_id, "Data Copy", "hidden")
+        .await
+        .unwrap_err()
+        .starts_with("last_visible_sheet:"));
     manager
         .protect_sheet(&workbook.workbook_id, "Data Copy", Some("secret".into()))
         .await
         .unwrap();
-    assert!(
-        manager
-            .unprotect_sheet(&workbook.workbook_id, "Data Copy", Some("wrong".into()),)
-            .await
-            .unwrap_err()
-            .starts_with("incorrect_password:")
-    );
+    assert!(manager
+        .unprotect_sheet(&workbook.workbook_id, "Data Copy", Some("wrong".into()),)
+        .await
+        .unwrap_err()
+        .starts_with("incorrect_password:"));
     assert!(
         manager
             .unprotect_sheet(&workbook.workbook_id, "Data Copy", Some("secret".into()),)

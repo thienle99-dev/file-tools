@@ -1,5 +1,12 @@
 //! UTF-8 text file operations used by Markdown and other text files.
 
+mod archive;
+
+pub use archive::{
+    compare_archives, extract_archive, extract_archive_entry, inspect_archive,
+    list_archive_entries, pack_archive, read_archive_entry, replace_archive_entry,
+};
+
 use std::path::Path;
 
 use crate::shared::file_io::write_coordinator::{OwnerId, WriteCoordinator};

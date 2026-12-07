@@ -117,6 +117,14 @@ CSV operations use a `session_id`; Excel workbook operations use a `workbook_id`
 | `batch_apply_patches` | Preview hoặc áp dụng tối đa 50 patch trên các file khác nhau; mặc định preview. | `patches`; tùy chọn `dry_run` |
 | `get_directory_tree` | Liệt kê cây thư mục có giới hạn độ sâu và số mục; không theo symlink. | `directory`; tùy chọn `max_depth`, `max_entries` |
 | `archive_files` | Preview hoặc tạo/giải nén ZIP có giới hạn dung lượng; từ chối path traversal và symlink. | `operation`, `archive_path`; tùy `source_paths` khi tạo, `destination_directory` khi giải nén; tùy chọn `dry_run`, `overwrite` |
+| `inspect_archive` | Kiểm tra cấu trúc ZIP và nhận diện gói XLSX/DOCX/PPTX/PBIX phổ biến. | `archive_path` |
+| `list_archive_entries` | Liệt kê entry cùng kích thước nén/giải nén và CRC. | `archive_path` |
+| `extract_archive` | Preview hoặc giải nén toàn bộ với kiểm tra path traversal, symlink và giới hạn dung lượng. | `archive_path`, `destination_directory`; tùy chọn `dry_run` |
+| `extract_archive_entry` | Giải nén một entry hợp lệ theo cách atomic. | `archive_path`, `entry_path`, `destination_path`; tùy chọn `overwrite` |
+| `read_archive_entry` | Đọc entry dạng UTF-8 hoặc hex, tối đa 4 MiB. | `archive_path`, `entry_path`; tùy chọn `max_bytes` |
+| `replace_archive_entry` | Preview hoặc thay nội dung một entry rồi đóng gói lại archive. | `archive_path`, `entry_path`, `content`; tùy chọn `encoding` (`utf-8`/`hex`), `dry_run` |
+| `pack_archive` | Preview hoặc đóng gói thư mục, giữ đường dẫn tương đối trong archive. | `source_directory`, `archive_path`; tùy chọn `recursive`, `dry_run`, `overwrite` |
+| `compare_archives` | So sánh entry thêm, xóa hoặc thay đổi dựa trên kích thước và CRC. | `left_path`, `right_path` |
 | `replace_markdown_section` | Thay phần thân dưới heading, giữ nguyên heading và nội dung khác. | `file_path`, `heading`, `content`; tùy chọn `occurrence` nếu trùng tiêu đề |
 | `load_csv` | Đọc CSV từ file vào session. | `file_path`; tùy chọn `delimiter`, `encoding`, `session_id` |
 | `load_csv_from_content` | Đọc CSV từ chuỗi nội dung. | `content`; tùy chọn `delimiter`, `has_header`, `session_id` |

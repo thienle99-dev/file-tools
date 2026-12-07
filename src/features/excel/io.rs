@@ -7,8 +7,8 @@ use polars::prelude::{DataFrame, NamedFrom, Series};
 use crate::shared::file_io::write_coordinator::{OwnerId, WriteCoordinator};
 
 use super::types::{
-    CellFormat, CellRange, SheetProtectionState, SheetVisibility, WorkbookSheet,
-    validate_sheet_names,
+    validate_sheet_names, CellFormat, CellRange, SheetProtectionState, SheetVisibility,
+    WorkbookSheet,
 };
 
 pub(super) fn range_to_frame(range: &calamine::Range<Data>) -> Result<DataFrame, String> {
