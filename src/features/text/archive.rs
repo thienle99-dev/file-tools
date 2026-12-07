@@ -180,6 +180,12 @@ pub fn extract_archive_entry(
     if size > MAX_BYTES {
         return Err(format!("entry_too_large: exceeds {MAX_BYTES} bytes"));
     }
+    if let Some(parent) = destination.parent() {
+        super::validate_extraction_root(parent)?;
+    }
+    if destination.exists() {
+        super::regular_file_metadata(destination)?;
+    }
     if destination.exists() && !overwrite {
         return Err("destination_exists: overwrite must be enabled".into());
     }
@@ -321,6 +327,7 @@ pub fn pack_archive(
         return Err("not_a_directory: expected a source directory".into());
     }
     let root = std::fs::canonicalize(source_directory).map_err(|e| format!("io_error: {e}"))?;
+    let excluded_archive = std::fs::canonicalize(archive_path).ok();
     let mut pending = vec![root.clone()];
     let mut files = Vec::<(PathBuf, String)>::new();
     let mut names = HashSet::new();
@@ -334,7 +341,11 @@ pub fn pack_archive(
             }
             if kind.is_dir() && recursive {
                 pending.push(path);
-            } else if kind.is_file() && path != archive_path {
+            } else if kind.is_file()
+                && excluded_archive
+                    .as_ref()
+                    .is_none_or(|archive| archive != &path)
+            {
                 let relative = path
                     .strip_prefix(&root)
                     .map_err(|e| format!("invalid_archive_path: {e}"))?;
@@ -371,6 +382,9 @@ pub fn pack_archive(
             size_bytes: meta.len(),
             directory: false,
         });
+    }
+    if archive_path.exists() {
+        super::regular_file_metadata(archive_path)?;
     }
     if archive_path.exists() && !overwrite {
         return Err("destination_exists: overwrite must be enabled".into());
