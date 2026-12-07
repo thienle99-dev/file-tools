@@ -136,6 +136,125 @@ pub struct UpdateVisualPropertiesParams {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct CreateVisualParams {
+    pub session_id: String,
+    pub page: String,
+    /// Complete visual-container object copied from a compatible legacy layout.
+    pub template: Value,
+    pub name: Option<String>,
+    pub x: Option<f64>,
+    pub y: Option<f64>,
+    pub dry_run: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct DeleteVisualParams {
+    pub session_id: String,
+    pub visual: String,
+    pub page: Option<String>,
+    pub dry_run: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct DuplicateVisualParams {
+    pub session_id: String,
+    pub visual: String,
+    pub page: Option<String>,
+    pub new_name: Option<String>,
+    pub offset_x: Option<f64>,
+    pub offset_y: Option<f64>,
+    pub dry_run: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CopyVisualToPageParams {
+    pub session_id: String,
+    pub visual: String,
+    pub source_page: Option<String>,
+    pub target_page: String,
+    pub new_name: Option<String>,
+    pub offset_x: Option<f64>,
+    pub offset_y: Option<f64>,
+    pub dry_run: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ChangeVisualTypeParams {
+    pub session_id: String,
+    pub visual: String,
+    pub page: Option<String>,
+    pub visual_type: String,
+    pub dry_run: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SetVisualFieldsParams {
+    pub session_id: String,
+    pub visual: String,
+    pub page: Option<String>,
+    /// Complete `singleVisual.projections` object for the target visual.
+    pub projections: Value,
+    /// Complete semantic query used by the visual. The adapter serializes it
+    /// back into the legacy layout's stringified query field.
+    pub query: Value,
+    pub dry_run: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SetVisualSortParams {
+    pub session_id: String,
+    pub visual: String,
+    pub page: Option<String>,
+    /// Complete `Query.OrderBy` array using the legacy semantic-query shape.
+    pub order_by: Value,
+    pub dry_run: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SetVisualVisibilityParams {
+    pub session_id: String,
+    pub visual: String,
+    pub page: Option<String>,
+    pub visible: bool,
+    pub dry_run: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SetVisualZOrderParams {
+    pub session_id: String,
+    pub visual: String,
+    pub page: Option<String>,
+    pub z: i64,
+    pub dry_run: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct GroupVisualsParams {
+    pub session_id: String,
+    pub page: String,
+    pub visuals: Vec<String>,
+    pub group_id: Option<String>,
+    pub dry_run: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct UngroupVisualsParams {
+    pub session_id: String,
+    pub page: String,
+    pub visuals: Vec<String>,
+    pub dry_run: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct LockVisualsParams {
+    pub session_id: String,
+    pub page: String,
+    pub visuals: Vec<String>,
+    pub locked: bool,
+    pub dry_run: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct GetReportFiltersParams {
     pub session_id: String,
     /// `report` (default), `page`, `visual`, or `all`.
@@ -528,6 +647,7 @@ fn visual_summary(page: &Value, page_index: usize, container: &Value) -> Value {
         "name": config.as_ref().ok().and_then(|c| c.get("name")).cloned().unwrap_or(Value::Null),
         "type": kind,
         "title": title,
+        "visible": !container.get("isHidden").and_then(Value::as_bool).unwrap_or(false),
         "position": visual_position(container),
         "roles": roles,
         "has_filters": filters_of(container).map(|f| f.as_array().is_some_and(|a| !a.is_empty())).unwrap_or(false),
@@ -847,6 +967,7 @@ pub fn get_visual(doc: &Value, page: Option<&str>, visual: &str) -> Result<Value
         "name": name,
         "type": config.pointer("/singleVisual/visualType").cloned().unwrap_or(Value::Null),
         "title": visual_title(&config),
+        "visible": !container.get("isHidden").and_then(Value::as_bool).unwrap_or(false),
         "position": visual_position(container),
         "filters": visual_filters(container)?,
         "projections": config.pointer("/singleVisual/projections").cloned().unwrap_or(json!({})),
@@ -871,6 +992,562 @@ pub fn get_position(doc: &Value, page: Option<&str>, visual: &str) -> Result<Val
         "position": visual_position(container),
         "config_position": config.pointer("/layouts/0/position").cloned().unwrap_or(Value::Null),
     }))
+}
+
+fn visual_name_exists(doc: &Value, name: &str) -> bool {
+    sections(doc).ok().is_some_and(|pages| {
+        pages.iter().any(|page| {
+            page.get("visualContainers")
+                .and_then(Value::as_array)
+                .is_some_and(|items| {
+                    items
+                        .iter()
+                        .any(|item| visual_name(item).as_deref() == Some(name))
+                })
+        })
+    })
+}
+
+fn generated_visual_name(doc: &Value) -> String {
+    loop {
+        let name = format!("{}", uuid::Uuid::new_v4().simple());
+        if !visual_name_exists(doc, &name) {
+            return name;
+        }
+    }
+}
+
+fn set_container_visual_name(container: &mut Value, name: &str) -> Result<(), String> {
+    let config = ensure_visual_config(container)?;
+    config.insert("name".into(), json!(name));
+    store_visual_config(container)
+}
+
+fn page_containers_mut(page: &mut Value) -> Result<&mut Vec<Value>, String> {
+    let containers = page
+        .as_object_mut()
+        .ok_or_else(|| "invalid_page: page must be an object".to_string())?
+        .entry("visualContainers")
+        .or_insert_with(|| json!([]));
+    containers
+        .as_array_mut()
+        .ok_or_else(|| "invalid_visual_containers: expected an array".to_string())
+}
+
+fn normalized_visual_name(
+    doc: &Value,
+    requested: Option<&str>,
+    fallback: &str,
+) -> Result<String, String> {
+    let name = requested.unwrap_or(fallback).trim();
+    if name.is_empty() {
+        return Err("invalid_visual_name: name cannot be empty".into());
+    }
+    if visual_name_exists(doc, name) {
+        return Err(format!("duplicate_visual_name: '{name}' already exists"));
+    }
+    Ok(name.to_string())
+}
+
+/// Add a complete legacy visual-container template to a page. The config must
+/// contain a `singleVisual` object; data/query references are preserved as-is.
+pub fn create_visual(
+    doc: &mut Value,
+    page: &str,
+    template: &Value,
+    name: Option<&str>,
+    x: Option<f64>,
+    y: Option<f64>,
+) -> Result<Value, String> {
+    if !template.is_object() {
+        return Err("invalid_visual_template: expected a visual-container object".into());
+    }
+    let mut container = template.clone();
+    let config = visual_config(&container)?;
+    if !config.get("singleVisual").is_some_and(Value::is_object) {
+        return Err("invalid_visual_template: config.singleVisual must be an object".into());
+    }
+    let page_index = find_page_index(doc, page)?;
+    let fallback = generated_visual_name(doc);
+    let name = normalized_visual_name(doc, name, &fallback)?;
+    set_container_visual_name(&mut container, &name)?;
+    if let Some(x) = x {
+        validate_coordinate(x, "x")?;
+        container["x"] = json!(x);
+    }
+    if let Some(y) = y {
+        validate_coordinate(y, "y")?;
+        container["y"] = json!(y);
+    }
+    if x.is_some() || y.is_some() {
+        let container_x = container.get("x").and_then(Value::as_f64).unwrap_or(0.0);
+        let container_y = container.get("y").and_then(Value::as_f64).unwrap_or(0.0);
+        update_config_position(&mut container, |position| {
+            position["x"] = json!(container_x);
+            position["y"] = json!(container_y);
+        })?;
+    }
+    let config = visual_config(&container)?;
+    let visual_type = config
+        .pointer("/singleVisual/visualType")
+        .cloned()
+        .unwrap_or(Value::Null);
+    let position = visual_position(&container);
+    let target = &mut sections_mut(doc)?[page_index];
+    let containers = page_containers_mut(target)?;
+    if containers.len() >= MAX_VISUALS_PER_PAGE {
+        return Err(format!(
+            "too_many_visuals: page limit is {MAX_VISUALS_PER_PAGE}"
+        ));
+    }
+    let index = containers.len();
+    containers.push(container);
+    Ok(
+        json!({"page": page, "name": name, "type": visual_type, "index": index, "position": position}),
+    )
+}
+
+pub fn delete_visual(doc: &mut Value, page: Option<&str>, visual: &str) -> Result<Value, String> {
+    let location = find_visual(doc, page, visual)?;
+    let target = &mut sections_mut(doc)?[location.page_index];
+    let page_label = page_name(target)?.to_string();
+    let containers = target
+        .get_mut("visualContainers")
+        .and_then(Value::as_array_mut)
+        .ok_or_else(|| "invalid_visual_containers: expected an array".to_string())?;
+    let removed = containers.remove(location.visual_index);
+    let remaining_visuals = containers.len();
+    let config = visual_config(&removed)?;
+    Ok(json!({
+        "page": page_label,
+        "name": config.get("name").cloned().unwrap_or(json!(visual)),
+        "type": config.pointer("/singleVisual/visualType").cloned().unwrap_or(Value::Null),
+        "remaining_visuals": remaining_visuals,
+    }))
+}
+
+fn copy_visual(
+    doc: &mut Value,
+    source_page: Option<&str>,
+    visual: &str,
+    target_page: &str,
+    new_name: Option<&str>,
+    offset_x: f64,
+    offset_y: f64,
+) -> Result<Value, String> {
+    validate_coordinate(offset_x, "offset_x")?;
+    validate_coordinate(offset_y, "offset_y")?;
+    let source = find_visual(doc, source_page, visual)?;
+    let target_index = find_page_index(doc, target_page)?;
+    let resolved_target_page = page_name(&sections(doc)?[target_index])?.to_string();
+    let source_container =
+        sections(doc)?[source.page_index]["visualContainers"][source.visual_index].clone();
+    let source_config = visual_config(&source_container)?;
+    let source_name = source_config
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or(visual);
+    let fallback = format!("{source_name}_copy");
+    let chosen = if let Some(name) = new_name {
+        normalized_visual_name(doc, Some(name), &fallback)?
+    } else if !visual_name_exists(doc, &fallback) {
+        fallback
+    } else {
+        generated_visual_name(doc)
+    };
+    let mut clone = source_container;
+    set_container_visual_name(&mut clone, &chosen)?;
+    let current_x = clone.get("x").and_then(Value::as_f64).unwrap_or(0.0);
+    let current_y = clone.get("y").and_then(Value::as_f64).unwrap_or(0.0);
+    let next_x = current_x + offset_x;
+    let next_y = current_y + offset_y;
+    validate_coordinate(next_x, "x")?;
+    validate_coordinate(next_y, "y")?;
+    clone["x"] = json!(next_x);
+    clone["y"] = json!(next_y);
+    update_config_position(&mut clone, |position| {
+        position["x"] = json!(next_x);
+        position["y"] = json!(next_y);
+    })?;
+    let target = &mut sections_mut(doc)?[target_index];
+    let containers = page_containers_mut(target)?;
+    if containers.len() >= MAX_VISUALS_PER_PAGE {
+        return Err(format!(
+            "too_many_visuals: page limit is {MAX_VISUALS_PER_PAGE}"
+        ));
+    }
+    let index = containers.len();
+    containers.push(clone);
+    Ok(json!({
+        "source_page": page_name(&sections(doc)?[source.page_index])?,
+        "target_page": resolved_target_page,
+        "source_name": source_name,
+        "name": chosen,
+        "index": index,
+        "position": {"x": next_x, "y": next_y},
+    }))
+}
+
+pub fn duplicate_visual(
+    doc: &mut Value,
+    page: Option<&str>,
+    visual: &str,
+    new_name: Option<&str>,
+    offset_x: f64,
+    offset_y: f64,
+) -> Result<Value, String> {
+    let location = find_visual(doc, page, visual)?;
+    let target_page = page_name(&sections(doc)?[location.page_index])?.to_string();
+    copy_visual(
+        doc,
+        page,
+        visual,
+        &target_page,
+        new_name,
+        offset_x,
+        offset_y,
+    )
+}
+
+pub fn copy_visual_to_page(
+    doc: &mut Value,
+    source_page: Option<&str>,
+    visual: &str,
+    target_page: &str,
+    new_name: Option<&str>,
+    offset_x: f64,
+    offset_y: f64,
+) -> Result<Value, String> {
+    copy_visual(
+        doc,
+        source_page,
+        visual,
+        target_page,
+        new_name,
+        offset_x,
+        offset_y,
+    )
+}
+
+pub fn change_visual_type(
+    doc: &mut Value,
+    page: Option<&str>,
+    visual: &str,
+    visual_type: &str,
+) -> Result<Value, String> {
+    let visual_type = visual_type.trim();
+    if visual_type.is_empty() {
+        return Err("invalid_visual_type: type cannot be empty".into());
+    }
+    let location = find_visual(doc, page, visual)?;
+    let section = &mut sections_mut(doc)?[location.page_index];
+    let container = &mut section["visualContainers"][location.visual_index];
+    let previous = visual_config(container)?
+        .pointer("/singleVisual/visualType")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let config = ensure_visual_config(container)?;
+    let single = config
+        .entry("singleVisual")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or_else(|| "invalid_visual_config: singleVisual must be an object".to_string())?;
+    single.insert("visualType".into(), json!(visual_type));
+    store_visual_config(container)?;
+    Ok(
+        json!({"page": page_name(section)?, "name": visual, "previous_type": previous, "visual_type": visual_type}),
+    )
+}
+
+fn query_as_value(container: &Value) -> Result<Value, String> {
+    match container.get("query") {
+        Some(Value::String(text)) => {
+            serde_json::from_str(text).map_err(|error| format!("invalid_visual_query: {error}"))
+        }
+        Some(value @ Value::Object(_)) => Ok(value.clone()),
+        _ => Err("invalid_visual_query: query object is missing".into()),
+    }
+}
+
+fn set_query_value(container: &mut Value, query: &Value) -> Result<(), String> {
+    if !query.is_object() {
+        return Err("invalid_visual_query: expected an object".into());
+    }
+    if container.get("query").is_some_and(Value::is_string) {
+        container["query"] = Value::String(
+            serde_json::to_string(query)
+                .map_err(|error| format!("invalid_visual_query: {error}"))?,
+        );
+    } else {
+        container["query"] = query.clone();
+    }
+    Ok(())
+}
+
+pub fn set_visual_fields(
+    doc: &mut Value,
+    page: Option<&str>,
+    visual: &str,
+    projections: &Value,
+    query: &Value,
+) -> Result<Value, String> {
+    if !projections.is_object() || !query.is_object() {
+        return Err("invalid_visual_fields: projections and query must be objects".into());
+    }
+    let location = find_visual(doc, page, visual)?;
+    let section = &mut sections_mut(doc)?[location.page_index];
+    let container = &mut section["visualContainers"][location.visual_index];
+    let config = ensure_visual_config(container)?;
+    let single = config
+        .entry("singleVisual")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or_else(|| "invalid_visual_config: singleVisual must be an object".to_string())?;
+    single.insert("projections".into(), projections.clone());
+    store_visual_config(container)?;
+    set_query_value(container, query)?;
+    Ok(
+        json!({"page": page_name(section)?, "name": visual, "projections": projections, "query_updated": true}),
+    )
+}
+
+fn find_semantic_query_mut(value: &mut Value) -> Option<&mut Value> {
+    if value.get("Select").is_some() && value.get("From").is_some() {
+        return Some(value);
+    }
+    match value {
+        Value::Object(map) => map.values_mut().find_map(find_semantic_query_mut),
+        Value::Array(items) => items.iter_mut().find_map(find_semantic_query_mut),
+        _ => None,
+    }
+}
+
+pub fn set_visual_sort(
+    doc: &mut Value,
+    page: Option<&str>,
+    visual: &str,
+    order_by: &Value,
+) -> Result<Value, String> {
+    if !order_by.is_array() {
+        return Err("invalid_visual_sort: order_by must be an array".into());
+    }
+    let location = find_visual(doc, page, visual)?;
+    let section = &mut sections_mut(doc)?[location.page_index];
+    let container = &mut section["visualContainers"][location.visual_index];
+    let mut query = query_as_value(container)?;
+    let semantic = find_semantic_query_mut(&mut query).ok_or_else(|| {
+        "unsupported_visual_query: semantic Query object was not found".to_string()
+    })?;
+    semantic["OrderBy"] = order_by.clone();
+    set_query_value(container, &query)?;
+    Ok(json!({"page": page_name(section)?, "name": visual, "order_by": order_by}))
+}
+
+pub fn set_visual_visibility(
+    doc: &mut Value,
+    page: Option<&str>,
+    visual: &str,
+    visible: bool,
+) -> Result<Value, String> {
+    let location = find_visual(doc, page, visual)?;
+    let section = &mut sections_mut(doc)?[location.page_index];
+    let container = &mut section["visualContainers"][location.visual_index];
+    let previous = container
+        .get("isHidden")
+        .and_then(Value::as_bool)
+        .map(|v| !v);
+    container["isHidden"] = json!(!visible);
+    Ok(
+        json!({"page": page_name(section)?, "name": visual, "previous_visible": previous, "visible": visible}),
+    )
+}
+
+pub fn set_visual_z_order(
+    doc: &mut Value,
+    page: Option<&str>,
+    visual: &str,
+    z: i64,
+) -> Result<Value, String> {
+    let location = find_visual(doc, page, visual)?;
+    let section = &mut sections_mut(doc)?[location.page_index];
+    let container = &mut section["visualContainers"][location.visual_index];
+    let previous = container.get("z").cloned().unwrap_or(Value::Null);
+    container["z"] = json!(z);
+    update_config_position(container, |position| position["z"] = json!(z))?;
+    Ok(json!({"page": page_name(section)?, "name": visual, "previous_z": previous, "z": z}))
+}
+
+fn locate_visuals_on_page(
+    doc: &Value,
+    page: &str,
+    visuals: &[String],
+) -> Result<Vec<usize>, String> {
+    if visuals.len() < 2 {
+        return Err("invalid_visual_selection: at least two visuals are required".into());
+    }
+    let page_index = find_page_index(doc, page)?;
+    let mut indexes = Vec::with_capacity(visuals.len());
+    for name in visuals {
+        let location = find_visual(doc, Some(page), name)?;
+        if location.page_index != page_index || indexes.contains(&location.visual_index) {
+            return Err(
+                "invalid_visual_selection: visuals must be unique on the target page".into(),
+            );
+        }
+        indexes.push(location.visual_index);
+    }
+    Ok(indexes)
+}
+
+fn group_id_path(container: &Value) -> Option<bool> {
+    if container.get("groupId").is_some() {
+        return Some(false);
+    }
+    visual_config(container)
+        .ok()
+        .filter(|config| config.get("groupId").is_some())
+        .map(|_| true)
+}
+
+pub fn group_visuals(
+    doc: &mut Value,
+    page: &str,
+    visuals: &[String],
+    group_id: Option<&str>,
+) -> Result<Value, String> {
+    let indexes = locate_visuals_on_page(doc, page, visuals)?;
+    let page_index = find_page_index(doc, page)?;
+    let group_paths: Vec<bool> = indexes
+        .iter()
+        .map(|index| group_id_path(&sections(doc).unwrap()[page_index]["visualContainers"][*index]))
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| {
+            "unsupported_visual_grouping: layout has no existing groupId schema".to_string()
+        })?;
+    if group_paths.iter().any(|path| *path != group_paths[0]) {
+        return Err("unsupported_visual_grouping: groupId storage differs between visuals".into());
+    }
+    let id = group_id
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
+    let containers = sections_mut(doc)?[page_index]["visualContainers"]
+        .as_array_mut()
+        .ok_or_else(|| "invalid_visual_containers: expected an array".to_string())?;
+    for (index, in_config) in indexes.iter().zip(group_paths) {
+        let container = &mut containers[*index];
+        if in_config {
+            let config = ensure_visual_config(container)?;
+            config.insert("groupId".into(), json!(id));
+            store_visual_config(container)?;
+        } else {
+            container["groupId"] = json!(id);
+        }
+    }
+    Ok(json!({"page": page, "group_id": id, "visuals": visuals}))
+}
+
+pub fn ungroup_visuals(doc: &mut Value, page: &str, visuals: &[String]) -> Result<Value, String> {
+    let indexes = locate_visuals_on_page(doc, page, visuals)?;
+    let page_index = find_page_index(doc, page)?;
+    let paths: Vec<bool> = indexes
+        .iter()
+        .map(|index| group_id_path(&sections(doc).unwrap()[page_index]["visualContainers"][*index]))
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| {
+            "unsupported_visual_grouping: layout has no existing groupId schema".to_string()
+        })?;
+    if paths.iter().any(|path| *path != paths[0]) {
+        return Err("unsupported_visual_grouping: groupId storage differs between visuals".into());
+    }
+    let containers = sections(doc)?[page_index]["visualContainers"]
+        .as_array()
+        .unwrap();
+    let current_ids = indexes
+        .iter()
+        .map(|index| {
+            let item = &containers[*index];
+            if paths[0] {
+                visual_config(item)
+                    .ok()?
+                    .get("groupId")?
+                    .as_str()
+                    .map(str::to_string)
+            } else {
+                item.get("groupId")?.as_str().map(str::to_string)
+            }
+        })
+        .collect::<Option<Vec<_>>>();
+    let current_ids = current_ids
+        .ok_or_else(|| "visual_group_not_found: selected visuals are not grouped".to_string())?;
+    if current_ids.iter().any(|id| id != &current_ids[0]) {
+        return Err("visual_group_mismatch: all selected visuals must share one group".into());
+    }
+    let containers = sections_mut(doc)?[page_index]["visualContainers"]
+        .as_array_mut()
+        .unwrap();
+    for (index, in_config) in indexes.iter().zip(paths) {
+        let container = &mut containers[*index];
+        if in_config {
+            let config = ensure_visual_config(container)?;
+            config.remove("groupId");
+            store_visual_config(container)?;
+        } else if let Some(object) = container.as_object_mut() {
+            object.remove("groupId");
+        }
+    }
+    Ok(json!({"page": page, "group_id": current_ids[0], "visuals": visuals, "ungrouped": true}))
+}
+
+fn lock_key(container: &Value) -> Option<(bool, &'static str)> {
+    for key in ["isLocked", "locked", "positionLocked"] {
+        if container.get(key).is_some_and(Value::is_boolean) {
+            return Some((false, key));
+        }
+    }
+    visual_config(container).ok().and_then(|config| {
+        ["isLocked", "locked", "positionLocked"]
+            .into_iter()
+            .find(|key| config.get(*key).is_some_and(Value::is_boolean))
+            .map(|key| (true, key))
+    })
+}
+
+pub fn lock_visuals(
+    doc: &mut Value,
+    page: &str,
+    visuals: &[String],
+    locked: bool,
+) -> Result<Value, String> {
+    let indexes = locate_visuals_on_page(doc, page, visuals)?;
+    let page_index = find_page_index(doc, page)?;
+    let lock_keys: Vec<(bool, &'static str)> = indexes
+        .iter()
+        .map(|index| lock_key(&sections(doc).unwrap()[page_index]["visualContainers"][*index]))
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| {
+            "unsupported_visual_lock: layout does not expose a recognized boolean lock field"
+                .to_string()
+        })?;
+    if lock_keys.iter().any(|key| *key != lock_keys[0]) {
+        return Err("unsupported_visual_lock: lock field differs between visuals".into());
+    }
+    let (in_config, key) = lock_keys[0];
+    let containers = sections_mut(doc)?[page_index]["visualContainers"]
+        .as_array_mut()
+        .ok_or_else(|| "invalid_visual_containers: expected an array".to_string())?;
+    for index in &indexes {
+        let container = &mut containers[*index];
+        if in_config {
+            let config = ensure_visual_config(container)?;
+            config.insert(key.into(), json!(locked));
+            store_visual_config(container)?;
+        } else {
+            container[key] = json!(locked);
+        }
+    }
+    Ok(json!({"page": page, "visuals": visuals, "locked": locked, "field": key}))
 }
 
 pub fn set_position(
@@ -1961,6 +2638,147 @@ mod tests {
         assert!(
             update_properties(&mut doc, None, "visual1", &json!({"x": 1}), Some("/name")).is_err()
         );
+    }
+
+    #[test]
+    fn creates_deletes_duplicates_and_copies_visuals() {
+        let mut doc = layout();
+        let template = sections(&doc).unwrap()[0]["visualContainers"][0].clone();
+
+        let created = create_visual(
+            &mut doc,
+            "Details",
+            &template,
+            Some("details_visual"),
+            Some(12.0),
+            Some(18.0),
+        )
+        .unwrap();
+        assert_eq!(created["name"], "details_visual");
+        assert_eq!(created["position"]["x"], 12.0);
+        assert_eq!(
+            sections(&doc).unwrap()[1]["visualContainers"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+
+        let duplicated = duplicate_visual(
+            &mut doc,
+            Some("Overview"),
+            "visual1",
+            Some("visual1_copy"),
+            15.0,
+            25.0,
+        )
+        .unwrap();
+        assert_eq!(duplicated["name"], "visual1_copy");
+        assert_eq!(duplicated["position"]["x"], 25.0);
+        assert_eq!(duplicated["position"]["y"], 45.0);
+
+        let copied = copy_visual_to_page(
+            &mut doc,
+            Some("Overview"),
+            "visual2",
+            "Details",
+            Some("visual2_details"),
+            5.0,
+            6.0,
+        )
+        .unwrap();
+        assert_eq!(copied["target_page"], "ReportSection2");
+        assert_eq!(copied["name"], "visual2_details");
+
+        let deleted = delete_visual(&mut doc, Some("Overview"), "visual1_copy").unwrap();
+        assert_eq!(deleted["name"], "visual1_copy");
+        assert!(get_visual(&doc, Some("Overview"), "visual1_copy").is_err());
+    }
+
+    #[test]
+    fn changes_visual_type_fields_sort_visibility_and_z_order() {
+        let mut doc = layout();
+        let changed = change_visual_type(&mut doc, None, "visual1", "lineChart").unwrap();
+        assert_eq!(changed["previous_type"], "barChart");
+        assert_eq!(
+            get_visual(&doc, None, "visual1").unwrap()["type"],
+            "lineChart"
+        );
+
+        let projections = json!({"Values": [{"queryRef": "Sum(Sales.Quantity)"}]});
+        let query = json!({"Commands": [{"SemanticQueryDataShapeCommand": {"Query": {
+            "Version": 2,
+            "From": [{"Name": "s", "Entity": "Sales"}],
+            "Select": [{"Name": "Sum(Sales.Quantity)"}]
+        }}}]});
+        set_visual_fields(&mut doc, None, "visual1", &projections, &query).unwrap();
+        let info = get_visual(&doc, None, "visual1").unwrap();
+        assert_eq!(info["projections"], projections);
+        assert_eq!(
+            info["query"]["Commands"][0]["SemanticQueryDataShapeCommand"]["Query"]["Select"][0]
+                ["Name"],
+            "Sum(Sales.Quantity)"
+        );
+
+        let order_by =
+            json!([{"Direction": 1, "Expression": {"Column": {"Property": "Quantity"}}}]);
+        set_visual_sort(&mut doc, None, "visual1", &order_by).unwrap();
+        let sorted = get_visual(&doc, None, "visual1").unwrap();
+        assert_eq!(
+            sorted["query"]["Commands"][0]["SemanticQueryDataShapeCommand"]["Query"]["OrderBy"],
+            order_by
+        );
+
+        set_visual_visibility(&mut doc, None, "visual1", false).unwrap();
+        assert_eq!(get_visual(&doc, None, "visual1").unwrap()["visible"], false);
+        let visual = &sections(&doc).unwrap()[0]["visualContainers"][0];
+        assert_eq!(visual["isHidden"], true);
+
+        set_visual_z_order(&mut doc, None, "visual1", 12).unwrap();
+        let position = get_position(&doc, None, "visual1").unwrap();
+        assert_eq!(position["position"]["z"], 12);
+        assert_eq!(position["config_position"]["z"], 12);
+    }
+
+    #[test]
+    fn groups_and_locks_only_when_layout_schema_has_fields() {
+        let mut doc = layout();
+        let names = vec!["visual1".into(), "visual2".into()];
+        assert!(group_visuals(&mut doc, "Overview", &names, None)
+            .unwrap_err()
+            .starts_with("unsupported_visual_grouping:"));
+        assert!(lock_visuals(&mut doc, "Overview", &names, true)
+            .unwrap_err()
+            .starts_with("unsupported_visual_lock:"));
+
+        for container in sections_mut(&mut doc).unwrap()[0]["visualContainers"]
+            .as_array_mut()
+            .unwrap()
+        {
+            container["groupId"] = Value::Null;
+            container["isLocked"] = json!(false);
+        }
+        let grouped = group_visuals(&mut doc, "Overview", &names, Some("group-1")).unwrap();
+        assert_eq!(grouped["group_id"], "group-1");
+        assert_eq!(
+            sections(&doc).unwrap()[0]["visualContainers"][0]["groupId"],
+            "group-1"
+        );
+        assert_eq!(
+            lock_visuals(&mut doc, "Overview", &names, true).unwrap()["locked"],
+            true
+        );
+        assert_eq!(
+            sections(&doc).unwrap()[0]["visualContainers"][1]["isLocked"],
+            true
+        );
+        assert_eq!(
+            ungroup_visuals(&mut doc, "Overview", &names).unwrap()["ungrouped"],
+            true
+        );
+        assert!(sections(&doc).unwrap()[0]["visualContainers"][0]
+            .get("groupId")
+            .is_none());
     }
 
     #[test]

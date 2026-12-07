@@ -244,6 +244,148 @@ impl CsvServer {
     }
 
     #[tool(
+        description = "Create a visual from a complete compatible legacy visual-container template on a report page. Previews unless dry_run=false."
+    )]
+    async fn create_visual(&self, Parameters(p): Parameters<CreateVisualParams>) -> Json<Value> {
+        archive_result(mutate_report(&self.pbix, &p.session_id, p.dry_run, |doc| {
+            create_visual(doc, &p.page, &p.template, p.name.as_deref(), p.x, p.y)
+        }))
+    }
+
+    #[tool(description = "Delete one visual from a report page. Previews unless dry_run=false.")]
+    async fn delete_visual(&self, Parameters(p): Parameters<DeleteVisualParams>) -> Json<Value> {
+        archive_result(mutate_report(&self.pbix, &p.session_id, p.dry_run, |doc| {
+            delete_visual(doc, p.page.as_deref(), &p.visual)
+        }))
+    }
+
+    #[tool(
+        description = "Duplicate a visual on its current page with a new name and positional offset. Previews unless dry_run=false."
+    )]
+    async fn duplicate_visual(
+        &self,
+        Parameters(p): Parameters<DuplicateVisualParams>,
+    ) -> Json<Value> {
+        archive_result(mutate_report(&self.pbix, &p.session_id, p.dry_run, |doc| {
+            duplicate_visual(
+                doc,
+                p.page.as_deref(),
+                &p.visual,
+                p.new_name.as_deref(),
+                p.offset_x.unwrap_or(20.0),
+                p.offset_y.unwrap_or(20.0),
+            )
+        }))
+    }
+
+    #[tool(
+        description = "Copy a visual to a target page, preserving its fields, filters and formatting while giving it a unique name. Previews unless dry_run=false."
+    )]
+    async fn copy_visual_to_page(
+        &self,
+        Parameters(p): Parameters<CopyVisualToPageParams>,
+    ) -> Json<Value> {
+        archive_result(mutate_report(&self.pbix, &p.session_id, p.dry_run, |doc| {
+            copy_visual_to_page(
+                doc,
+                p.source_page.as_deref(),
+                &p.visual,
+                &p.target_page,
+                p.new_name.as_deref(),
+                p.offset_x.unwrap_or(20.0),
+                p.offset_y.unwrap_or(20.0),
+            )
+        }))
+    }
+
+    #[tool(
+        description = "Change a visual's visualType while preserving its current query and formatting. Previews unless dry_run=false."
+    )]
+    async fn change_visual_type(
+        &self,
+        Parameters(p): Parameters<ChangeVisualTypeParams>,
+    ) -> Json<Value> {
+        archive_result(mutate_report(&self.pbix, &p.session_id, p.dry_run, |doc| {
+            change_visual_type(doc, p.page.as_deref(), &p.visual, &p.visual_type)
+        }))
+    }
+
+    #[tool(
+        description = "Replace a visual's complete projections and semantic query. Provide a compatible query and projections pair. Previews unless dry_run=false."
+    )]
+    async fn set_visual_fields(
+        &self,
+        Parameters(p): Parameters<SetVisualFieldsParams>,
+    ) -> Json<Value> {
+        archive_result(mutate_report(&self.pbix, &p.session_id, p.dry_run, |doc| {
+            set_visual_fields(doc, p.page.as_deref(), &p.visual, &p.projections, &p.query)
+        }))
+    }
+
+    #[tool(
+        description = "Replace a visual's semantic Query.OrderBy array. Previews unless dry_run=false."
+    )]
+    async fn set_visual_sort(&self, Parameters(p): Parameters<SetVisualSortParams>) -> Json<Value> {
+        archive_result(mutate_report(&self.pbix, &p.session_id, p.dry_run, |doc| {
+            set_visual_sort(doc, p.page.as_deref(), &p.visual, &p.order_by)
+        }))
+    }
+
+    #[tool(
+        description = "Set visual visibility using the legacy visual container's isHidden flag. Previews unless dry_run=false."
+    )]
+    async fn set_visual_visibility(
+        &self,
+        Parameters(p): Parameters<SetVisualVisibilityParams>,
+    ) -> Json<Value> {
+        archive_result(mutate_report(&self.pbix, &p.session_id, p.dry_run, |doc| {
+            set_visual_visibility(doc, p.page.as_deref(), &p.visual, p.visible)
+        }))
+    }
+
+    #[tool(
+        description = "Set a visual's z-order in both the container and config layout positions. Previews unless dry_run=false."
+    )]
+    async fn set_visual_z_order(
+        &self,
+        Parameters(p): Parameters<SetVisualZOrderParams>,
+    ) -> Json<Value> {
+        archive_result(mutate_report(&self.pbix, &p.session_id, p.dry_run, |doc| {
+            set_visual_z_order(doc, p.page.as_deref(), &p.visual, p.z)
+        }))
+    }
+
+    #[tool(
+        description = "Group selected visuals when their existing layout schema exposes groupId. Returns unsupported_visual_grouping without mutation otherwise."
+    )]
+    async fn group_visuals(&self, Parameters(p): Parameters<GroupVisualsParams>) -> Json<Value> {
+        archive_result(mutate_report(&self.pbix, &p.session_id, p.dry_run, |doc| {
+            group_visuals(doc, &p.page, &p.visuals, p.group_id.as_deref())
+        }))
+    }
+
+    #[tool(
+        description = "Remove groupId from selected visuals when their existing layout schema exposes it. Previews unless dry_run=false."
+    )]
+    async fn ungroup_visuals(
+        &self,
+        Parameters(p): Parameters<UngroupVisualsParams>,
+    ) -> Json<Value> {
+        archive_result(mutate_report(&self.pbix, &p.session_id, p.dry_run, |doc| {
+            ungroup_visuals(doc, &p.page, &p.visuals)
+        }))
+    }
+
+    #[tool(
+        description = "Lock or unlock selected visuals only when an existing boolean lock field is present in the layout schema. Previews unless dry_run=false."
+    )]
+    async fn lock_visuals(&self, Parameters(p): Parameters<LockVisualsParams>) -> Json<Value> {
+        archive_result(mutate_report(&self.pbix, &p.session_id, p.dry_run, |doc| {
+            lock_visuals(doc, &p.page, &p.visuals, p.locked)
+        }))
+    }
+
+    #[tool(
         description = "Move a visual on its page, updating the container and matching config layout position. Previews unless dry_run=false."
     )]
     async fn set_visual_position(

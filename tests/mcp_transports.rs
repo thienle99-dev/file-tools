@@ -147,6 +147,18 @@ fn tools_list_contains_registered_tools() {
         "get_visual_position",
         "set_visual_position",
         "resize_visual",
+        "create_visual",
+        "delete_visual",
+        "duplicate_visual",
+        "copy_visual_to_page",
+        "change_visual_type",
+        "set_visual_fields",
+        "set_visual_sort",
+        "set_visual_visibility",
+        "set_visual_z_order",
+        "group_visuals",
+        "ungroup_visuals",
+        "lock_visuals",
         "update_visual_title",
         "update_visual_properties",
         "get_report_filters",
@@ -267,6 +279,62 @@ fn report_layout_tools_read_and_update_loaded_pbix_over_stdio() {
     assert_eq!(
         pages[0]["display_name"], "Summary",
         "response={listed_after}"
+    );
+
+    let template = json!({
+        "x": 10, "y": 20, "z": 1, "width": 240, "height": 120,
+        "config": "{\"name\":\"template\",\"layouts\":[{\"position\":{\"x\":10,\"y\":20,\"z\":1,\"width\":240,\"height\":120}}],\"singleVisual\":{\"visualType\":\"card\",\"projections\":{}}}",
+        "query": "{}", "filters": "[]"
+    });
+    let created = server.call(
+        14,
+        "create_visual",
+        json!({
+            "session_id": session_id, "page": "Summary", "template": template,
+            "name": "card_one", "dry_run": false
+        }),
+    );
+    assert_eq!(
+        created["result"]["structuredContent"]["success"], true,
+        "response={created}"
+    );
+
+    let duplicated = server.call(
+        15,
+        "duplicate_visual",
+        json!({
+            "session_id": session_id, "page": "Summary", "visual": "card_one",
+            "new_name": "card_two", "dry_run": false
+        }),
+    );
+    assert_eq!(
+        duplicated["result"]["structuredContent"]["success"], true,
+        "response={duplicated}"
+    );
+
+    let visibility = server.call(
+        16,
+        "set_visual_visibility",
+        json!({
+            "session_id": session_id, "page": "Summary", "visual": "card_two",
+            "visible": false, "dry_run": false
+        }),
+    );
+    assert_eq!(
+        visibility["result"]["structuredContent"]["success"], true,
+        "response={visibility}"
+    );
+
+    let deleted = server.call(
+        17,
+        "delete_visual",
+        json!({
+            "session_id": session_id, "page": "Summary", "visual": "card_two", "dry_run": false
+        }),
+    );
+    assert_eq!(
+        deleted["result"]["structuredContent"]["success"], true,
+        "response={deleted}"
     );
 }
 

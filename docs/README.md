@@ -7,7 +7,7 @@ Prototype CSV Editor bằng Rust + Polars đã chạy end-to-end qua MCP; benchm
 - [Plan tổng thể](csv-rust-migration-plan.md): mục tiêu, tương thích, benchmark, kiến trúc và điều kiện hoàn thành.
 - [Technical stack và packages](technical-stack.md): crate Rust, feature flags, mapping công cụ CSV, toolchain và test/benchmark dependencies.
 - [Cấu trúc project](project-structure.md): tổ chức theo `features/`, trách nhiệm module, hướng phụ thuộc và cách thêm tool/nhóm mới.
-- [Bản đồ tool và performance](visuals/performance-and-tools.html): sơ đồ 170 tool theo feature, chart latency/RSS/startup/multi-session và đối chiếu ngưỡng quyết định (bản PNG: [performance-and-tools.png](visuals/performance-and-tools.png)).
+- [Bản đồ tool và performance](visuals/performance-and-tools.html): sơ đồ 182 tool theo feature, chart latency/RSS/startup/multi-session và đối chiếu ngưỡng quyết định (bản PNG: [performance-and-tools.png](visuals/performance-and-tools.png)).
 - [Changelog](../CHANGELOG.md): các thay đổi đã thực hiện trong project.
 
 ## Artifact Phase 0

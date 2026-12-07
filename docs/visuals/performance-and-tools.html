@@ -334,7 +334,7 @@
 
   <section class="kpis" aria-label="Chỉ số chính">
     <div class="kpi">
-      <div class="value">170</div>
+      <div class="value">182</div>
       <div class="label">tool đang được quảng bá, chia thành 6 nhóm feature</div>
       <span class="tag gray">MCP tools/list</span>
     </div>
@@ -372,8 +372,8 @@
 
     <div class="toolmap">
       <div class="panel donut-card">
-        <svg id="donut" viewBox="0 0 280 280" role="img" aria-label="Phân bố 170 tool theo nhóm"></svg>
-        <div class="donut-caption"><b>170 tool</b> · 6 nhóm · toàn bộ đã đăng ký qua MCP</div>
+        <svg id="donut" viewBox="0 0 280 280" role="img" aria-label="Phân bố 182 tool theo nhóm"></svg>
+        <div class="donut-caption"><b>182 tool</b> · 6 nhóm · toàn bộ đã đăng ký qua MCP</div>
       </div>
       <div class="panel legend-card">
         <div class="legend-title">Phân bố theo feature</div>
@@ -650,11 +650,11 @@ const TOOL_GROUPS = [
     ]
   },
   {
-    id: "report", name: "Report Layout", color: "var(--report)", hex: "#7048e8", count: 20,
+    id: "report", name: "Report Layout", color: "var(--report)", hex: "#7048e8", count: 32,
     desc: "Đọc và chỉnh sửa pages, visuals, fields, filters, themes, bookmarks và dependencies trong legacy Report/Layout.",
     subgroups: [
       { name: "Pages", tools: ["list_report_pages","get_report_page","rename_report_page","reorder_report_pages","duplicate_report_page","delete_report_page"] },
-      { name: "Visuals", tools: ["list_report_visuals","get_visual_info","get_visual_fields","get_visual_position","set_visual_position","resize_visual","update_visual_title","update_visual_properties"] },
+      { name: "Visuals", tools: ["list_report_visuals","get_visual_info","get_visual_fields","get_visual_position","set_visual_position","resize_visual","create_visual","delete_visual","duplicate_visual","copy_visual_to_page","change_visual_type","set_visual_fields","set_visual_sort","set_visual_visibility","set_visual_z_order","group_visuals","ungroup_visuals","lock_visuals","update_visual_title","update_visual_properties"] },
       { name: "Report metadata", tools: ["get_report_filters","update_report_filters","get_report_theme","set_report_theme","list_report_bookmarks","get_report_dependencies"] }
     ]
   }
