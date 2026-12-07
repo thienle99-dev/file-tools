@@ -9,6 +9,9 @@ use file_tools::config::Config;
 use file_tools::features::csv::tools::{CsvServer, ToolMode};
 use file_tools::server::{check_unique, ServerInfo};
 use file_tools::shared::file_io::write_coordinator::WriteCoordinator;
+use rmcp::transport::streamable_http_server::{
+    session::local::LocalSessionManager, StreamableHttpServerConfig, StreamableHttpService,
+};
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum Transport {
@@ -35,7 +38,7 @@ enum CliToolMode {
 #[derive(Debug, Parser)]
 #[command(name = "file-tools", version, about = "MCP server cho thao tác CSV")]
 struct Cli {
-    /// Command: serve (default) or bench.
+    /// Command: serve (default), bench, or catalog.
     #[arg(long, value_enum, default_value = "serve")]
     command: Command,
 
@@ -240,13 +243,70 @@ fn main() -> ExitCode {
                 );
                 return ExitCode::FAILURE;
             }
-            // Streamable HTTP thuộc Phase 3.
-            eprintln!("transport http chưa được triển khai (thuộc Phase 3)");
-            ExitCode::FAILURE
+            let mode = match cli.tool_mode {
+                CliToolMode::Discovery => ToolMode::Discovery,
+                CliToolMode::Full => ToolMode::Full,
+            };
+            let bind_address = format_socket_address(&cli.host, cli.port);
+            let allowed_host = bind_address.clone();
+            let http_config = StreamableHttpServerConfig::default()
+                .with_allowed_hosts([allowed_host])
+                .enforce_origin_validation();
+            let session_manager = Arc::new(LocalSessionManager::default());
+            let service = StreamableHttpService::new(
+                move || {
+                    Ok(CsvServer::new_with_mode(
+                        &config,
+                        Arc::clone(&coordinator),
+                        mode,
+                    ))
+                },
+                session_manager,
+                http_config,
+            );
+            let router = axum::Router::new().nest_service("/mcp", service);
+            let rt = match tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+            {
+                Ok(rt) => rt,
+                Err(e) => {
+                    eprintln!("không tạo được runtime: {e}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            match rt.block_on(async move {
+                let listener = tokio::net::TcpListener::bind(&bind_address).await?;
+                tracing::info!(
+                    endpoint = %format!("http://{bind_address}/mcp"),
+                    "transport Streamable HTTP listening"
+                );
+                axum::serve(listener, router)
+                    .with_graceful_shutdown(shutdown_signal())
+                    .await
+            }) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("HTTP server error: {e}");
+                    ExitCode::FAILURE
+                }
+            }
         }
     }
 }
 
 fn is_loopback(host: &str) -> bool {
     matches!(host, "127.0.0.1" | "::1" | "localhost")
+}
+
+fn format_socket_address(host: &str, port: u16) -> String {
+    if host.contains(':') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    }
+}
+
+async fn shutdown_signal() {
+    let _ = tokio::signal::ctrl_c().await;
 }

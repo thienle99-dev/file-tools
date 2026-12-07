@@ -7,10 +7,218 @@
 //! - stdout carries only protocol data, logs go to stderr.
 
 use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use serde_json::{json, Value};
 use zip::write::SimpleFileOptions;
+
+struct HttpServer {
+    child: std::process::Child,
+    endpoint: String,
+}
+
+impl HttpServer {
+    fn start(mode: &str) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("reserve port");
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let child = Command::new(bin_path())
+            .args([
+                "--transport",
+                "http",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                &port.to_string(),
+                "--tool-mode",
+                mode,
+                "--log-level",
+                "error",
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn HTTP server");
+        Self {
+            child,
+            endpoint: format!("http://127.0.0.1:{port}/mcp"),
+        }
+    }
+}
+
+impl Drop for HttpServer {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+async fn read_mcp_http_message(response: reqwest::Response) -> Value {
+    let content_type = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    if content_type.starts_with("application/json") {
+        return response.json().await.expect("JSON MCP response");
+    }
+    let body = response.text().await.expect("SSE MCP response body");
+    let data = body
+        .lines()
+        .filter_map(|line| line.strip_prefix("data: "))
+        .find(|data| !data.is_empty())
+        .expect("SSE response contains JSON-RPC data");
+    serde_json::from_str(data).expect("valid JSON-RPC SSE message")
+}
+
+async fn initialize_http(client: &reqwest::Client, endpoint: &str) -> (String, Value) {
+    let initialize = json!({
+        "jsonrpc":"2.0",
+        "id":1,
+        "method":"initialize",
+        "params":{
+            "protocolVersion":"2025-11-25",
+            "capabilities":{},
+            "clientInfo":{"name":"http-test","version":"1.0"}
+        }
+    });
+    let response = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            match client
+                .post(endpoint)
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json, text/event-stream")
+                .json(&initialize)
+                .send()
+                .await
+            {
+                Ok(response) if response.status().is_success() => break response,
+                Ok(response) => panic!("initialize failed: {}", response.status()),
+                Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
+            }
+        }
+    })
+    .await
+    .expect("HTTP server starts");
+    let session_id = response
+        .headers()
+        .get("mcp-session-id")
+        .expect("legacy MCP session header")
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let result = read_mcp_http_message(response).await;
+    (session_id, result)
+}
+
+#[tokio::test]
+async fn streamable_http_serves_discovery_and_checks_origin() {
+    let server = HttpServer::start("discovery");
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    let (session_id, initialize_result) = initialize_http(&client, &server.endpoint).await;
+    assert_eq!(
+        initialize_result["result"]["serverInfo"]["name"],
+        "CSV Editor"
+    );
+
+    let session_request = |body: Value| {
+        client
+            .post(&server.endpoint)
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json, text/event-stream")
+            .header("MCP-Protocol-Version", "2025-11-25")
+            .header("Mcp-Session-Id", &session_id)
+            .json(&body)
+    };
+    let notification = session_request(json!({
+        "jsonrpc":"2.0",
+        "method":"notifications/initialized"
+    }))
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(notification.status(), reqwest::StatusCode::ACCEPTED);
+
+    let listed = session_request(json!({
+        "jsonrpc":"2.0",
+        "id":2,
+        "method":"tools/list",
+        "params":{}
+    }))
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(listed.status(), reqwest::StatusCode::OK);
+    let listed = read_mcp_http_message(listed).await;
+    let names = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["search_tools", "get_tool_schema", "execute_tool"]);
+
+    let called = session_request(json!({
+        "jsonrpc":"2.0",
+        "id":3,
+        "method":"tools/call",
+        "params":{"name":"search_tools","arguments":{"query":"load_csv"}}
+    }))
+    .send()
+    .await
+    .unwrap();
+    let called = read_mcp_http_message(called).await;
+    assert_eq!(
+        called["result"]["structuredContent"]["results"][0]["name"],
+        "load_csv"
+    );
+
+    let forbidden_origin = client
+        .post(&server.endpoint)
+        .header("Content-Type", "application/json")
+        .header("Origin", "https://untrusted.example")
+        .json(&json!({"jsonrpc":"2.0","id":4,"method":"tools/list"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(forbidden_origin.status(), reqwest::StatusCode::FORBIDDEN);
+
+    let forbidden_host = client
+        .post(&server.endpoint)
+        .header("Host", "attacker.invalid")
+        .header("Content-Type", "application/json")
+        .json(&json!({"jsonrpc":"2.0","id":6,"method":"tools/list"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(forbidden_host.status(), reqwest::StatusCode::FORBIDDEN);
+
+    let full_server = HttpServer::start("full");
+    let (full_session_id, _) = initialize_http(&client, &full_server.endpoint).await;
+    let full_list = client
+        .post(&full_server.endpoint)
+        .header("Content-Type", "application/json")
+        .header("Accept", "application/json, text/event-stream")
+        .header("MCP-Protocol-Version", "2025-11-25")
+        .header("Mcp-Session-Id", full_session_id)
+        .json(&json!({"jsonrpc":"2.0","id":5,"method":"tools/list","params":{}}))
+        .send()
+        .await
+        .unwrap();
+    let full_tools = read_mcp_http_message(full_list).await["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .to_vec();
+    assert!(full_tools.len() > 200);
+    assert!(full_tools.iter().any(|tool| tool["name"] == "load_csv"));
+}
 
 fn bin_path() -> std::path::PathBuf {
     // target/debug/file-tools, in the same directory as the test binary.

@@ -30,7 +30,16 @@ CSV, Excel, text and structured JSON/XML tools written in **Rust + Polars**, exp
 
 ## MCP tools
 
-By default, `tools/list` exposes only `search_tools`, `get_tool_schema`, and `execute_tool` to reduce the initial schema payload. Search accepts the groups `csv`, `excel`, `pbix`, `report_layout`, `json_xml`, `markdown`, `filesystem`, `archive`, and `server`; its result limit defaults to 5 and is capped at 10. Use `--tool-mode full` to expose the complete legacy catalog for debugging and backward compatibility. HTTP remains an unimplemented stub.
+By default, `tools/list` exposes only `search_tools`, `get_tool_schema`, and `execute_tool` to reduce the initial schema payload. Search accepts the groups `csv`, `excel`, `pbix`, `report_layout`, `json_xml`, `markdown`, `filesystem`, `archive`, and `server`; its result limit defaults to 5 and is capped at 10. Use `--tool-mode full` to expose the complete legacy catalog for debugging and backward compatibility.
+
+### Streamable HTTP
+
+The server supports MCP Streamable HTTP at `/mcp`. It binds to loopback only and rejects requests that include an `Origin` header, preventing browser pages from invoking local file tools. Native MCP clients that omit `Origin` are accepted.
+
+```sh
+file-tools --transport http --host 127.0.0.1 --port 8000
+```
+
 
 ```json
 {"name":"search_tools","arguments":{"query":"read spreadsheet","group":"excel","include_schema":true}}
