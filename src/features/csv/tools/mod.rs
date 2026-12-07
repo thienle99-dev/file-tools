@@ -14,6 +14,7 @@ mod csv_transform;
 mod excel_cells;
 mod excel_workbook;
 mod file_ops;
+mod pbix;
 mod structured;
 mod text_files;
 
@@ -30,6 +31,7 @@ use crate::features::csv::engine::transformations as tf;
 use crate::features::csv::service::{CsvService, ServiceError};
 use crate::features::csv::session::manager::SessionManager;
 use crate::features::excel::WorkbookManager;
+use crate::features::pbix::PbixManager;
 use crate::server::ServerInfo;
 use crate::shared::file_io::write_coordinator::WriteCoordinator;
 
@@ -43,6 +45,7 @@ pub struct CsvServer {
     sessions: Arc<SessionManager>,
     coordinator: Arc<WriteCoordinator>,
     workbooks: Arc<WorkbookManager>,
+    pbix: Arc<PbixManager>,
 }
 
 /// Result of `health_check`.
@@ -223,12 +226,14 @@ impl CsvServer {
             config.max_sessions,
             coordinator.clone(),
         ));
+        let pbix = Arc::new(PbixManager::new(config.max_sessions));
         Self {
             info: ServerInfo::from_config(config),
             service,
             sessions,
             coordinator,
             workbooks,
+            pbix,
         }
     }
 
@@ -294,7 +299,7 @@ impl CsvServer {
             max_sessions: self.info.max_sessions,
             capabilities,
             supported_formats: [
-                "csv", "tsv", "json", "xml", "excel", "parquet", "html", "markdown",
+                "csv", "tsv", "json", "xml", "excel", "parquet", "html", "markdown", "pbix",
             ]
             .iter()
             .map(|s| s.to_string())
@@ -318,6 +323,7 @@ impl CsvServer {
             + Self::tool_router_file_ops()
             + Self::tool_router_archive_ops()
             + Self::tool_router_csv_data()
+            + Self::tool_router_pbix()
             + Self::tool_router_csv_transform()
             + Self::tool_router_csv_history()
             + Self::tool_router_csv_persistence()

@@ -154,7 +154,9 @@ mod tests {
         df!("a" => vals.to_vec()).unwrap()
     }
 
-    #[tokio::test(flavor = "current_thread")]
+    // Match the production runtime and keep the regression meaningful: with one
+    // worker, Tokio must hand off tasks while Polars enters block_in_place.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
     async fn slow_mutation_does_not_block_other_session_on_async_executor() {
         let (service, sessions) = service();
         let service = Arc::new(service);
@@ -207,7 +209,7 @@ mod tests {
         assert_eq!(String::from_utf16(&units).unwrap(), text);
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread")]
     async fn export_csv_supports_utf16_endians_and_bom_contract() {
         let (svc, _) = service();
         let id = svc.sessions().create().await.unwrap();
@@ -328,7 +330,7 @@ mod tests {
             .map_err(|e| ServiceError::Engine(e.to_string()))
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread")]
     async fn load_then_commit_creates_revisions() {
         let (svc, _) = service();
         let id = svc.sessions().create().await.unwrap();
@@ -341,7 +343,7 @@ mod tests {
         assert_eq!(r.rows, 2);
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread")]
     async fn uncertain_manifest_is_reconciled_before_another_mutation() {
         let (svc, sessions) = service();
         let id = sessions.create().await.unwrap();
@@ -403,7 +405,7 @@ mod tests {
         assert_eq!(session.history.len(), 3);
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread")]
     async fn undo_restores_exactly_one_step() {
         let (svc, _) = service();
         let id = svc.sessions().create().await.unwrap();
@@ -421,7 +423,7 @@ mod tests {
         assert_eq!(r.rows, 4, "undo hai bước phải về 4 dòng");
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread")]
     async fn failed_apply_keeps_frame_and_history() {
         let (svc, _) = service();
         let id = svc.sessions().create().await.unwrap();
@@ -439,7 +441,7 @@ mod tests {
         assert_eq!(f.height(), 3, "bảng phải giữ nguyên khi apply lỗi");
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread")]
     async fn save_writes_csv() {
         let (svc, _) = service();
         let id = svc.sessions().create().await.unwrap();
@@ -472,7 +474,7 @@ mod tests {
         assert!(md.contains("x\\|y"), "phải escape pipe: {md}");
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread")]
     async fn export_html_and_markdown_write_files() {
         let (svc, _) = service();
         let id = svc.sessions().create().await.unwrap();

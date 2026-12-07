@@ -327,7 +327,7 @@ mod tests {
         )
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread")]
     async fn creates_and_gets_session() {
         let m = manager(10, 60);
         let id = m.create().await.unwrap();
@@ -336,7 +336,7 @@ mod tests {
         assert!(m.len().await >= 1, "phải có ít nhất 1 session");
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread")]
     async fn unknown_session_is_error() {
         let m = manager(10, 60);
         let err = m.get("khong-ton-tai").await.unwrap_err();
@@ -353,7 +353,7 @@ mod tests {
         assert!(m.get(&a).await.is_err(), "session cũ nhất bị evict");
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread")]
     async fn close_removes_session() {
         let m = manager(10, 60);
         let id = m.create().await.unwrap();
@@ -362,7 +362,7 @@ mod tests {
         assert!(!m.close(&id).await, "close lần hai trả false");
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread")]
     async fn close_all_empties_registry() {
         let m = manager(10, 60);
         m.create().await.unwrap();
@@ -398,7 +398,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread")]
     async fn close_waits_for_running_write_before_releasing() {
         // F-18: close must wait for the running mutation before releasing the
         // owner. Hold mutation_lock to simulate a running write, then close concurrently.

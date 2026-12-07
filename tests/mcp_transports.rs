@@ -202,7 +202,9 @@ fn server_info_returns_structured_content() {
     let structured = &res["result"]["structuredContent"];
     assert_eq!(structured["name"], "CSV Editor", "res={res}");
     assert_eq!(structured["max_file_size_mb"], 1024);
-    assert_eq!(structured["supported_formats"].as_array().unwrap().len(), 7);
+    let supported_formats = structured["supported_formats"].as_array().unwrap();
+    assert_eq!(supported_formats.len(), 9);
+    assert!(supported_formats.iter().any(|format| format == "pbix"));
     assert!(structured["capabilities"]
         .as_array()
         .unwrap()

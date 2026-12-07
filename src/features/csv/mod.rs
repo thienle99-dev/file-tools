@@ -68,13 +68,28 @@ pub fn registrations() -> Vec<ToolRegistration> {
     .into_iter()
     .collect::<std::collections::HashSet<_>>();
 
+    let pbix_names = [
+        "load_pbix",
+        "get_pbix_info",
+        "extract_pbix",
+        "read_pbix_component",
+        "patch_pbix_component",
+        "validate_pbix",
+        "save_pbix",
+        "close_pbix",
+    ]
+    .into_iter()
+    .collect::<std::collections::HashSet<_>>();
+
     crate::features::csv::tools::CsvServer::registered_tool_names()
         .into_iter()
         .filter_map(|name| {
             if workbook_names.contains(&name) {
                 return None;
             }
-            let feature = if structured_names.contains(name.as_str()) {
+            let feature = if pbix_names.contains(name.as_str()) {
+                "pbix"
+            } else if structured_names.contains(name.as_str()) {
                 "structured"
             } else if text_names.contains(name.as_str()) {
                 "text"
