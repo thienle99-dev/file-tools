@@ -4,3 +4,4 @@
 //! Does not depend on Polars, CSV session or MCP.
 
 pub mod file_io;
+pub mod spreadsheet;

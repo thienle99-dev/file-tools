@@ -1238,10 +1238,7 @@ impl<W: std::io::Write> std::io::Write for Utf16CsvWriter<'_, W> {
 /// Write a DataFrame into an XLSX workbook using row-major writes so the
 /// workbook can keep its constant-memory mode enabled.
 fn write_excel(frame: &DataFrame, file: &mut std::fs::File) -> std::io::Result<()> {
-    use polars::prelude::AnyValue;
     use rust_xlsxwriter::Workbook;
-
-    const EXACT_INTEGER_LIMIT: u64 = 9_007_199_254_740_992;
 
     validate_excel_dimensions(frame.height(), frame.width())?;
 
@@ -1259,90 +1256,7 @@ fn write_excel(frame: &DataFrame, file: &mut std::fs::File) -> std::io::Result<(
         for (col_index, column) in frame.columns().iter().enumerate() {
             let excel_col = col_index as u16;
             let value = column.get(row_index).map_err(std::io::Error::other)?;
-            match value {
-                AnyValue::Null => {}
-                AnyValue::Boolean(value) => {
-                    worksheet
-                        .write_boolean(excel_row, excel_col, value)
-                        .map_err(std::io::Error::other)?;
-                }
-                AnyValue::UInt8(value) => {
-                    worksheet
-                        .write_number(excel_row, excel_col, f64::from(value))
-                        .map_err(std::io::Error::other)?;
-                }
-                AnyValue::UInt16(value) => {
-                    worksheet
-                        .write_number(excel_row, excel_col, f64::from(value))
-                        .map_err(std::io::Error::other)?;
-                }
-                AnyValue::UInt32(value) => {
-                    worksheet
-                        .write_number(excel_row, excel_col, f64::from(value))
-                        .map_err(std::io::Error::other)?;
-                }
-                AnyValue::UInt64(value) if value <= EXACT_INTEGER_LIMIT => {
-                    worksheet
-                        .write_number(excel_row, excel_col, value as f64)
-                        .map_err(std::io::Error::other)?;
-                }
-                AnyValue::Int8(value) => {
-                    worksheet
-                        .write_number(excel_row, excel_col, f64::from(value))
-                        .map_err(std::io::Error::other)?;
-                }
-                AnyValue::Int16(value) => {
-                    worksheet
-                        .write_number(excel_row, excel_col, f64::from(value))
-                        .map_err(std::io::Error::other)?;
-                }
-                AnyValue::Int32(value) => {
-                    worksheet
-                        .write_number(excel_row, excel_col, f64::from(value))
-                        .map_err(std::io::Error::other)?;
-                }
-                AnyValue::Int64(value) if value.unsigned_abs() <= EXACT_INTEGER_LIMIT => {
-                    worksheet
-                        .write_number(excel_row, excel_col, value as f64)
-                        .map_err(std::io::Error::other)?;
-                }
-                AnyValue::Float32(value) if value.is_finite() => {
-                    worksheet
-                        .write_number(excel_row, excel_col, f64::from(value))
-                        .map_err(std::io::Error::other)?;
-                }
-                AnyValue::Float64(value) if value.is_finite() => {
-                    worksheet
-                        .write_number(excel_row, excel_col, value)
-                        .map_err(std::io::Error::other)?;
-                }
-                AnyValue::String(value) => {
-                    worksheet
-                        .write_string(excel_row, excel_col, value)
-                        .map_err(std::io::Error::other)?;
-                }
-                AnyValue::StringOwned(value) => {
-                    worksheet
-                        .write_string(excel_row, excel_col, value.as_str())
-                        .map_err(std::io::Error::other)?;
-                }
-                AnyValue::UInt64(value) => {
-                    worksheet
-                        .write_string(excel_row, excel_col, value.to_string())
-                        .map_err(std::io::Error::other)?;
-                }
-                AnyValue::Int64(value) => {
-                    worksheet
-                        .write_string(excel_row, excel_col, value.to_string())
-                        .map_err(std::io::Error::other)?;
-                }
-                AnyValue::Float32(_) | AnyValue::Float64(_) => {}
-                other => {
-                    worksheet
-                        .write_string(excel_row, excel_col, other.str_value().as_ref())
-                        .map_err(std::io::Error::other)?;
-                }
-            };
+            crate::shared::spreadsheet::write_xlsx_cell(worksheet, excel_row, excel_col, value)?;
         }
     }
 
