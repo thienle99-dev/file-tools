@@ -76,6 +76,22 @@ pub fn registrations() -> Vec<ToolRegistration> {
             feature: "text".into(),
         },
         ToolRegistration {
+            name: "list_files".into(),
+            feature: "text".into(),
+        },
+        ToolRegistration {
+            name: "read_file_lines".into(),
+            feature: "text".into(),
+        },
+        ToolRegistration {
+            name: "apply_file_patch".into(),
+            feature: "text".into(),
+        },
+        ToolRegistration {
+            name: "search_files".into(),
+            feature: "text".into(),
+        },
+        ToolRegistration {
             name: "replace_markdown_section".into(),
             feature: "text".into(),
         },

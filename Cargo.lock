@@ -783,6 +783,7 @@ dependencies = [
  "libc",
  "polars",
  "polars-io",
+ "regex",
  "reqwest",
  "rmcp",
  "rust_xlsxwriter",

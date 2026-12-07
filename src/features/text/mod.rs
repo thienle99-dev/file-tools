@@ -16,6 +16,291 @@ pub fn read(path: &Path, max_bytes: u64) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|e| format!("invalid_utf8: {e}"))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct FileEntry {
+    pub path: String,
+    pub size_bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct FileListResult {
+    pub files: Vec<FileEntry>,
+    pub truncated: bool,
+}
+
+pub fn list_files(
+    directory: &Path,
+    recursive: bool,
+    pattern: &str,
+    max_results: usize,
+) -> Result<FileListResult, String> {
+    if max_results == 0 {
+        return Err("invalid_max_results: must be at least 1".into());
+    }
+    if !directory.is_dir() {
+        return Err("not_a_directory: expected a directory path".into());
+    }
+    let max_results = max_results.min(1000);
+    let mut pending = vec![directory.to_path_buf()];
+    let mut files = Vec::new();
+    let mut truncated = false;
+    while let Some(current) = pending.pop() {
+        let mut entries = std::fs::read_dir(current)
+            .map_err(|e| format!("io_error: {e}"))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("io_error: {e}"))?;
+        entries.sort_by_key(|entry| entry.path());
+        for entry in entries {
+            let kind = entry.file_type().map_err(|e| format!("io_error: {e}"))?;
+            let path = entry.path();
+            if kind.is_dir() && recursive {
+                pending.push(path);
+            } else if kind.is_file()
+                && glob_matches(pattern, entry.file_name().to_string_lossy().as_ref())
+            {
+                if files.len() == max_results {
+                    truncated = true;
+                    break;
+                }
+                let metadata = entry.metadata().map_err(|e| format!("io_error: {e}"))?;
+                files.push(FileEntry {
+                    path: path.to_string_lossy().into_owned(),
+                    size_bytes: metadata.len(),
+                });
+            }
+        }
+        if truncated {
+            break;
+        }
+    }
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(FileListResult { files, truncated })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SearchFilesResult {
+    pub matches: Vec<MarkdownSearchMatch>,
+    pub truncated: bool,
+    pub skipped_files: usize,
+}
+
+pub fn search_files(
+    path: &Path,
+    max_file_bytes: u64,
+    pattern: &str,
+    recursive: bool,
+    case_sensitive: bool,
+    max_results: usize,
+) -> Result<SearchFilesResult, String> {
+    if max_results == 0 {
+        return Err("invalid_max_results: must be at least 1".into());
+    }
+    let regex = regex::RegexBuilder::new(pattern)
+        .case_insensitive(!case_sensitive)
+        .build()
+        .map_err(|e| format!("invalid_regex: {e}"))?;
+    let mut files = Vec::new();
+    collect_files(path, recursive, &mut files).map_err(|e| format!("io_error: {e}"))?;
+    files.sort();
+    let max_results = max_results.min(1000);
+    let mut matches = Vec::new();
+    let mut skipped_files = 0;
+    let mut truncated = false;
+    'files: for source in files {
+        let metadata = std::fs::metadata(&source).map_err(|e| format!("io_error: {e}"))?;
+        if metadata.len() > max_file_bytes {
+            skipped_files += 1;
+            continue;
+        }
+        let bytes = std::fs::read(&source).map_err(|e| format!("io_error: {e}"))?;
+        let Ok(content) = String::from_utf8(bytes) else {
+            skipped_files += 1;
+            continue;
+        };
+        for (line_no, line) in content.lines().enumerate() {
+            if regex.is_match(line) {
+                if matches.len() == max_results {
+                    truncated = true;
+                    break 'files;
+                }
+                let mut chars = line.chars();
+                let text: String = chars.by_ref().take(1000).collect();
+                matches.push(MarkdownSearchMatch {
+                    source: source.to_string_lossy().into_owned(),
+                    line: line_no + 1,
+                    text,
+                    line_truncated: chars.next().is_some(),
+                });
+            }
+        }
+    }
+    Ok(SearchFilesResult {
+        matches,
+        truncated,
+        skipped_files,
+    })
+}
+
+fn collect_files(
+    path: &Path,
+    recursive: bool,
+    files: &mut Vec<std::path::PathBuf>,
+) -> std::io::Result<()> {
+    if path.is_file() {
+        files.push(path.to_path_buf());
+    } else if path.is_dir() {
+        let mut entries = std::fs::read_dir(path)?.collect::<Result<Vec<_>, _>>()?;
+        entries.sort_by_key(|entry| entry.path());
+        for entry in entries {
+            let kind = entry.file_type()?;
+            if kind.is_file() {
+                files.push(entry.path());
+            } else if kind.is_dir() && recursive {
+                collect_files(&entry.path(), true, files)?;
+            }
+        }
+    } else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "path not found",
+        ));
+    }
+    Ok(())
+}
+
+fn glob_matches(pattern: &str, value: &str) -> bool {
+    let p = pattern.as_bytes();
+    let v = value.as_bytes();
+    let mut table = vec![vec![false; v.len() + 1]; p.len() + 1];
+    table[0][0] = true;
+    for i in 0..p.len() {
+        for j in 0..=v.len() {
+            if !table[i][j] {
+                continue;
+            }
+            match p[i] {
+                b'*' => {
+                    table[i + 1][j] = true;
+                    if j < v.len() {
+                        table[i][j + 1] = true;
+                    }
+                }
+                b'?' if j < v.len() => table[i + 1][j + 1] = true,
+                c if j < v.len() && c == v[j] => table[i + 1][j + 1] = true,
+                _ => {}
+            }
+        }
+    }
+    table[p.len()][v.len()]
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct FileLine {
+    pub line: usize,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct FileLinesResult {
+    pub lines: Vec<FileLine>,
+    pub next_line: Option<usize>,
+    pub total_lines: usize,
+}
+
+pub fn read_file_lines(
+    path: &Path,
+    max_bytes: u64,
+    start_line: usize,
+    line_count: usize,
+) -> Result<FileLinesResult, String> {
+    if start_line == 0 {
+        return Err("invalid_start_line: must be at least 1".into());
+    }
+    if line_count == 0 || line_count > 10_000 {
+        return Err("invalid_line_count: must be between 1 and 10000".into());
+    }
+    let content = read(path, max_bytes)?;
+    let all: Vec<_> = content.lines().collect();
+    let start = start_line - 1;
+    let end = start.saturating_add(line_count).min(all.len());
+    let lines = all
+        .iter()
+        .enumerate()
+        .skip(start)
+        .take(end.saturating_sub(start))
+        .map(|(i, text)| FileLine {
+            line: i + 1,
+            text: (*text).to_string(),
+        })
+        .collect();
+    Ok(FileLinesResult {
+        lines,
+        next_line: (end < all.len()).then_some(end + 1),
+        total_lines: all.len(),
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct FilePatchResult {
+    pub applied: bool,
+    pub diff: String,
+}
+
+pub fn apply_file_patch(
+    coordinator: &WriteCoordinator,
+    path: &Path,
+    max_bytes: u64,
+    expected_text: &str,
+    replacement_text: &str,
+    dry_run: bool,
+) -> Result<FilePatchResult, String> {
+    use std::io::Write;
+    if expected_text.is_empty() {
+        return Err("empty_expected_text: refusing an unanchored insertion".into());
+    }
+    let owner = OwnerId(format!("text:{}", uuid::Uuid::new_v4()));
+    let key = coordinator
+        .acquire(path, &owner)
+        .map_err(|e| e.to_string())?;
+    let result = (|| {
+        let original = read(&key, max_bytes)?;
+        let mut found = original.match_indices(expected_text);
+        let Some((start, _)) = found.next() else {
+            return Err("expected_text_not_found: file content did not match".into());
+        };
+        if found.next().is_some() {
+            return Err("ambiguous_match: expected_text occurs more than once".into());
+        }
+        let updated = format!(
+            "{}{}{}",
+            &original[..start],
+            replacement_text,
+            &original[start + expected_text.len()..]
+        );
+        if updated.len() as u64 > max_bytes {
+            return Err(format!("file_too_large: vượt trần {max_bytes} byte"));
+        }
+        let diff = format!(
+            "--- a/{}\n+++ b/{}\n-{}\n+{}",
+            key.display(),
+            key.display(),
+            expected_text,
+            replacement_text
+        );
+        if !dry_run {
+            coordinator
+                .write(&key, &owner, false, |f| f.write_all(updated.as_bytes()))
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(FilePatchResult {
+            applied: !dry_run,
+            diff,
+        })
+    })();
+    coordinator.release(&key, &owner);
+    result
+}
+
 pub fn write(coordinator: &WriteCoordinator, path: &Path, content: &str) -> Result<(), String> {
     use std::io::Write;
     let owner = OwnerId(format!("text:{}", uuid::Uuid::new_v4()));
@@ -1135,5 +1420,80 @@ mod tests {
             sensitive.matches[0].source,
             dir.path().join("a.md").to_string_lossy()
         );
+    }
+
+    #[test]
+    fn lists_files_with_glob_and_recursion() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("nested")).unwrap();
+        std::fs::write(dir.path().join("one.rs"), "a").unwrap();
+        std::fs::write(dir.path().join("two.md"), "b").unwrap();
+        std::fs::write(dir.path().join("nested/three.rs"), "ccc").unwrap();
+        let result = list_files(dir.path(), true, "*.rs", 10).unwrap();
+        assert_eq!(result.files.len(), 2);
+        assert!(result.files.iter().any(|file| file.size_bytes == 1));
+        assert!(!result.truncated);
+    }
+
+    #[test]
+    fn reads_requested_line_range_with_pagination() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lines.rs");
+        std::fs::write(&path, "one\ntwo\nthree\nfour\n").unwrap();
+        let result = read_file_lines(&path, 100, 2, 2).unwrap();
+        assert_eq!(
+            result
+                .lines
+                .iter()
+                .map(|l| l.text.as_str())
+                .collect::<Vec<_>>(),
+            ["two", "three"]
+        );
+        assert_eq!(result.next_line, Some(4));
+        assert_eq!(result.total_lines, 4);
+    }
+
+    #[test]
+    fn file_patch_previews_then_applies_unique_expected_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("source.rs");
+        let coordinator = WriteCoordinator::new();
+        write(&coordinator, &path, "let value = 1;\n").unwrap();
+        let preview = apply_file_patch(&coordinator, &path, 100, "= 1", "= 2", true).unwrap();
+        assert!(!preview.applied);
+        assert_eq!(read(&path, 100).unwrap(), "let value = 1;\n");
+        let applied = apply_file_patch(&coordinator, &path, 100, "= 1", "= 2", false).unwrap();
+        assert!(applied.applied);
+        assert_eq!(read(&path, 100).unwrap(), "let value = 2;\n");
+    }
+
+    #[test]
+    fn regex_search_walks_directories_skips_binary_and_caps_matches() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("nested")).unwrap();
+        std::fs::write(dir.path().join("a.rs"), "fn alpha() {}\nfn beta() {}\n").unwrap();
+        std::fs::write(dir.path().join("nested/b.rs"), "fn gamma() {}\n").unwrap();
+        std::fs::write(dir.path().join("binary.bin"), [0xff, 0xfe]).unwrap();
+        let result = search_files(dir.path(), 1000, r"^fn\s+\w+", true, false, 2).unwrap();
+        assert_eq!(result.matches.len(), 2);
+        assert!(result.truncated);
+        assert_eq!(result.skipped_files, 1);
+        assert!(search_files(dir.path(), 1000, "(", true, false, 10)
+            .unwrap_err()
+            .starts_with("invalid_regex:"));
+    }
+
+    #[test]
+    fn patch_rejects_ambiguous_expected_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("duplicate.rs");
+        let coordinator = WriteCoordinator::new();
+        write(&coordinator, &path, "x = 1;\nx = 1;\n").unwrap();
+        assert!(
+            apply_file_patch(&coordinator, &path, 100, "x = 1", "x = 2", false)
+                .unwrap_err()
+                .starts_with("ambiguous_match:")
+        );
+        assert_eq!(read(&path, 100).unwrap(), "x = 1;\nx = 1;\n");
     }
 }

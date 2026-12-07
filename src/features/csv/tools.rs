@@ -492,6 +492,115 @@ impl CsvServer {
     }
 
     #[tool(
+        description = "Search files by regex in a file or directory, recursively by default; skips non-UTF-8 and over-limit files."
+    )]
+    fn search_files(
+        &self,
+        Parameters(p): Parameters<SearchFilesParams>,
+    ) -> Json<serde_json::Value> {
+        match crate::features::text::search_files(
+            std::path::Path::new(&p.path),
+            self.info.max_file_size_bytes,
+            &p.pattern,
+            p.recursive.unwrap_or(true),
+            p.case_sensitive.unwrap_or(false),
+            p.max_results.unwrap_or(200),
+        ) {
+            Ok(result) => Json(serde_json::json!({
+                "success": true,
+                "path": p.path,
+                "matches": result.matches,
+                "truncated": result.truncated,
+                "skipped_files": result.skipped_files,
+            })),
+            Err(e) => Json(serde_json::json!({
+                "success": false,
+                "error": e,
+                "code": e.split(':').next().unwrap_or("io_error"),
+            })),
+        }
+    }
+
+    #[tool(
+        description = "List files in a directory, optionally recursively and filtered by a basename glob (* and ?). Results are capped."
+    )]
+    fn list_files(&self, Parameters(p): Parameters<ListFilesParams>) -> Json<serde_json::Value> {
+        match crate::features::text::list_files(
+            std::path::Path::new(&p.directory),
+            p.recursive.unwrap_or(false),
+            p.pattern.as_deref().unwrap_or("*"),
+            p.max_results.unwrap_or(200),
+        ) {
+            Ok(result) => Json(serde_json::json!({
+                "success": true,
+                "directory": p.directory,
+                "files": result.files,
+                "truncated": result.truncated,
+            })),
+            Err(e) => Json(serde_json::json!({
+                "success": false,
+                "error": e,
+                "code": e.split(':').next().unwrap_or("io_error"),
+            })),
+        }
+    }
+
+    #[tool(description = "Read a bounded range of UTF-8 text lines from a file.")]
+    fn read_file_lines(
+        &self,
+        Parameters(p): Parameters<ReadFileLinesParams>,
+    ) -> Json<serde_json::Value> {
+        match crate::features::text::read_file_lines(
+            std::path::Path::new(&p.file_path),
+            self.info.max_file_size_bytes,
+            p.start_line.unwrap_or(1),
+            p.line_count.unwrap_or(200),
+        ) {
+            Ok(result) => Json(serde_json::json!({
+                "success": true,
+                "file_path": p.file_path,
+                "lines": result.lines,
+                "next_line": result.next_line,
+                "total_lines": result.total_lines,
+            })),
+            Err(e) => Json(serde_json::json!({
+                "success": false,
+                "error": e,
+                "code": e.split(':').next().unwrap_or("io_error"),
+            })),
+        }
+    }
+
+    #[tool(
+        description = "Preview or apply one exact, unique text replacement. dry_run defaults to true; apply uses an atomic write."
+    )]
+    fn apply_file_patch(
+        &self,
+        Parameters(p): Parameters<ApplyFilePatchParams>,
+    ) -> Json<serde_json::Value> {
+        match crate::features::text::apply_file_patch(
+            &self.coordinator,
+            std::path::Path::new(&p.file_path),
+            self.info.max_file_size_bytes,
+            &p.expected_text,
+            &p.replacement_text,
+            p.dry_run.unwrap_or(true),
+        ) {
+            Ok(result) => Json(serde_json::json!({
+                "success": true,
+                "file_path": p.file_path,
+                "applied": result.applied,
+                "diff": result.diff,
+            })),
+            Err(e) => Json(serde_json::json!({
+                "success": false,
+                "error": e,
+                "code": e.split(':').next().unwrap_or("io_error"),
+            })),
+        }
+    }
+
+    #[tool(
         description = "Replace the body under a Markdown heading while preserving the heading and the rest of the file."
     )]
     fn replace_markdown_section(
@@ -1600,6 +1709,10 @@ mod tests {
             "extract_markdown_tables",
             "get_markdown_references",
             "search_markdown",
+            "list_files",
+            "read_file_lines",
+            "apply_file_patch",
+            "search_files",
             "replace_markdown_section",
             "load_csv",
             "load_csv_from_content",

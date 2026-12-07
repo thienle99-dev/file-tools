@@ -17,7 +17,7 @@ CSV tools written in **Rust + Polars**, exposed over **MCP** (stdio/HTTP). Porte
 ## Features
 
 - **24 CSV tools** for loading, transforming, tracking, and saving CSV sessions.
-- **14 text/Markdown tools** for text file I/O, Markdown outlines, sections, search, tables, and document checks.
+- **18 text/Markdown and file-agent tools** for text I/O, navigation, search, patching, tables, and document checks.
 - **History**: snapshot after every operation, undo/redo moves exactly one step.
 - **Auto-save**: off by default; supports after-operation / periodic / hybrid × overwrite / backup / versioned / custom.
 - **Atomic writes**: shared write coordinator — per-target owner, BLAKE3 fingerprint, temp + fsync + replace, external-modification detection.
@@ -43,6 +43,10 @@ Every operation on loaded data uses a `session_id`. `load_csv` and `load_csv_fro
 | `extract_markdown_tables` | Trích xuất bảng pipe thành headers và rows. | `file_path` |
 | `get_markdown_references` | Liệt kê định nghĩa link tham chiếu và tham chiếu chưa khai báo. | `file_path` |
 | `search_markdown` | Tìm chuỗi literal trong file/thư mục Markdown; mặc định không phân biệt hoa thường. | `file_path`, `query`; tùy chọn `case_sensitive`, `max_results` |
+| `list_files` | Liệt kê file trong thư mục, có glob tên file và chế độ đệ quy. | `directory`; tùy chọn `recursive`, `pattern`, `max_results` |
+| `read_file_lines` | Đọc khoảng dòng UTF-8 có giới hạn. | `file_path`; tùy chọn `start_line`, `line_count` |
+| `apply_file_patch` | Preview hoặc áp dụng một thay thế văn bản duy nhất; mặc định chỉ preview. | `file_path`, `expected_text`, `replacement_text`; tùy chọn `dry_run` |
+| `search_files` | Tìm regex trên file hoặc thư mục, đệ quy mặc định; bỏ qua binary và file vượt giới hạn. | `path`, `pattern`; tùy chọn `recursive`, `case_sensitive`, `max_results` |
 | `replace_markdown_section` | Thay phần thân dưới heading, giữ nguyên heading và nội dung khác. | `file_path`, `heading`, `content`; tùy chọn `occurrence` nếu trùng tiêu đề |
 | `load_csv` | Đọc CSV từ file vào session. | `file_path`; tùy chọn `delimiter`, `encoding`, `session_id` |
 | `load_csv_from_content` | Đọc CSV từ chuỗi nội dung. | `content`; tùy chọn `delimiter`, `has_header`, `session_id` |

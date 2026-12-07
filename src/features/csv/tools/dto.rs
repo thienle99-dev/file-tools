@@ -48,6 +48,47 @@ pub struct SearchMarkdownParams {
     pub max_results: Option<usize>,
 }
 
+#[derive(Debug, serde::Deserialize, JsonSchema)]
+pub struct ListFilesParams {
+    pub directory: String,
+    #[serde(default)]
+    pub recursive: Option<bool>,
+    #[serde(default)]
+    pub pattern: Option<String>,
+    #[serde(default)]
+    pub max_results: Option<usize>,
+}
+
+#[derive(Debug, serde::Deserialize, JsonSchema)]
+pub struct SearchFilesParams {
+    pub path: String,
+    pub pattern: String,
+    #[serde(default)]
+    pub recursive: Option<bool>,
+    #[serde(default)]
+    pub case_sensitive: Option<bool>,
+    #[serde(default)]
+    pub max_results: Option<usize>,
+}
+
+#[derive(Debug, serde::Deserialize, JsonSchema)]
+pub struct ReadFileLinesParams {
+    pub file_path: String,
+    #[serde(default)]
+    pub start_line: Option<usize>,
+    #[serde(default)]
+    pub line_count: Option<usize>,
+}
+
+#[derive(Debug, serde::Deserialize, JsonSchema)]
+pub struct ApplyFilePatchParams {
+    pub file_path: String,
+    pub expected_text: String,
+    pub replacement_text: String,
+    #[serde(default)]
+    pub dry_run: Option<bool>,
+}
+
 /// `load_csv`.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct LoadCsvParams {
