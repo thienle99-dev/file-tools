@@ -60,6 +60,10 @@ impl WorkbookManager {
                 column_widths: Default::default(),
                 hidden_rows: Default::default(),
                 hidden_columns: Default::default(),
+                conditional_formats: Vec::new(),
+                freeze_panes: None,
+                page_layout: None,
+                print_area: None,
             })
             .collect();
         self.insert(None, sheets).await
@@ -169,6 +173,38 @@ impl WorkbookManager {
                         .as_ref()
                         .and_then(|font| font.color)
                         .map(|color| color.to_string()),
+                    font_name: style.font.as_ref().and_then(|font| font.name.clone()),
+                    font_size: style.font.as_ref().and_then(|font| font.size),
+                    border: style.borders.as_ref().and_then(|borders| {
+                        [&borders.top, &borders.bottom, &borders.left, &borders.right]
+                            .into_iter()
+                            .find(|border| border.is_visible())
+                            .map(|border| format!("{:?}", border.style).to_ascii_lowercase())
+                    }),
+                    border_color: style.borders.as_ref().and_then(|borders| {
+                        [&borders.top, &borders.bottom, &borders.left, &borders.right]
+                            .into_iter()
+                            .find(|border| border.is_visible())
+                            .and_then(|border| border.color)
+                            .map(|color| color.to_string())
+                    }),
+                    alignment: style.alignment.as_ref().map(|alignment| {
+                        match alignment.horizontal {
+                            calamine::HorizontalAlignment::Left => "left",
+                            calamine::HorizontalAlignment::Center => "center",
+                            calamine::HorizontalAlignment::Right => "right",
+                            _ => match alignment.vertical {
+                                calamine::VerticalAlignment::Top => "top",
+                                calamine::VerticalAlignment::Center => "vertical_center",
+                                _ => "general",
+                            },
+                        }
+                        .to_string()
+                    }),
+                    wrap_text: style
+                        .alignment
+                        .as_ref()
+                        .is_some_and(|alignment| alignment.wrap_text),
                 };
                 cell_metadata
                     .entry((row as usize + 1, column as usize + 1))
@@ -197,6 +233,10 @@ impl WorkbookManager {
                 column_widths: Default::default(),
                 hidden_rows: Default::default(),
                 hidden_columns: Default::default(),
+                conditional_formats: Vec::new(),
+                freeze_panes: None,
+                page_layout: None,
+                print_area: None,
             });
         }
         self.insert(Some(path.to_path_buf()), sheets).await
@@ -447,6 +487,10 @@ impl WorkbookManager {
             column_widths: Default::default(),
             hidden_rows: Default::default(),
             hidden_columns: Default::default(),
+            conditional_formats: Vec::new(),
+            freeze_panes: None,
+            page_layout: None,
+            print_area: None,
         });
         Ok(json!({"workbook_id": workbook_id, "name": sheet_name, "position": record.sheets.len()}))
     }
@@ -528,6 +572,10 @@ impl WorkbookManager {
             column_widths: source.column_widths.clone(),
             hidden_rows: source.hidden_rows.clone(),
             hidden_columns: source.hidden_columns.clone(),
+            conditional_formats: source.conditional_formats.clone(),
+            freeze_panes: source.freeze_panes,
+            page_layout: source.page_layout.clone(),
+            print_area: source.print_area,
         };
         record.sheets.push(copied);
         Ok(

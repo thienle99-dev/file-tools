@@ -172,6 +172,67 @@ pub(super) fn write_xlsx(
                         .set_column_hidden((*column - 1) as u16)
                         .map_err(std::io::Error::other)?;
                 }
+                if let Some(freeze) = sheet.freeze_panes {
+                    worksheet
+                        .set_freeze_panes(freeze.rows as u32, freeze.columns as u16)
+                        .map_err(std::io::Error::other)?;
+                }
+                if let Some(layout) = &sheet.page_layout {
+                    worksheet.set_paper_size(layout.paper_size);
+                    if layout.orientation == "landscape" {
+                        worksheet.set_landscape();
+                    } else {
+                        worksheet.set_portrait();
+                    }
+                    worksheet.set_margins(
+                        layout.margins[0],
+                        layout.margins[1],
+                        layout.margins[2],
+                        layout.margins[3],
+                        -1.0,
+                        -1.0,
+                    );
+                }
+                if let Some(area) = sheet.print_area {
+                    worksheet
+                        .set_print_area(
+                            (area.start_row - 1) as u32,
+                            (area.start_column - 1) as u16,
+                            (area.end_row - 1) as u32,
+                            (area.end_column - 1) as u16,
+                        )
+                        .map_err(std::io::Error::other)?;
+                }
+                for rule in &sheet.conditional_formats {
+                    use rust_xlsxwriter::ConditionalFormatCellRule as Rule;
+                    let conditional = match (rule.operator.as_str(), rule.second_value) {
+                        ("equal", _) => rust_xlsxwriter::ConditionalFormatCell::new()
+                            .set_rule(Rule::EqualTo(rule.value)),
+                        ("not_equal", _) => rust_xlsxwriter::ConditionalFormatCell::new()
+                            .set_rule(Rule::NotEqualTo(rule.value)),
+                        ("greater_than", _) => rust_xlsxwriter::ConditionalFormatCell::new()
+                            .set_rule(Rule::GreaterThan(rule.value)),
+                        ("greater_or_equal", _) => rust_xlsxwriter::ConditionalFormatCell::new()
+                            .set_rule(Rule::GreaterThanOrEqualTo(rule.value)),
+                        ("less_than", _) => rust_xlsxwriter::ConditionalFormatCell::new()
+                            .set_rule(Rule::LessThan(rule.value)),
+                        ("less_or_equal", _) => rust_xlsxwriter::ConditionalFormatCell::new()
+                            .set_rule(Rule::LessThanOrEqualTo(rule.value)),
+                        ("between", Some(second)) => rust_xlsxwriter::ConditionalFormatCell::new()
+                            .set_rule(Rule::Between(rule.value, second)),
+                        _ => continue,
+                    }
+                    .set_format(to_xlsx_format(&rule.format));
+                    worksheet
+                        .add_conditional_format(
+                            (rule.range.start_row - 1) as u32,
+                            (rule.range.start_column - 1) as u16,
+                            (rule.range.end_row - 1) as u32,
+                            (rule.range.end_column - 1) as u16,
+                            &conditional,
+                        )
+                        .map_err(std::io::Error::other)?;
+                }
                 match sheet.visibility {
                     SheetVisibility::Visible => {}
                     SheetVisibility::Hidden => {
@@ -361,6 +422,12 @@ fn to_xlsx_format(format: &CellFormat) -> rust_xlsxwriter::Format {
     if format.italic {
         result = result.set_italic();
     }
+    if let Some(font_name) = &format.font_name {
+        result = result.set_font_name(font_name);
+    }
+    if let Some(font_size) = format.font_size {
+        result = result.set_font_size(font_size);
+    }
     if let Some(number_format) = &format.number_format {
         result = result.set_num_format(number_format);
     }
@@ -370,7 +437,47 @@ fn to_xlsx_format(format: &CellFormat) -> rust_xlsxwriter::Format {
     if let Some(color) = format.font_color.as_deref().and_then(parse_color) {
         result = result.set_font_color(Color::RGB(color));
     }
+    if let Some(border) = format.border.as_deref().and_then(parse_border) {
+        result = result.set_border(border);
+    }
+    if let Some(color) = format.border_color.as_deref().and_then(parse_color) {
+        result = result.set_border_color(Color::RGB(color));
+    }
+    if let Some(align) = format.alignment.as_deref().and_then(parse_alignment) {
+        result = result.set_align(align);
+    }
+    if format.wrap_text {
+        result = result.set_text_wrap();
+    }
     result
+}
+
+fn parse_border(value: &str) -> Option<rust_xlsxwriter::FormatBorder> {
+    use rust_xlsxwriter::FormatBorder as B;
+    Some(match value {
+        "none" => B::None,
+        "thin" => B::Thin,
+        "medium" => B::Medium,
+        "dashed" => B::Dashed,
+        "dotted" => B::Dotted,
+        "thick" => B::Thick,
+        "double" => B::Double,
+        "hair" => B::Hair,
+        _ => return None,
+    })
+}
+fn parse_alignment(value: &str) -> Option<rust_xlsxwriter::FormatAlign> {
+    use rust_xlsxwriter::FormatAlign as A;
+    Some(match value {
+        "general" => A::General,
+        "left" => A::Left,
+        "center" => A::Center,
+        "right" => A::Right,
+        "top" => A::Top,
+        "bottom" => A::Bottom,
+        "vertical_center" => A::VerticalCenter,
+        _ => return None,
+    })
 }
 
 fn parse_color(value: &str) -> Option<u32> {

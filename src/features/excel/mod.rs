@@ -13,7 +13,8 @@ mod tests;
 
 pub use manager::WorkbookManager;
 pub use types::{
-    SheetProtection, SheetProtectionState, SheetVisibility, WorkbookSheet, WorkbookSnapshot,
+    CellFormat, CellFormatPatch, SheetProtection, SheetProtectionState, SheetVisibility,
+    WorkbookSheet, WorkbookSnapshot,
 };
 
 pub fn registrations() -> Vec<ToolRegistration> {
@@ -56,6 +57,14 @@ pub fn registrations() -> Vec<ToolRegistration> {
         "set_column_width",
         "set_row_visibility",
         "set_column_visibility",
+        "format_range",
+        "get_cell_format",
+        "set_number_format",
+        "auto_fit_columns",
+        "set_conditional_formatting",
+        "set_freeze_panes",
+        "set_page_layout",
+        "set_print_area",
     ]
     .into_iter()
     .map(|name| ToolRegistration {

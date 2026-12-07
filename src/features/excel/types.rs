@@ -19,6 +19,10 @@ pub struct WorkbookSheet {
     pub column_widths: BTreeMap<usize, f64>,
     pub hidden_rows: HashSet<usize>,
     pub hidden_columns: HashSet<usize>,
+    pub conditional_formats: Vec<ConditionalFormatRule>,
+    pub freeze_panes: Option<FreezePanes>,
+    pub page_layout: Option<PageLayout>,
+    pub print_area: Option<CellRange>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -34,6 +38,48 @@ pub struct CellFormat {
     pub number_format: Option<String>,
     pub background_color: Option<String>,
     pub font_color: Option<String>,
+    pub font_name: Option<String>,
+    pub font_size: Option<f64>,
+    pub border: Option<String>,
+    pub border_color: Option<String>,
+    pub alignment: Option<String>,
+    pub wrap_text: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct CellFormatPatch {
+    pub bold: Option<bool>,
+    pub italic: Option<bool>,
+    pub font_name: Option<String>,
+    pub font_size: Option<f64>,
+    pub font_color: Option<String>,
+    pub background_color: Option<String>,
+    pub border: Option<String>,
+    pub border_color: Option<String>,
+    pub alignment: Option<String>,
+    pub wrap_text: Option<bool>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ConditionalFormatRule {
+    pub range: CellRange,
+    pub operator: String,
+    pub value: f64,
+    pub second_value: Option<f64>,
+    pub format: CellFormat,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct FreezePanes {
+    pub rows: usize,
+    pub columns: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct PageLayout {
+    pub paper_size: u8,
+    pub orientation: String,
+    pub margins: [f64; 4],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

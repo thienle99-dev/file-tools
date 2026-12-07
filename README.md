@@ -69,6 +69,14 @@ CSV operations use a `session_id`; Excel workbook operations use a `workbook_id`
 | `set_column_width` | Đặt độ rộng cột theo đơn vị Excel (0–255). | `workbook_id`, `sheet_name`, `column`, `width` |
 | `set_row_visibility` | Ẩn hoặc hiện hàng. | `workbook_id`, `sheet_name`, `row`, `hidden` |
 | `set_column_visibility` | Ẩn hoặc hiện cột. | `workbook_id`, `sheet_name`, `column`, `hidden` |
+| `format_range` | Đặt font, màu nền/chữ, viền, căn lề và xuống dòng cho vùng. | `workbook_id`, `sheet_name`, `range`; tùy chọn style fields |
+| `get_cell_format` | Đọc định dạng sidecar của ô. | `workbook_id`, `sheet_name`, `cell` |
+| `set_number_format` | Đặt định dạng số tùy chỉnh như tiền tệ, phần trăm hoặc ngày. | `workbook_id`, `sheet_name`, `range`, `number_format` |
+| `auto_fit_columns` | Ước lượng và đặt độ rộng cột theo nội dung. | `workbook_id`, `sheet_name`; tùy chọn `range` |
+| `set_conditional_formatting` | Thêm quy tắc định dạng điều kiện số lên vùng. | `workbook_id`, `sheet_name`, `range`, `operator`, `value`; tùy chọn `second_value`, màu và bold |
+| `set_freeze_panes` | Cố định số hàng/cột đầu trang. | `workbook_id`, `sheet_name`, `rows`, `columns` |
+| `set_page_layout` | Đặt khổ giấy, hướng trang và lề (inch). | `workbook_id`, `sheet_name`, `paper_size`, `orientation`; tùy chọn margins |
+| `set_print_area` | Đặt vùng in, hoặc xóa vùng in khi `range` là null. | `workbook_id`, `sheet_name`; tùy chọn `range` |
 | `preview_data` | Xem head, tail và trang dữ liệu; có thể chọn cột. | `session_id`; tùy chọn `columns`, `offset`, `limit`, `head_rows`, `tail_rows` |
 | `get_schema` | Xem tên cột, dtype và null quan sát được. | `session_id` |
 | `describe_data` | Thống kê count, null, unique, min/max/mean/median/std và giá trị phổ biến trên tối đa 100.000 dòng đầu. | `session_id`; tùy chọn `max_rows` |

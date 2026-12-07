@@ -6,11 +6,340 @@ use serde_json::{Value, json};
 use crate::features::csv::engine::transformations::any_to_json;
 
 use super::manager::WorkbookManager;
-use super::types::{CellRange, WorkbookSheet};
+use super::types::{
+    CellFormat, CellFormatPatch, CellRange, ConditionalFormatRule, FreezePanes, PageLayout,
+    WorkbookSheet,
+};
 
 const MAX_RANGE_CELLS: usize = 100_000;
 
 impl WorkbookManager {
+    pub async fn format_range(
+        &self,
+        id: &str,
+        sheet_name: &str,
+        range: &str,
+        patch: CellFormatPatch,
+    ) -> Result<Value, String> {
+        let area = parse_range(range)?;
+        check_area(
+            area.start_row,
+            area.start_column,
+            area.end_row - area.start_row + 1,
+            area.end_column - area.start_column + 1,
+        )?;
+        if patch.bold.is_none()
+            && patch.italic.is_none()
+            && patch.font_name.is_none()
+            && patch.font_size.is_none()
+            && patch.font_color.is_none()
+            && patch.background_color.is_none()
+            && patch.border.is_none()
+            && patch.border_color.is_none()
+            && patch.alignment.is_none()
+            && patch.wrap_text.is_none()
+        {
+            return Err("empty_format: provide at least one formatting property".into());
+        }
+        if patch
+            .font_size
+            .is_some_and(|size| !size.is_finite() || !(1.0..=409.0).contains(&size))
+        {
+            return Err("invalid_font_size: must be between 1 and 409".into());
+        }
+        if patch
+            .font_name
+            .as_ref()
+            .is_some_and(|name| name.trim().is_empty() || name.len() > 64)
+        {
+            return Err("invalid_font_name: must contain 1 to 64 characters".into());
+        }
+        for color in [
+            &patch.font_color,
+            &patch.background_color,
+            &patch.border_color,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if !valid_hex_color(color) {
+                return Err(format!("invalid_color: expected #RRGGBB, got {color}"));
+            }
+        }
+        if patch.border.as_deref().is_some_and(|v| {
+            !matches!(
+                v,
+                "none" | "thin" | "medium" | "dashed" | "dotted" | "thick" | "double" | "hair"
+            )
+        }) {
+            return Err("invalid_border: unsupported border style".into());
+        }
+        if patch.alignment.as_deref().is_some_and(|v| {
+            !matches!(
+                v,
+                "general" | "left" | "center" | "right" | "top" | "bottom" | "vertical_center"
+            )
+        }) {
+            return Err("invalid_alignment: unsupported alignment".into());
+        }
+        let handle = self.handle(id).await?;
+        let mut record = handle.write().await;
+        let sheet = find_sheet_mut(&mut record.sheets, sheet_name)?;
+        let mut grid = frame_grid(&sheet.frame);
+        for row in area.start_row..=area.end_row {
+            for column in area.start_column..=area.end_column {
+                grow_grid(&mut grid, row, column);
+                let format = sheet
+                    .cell_metadata
+                    .entry((row, column))
+                    .or_default()
+                    .format
+                    .get_or_insert_with(CellFormat::default);
+                apply_format_patch(format, &patch);
+            }
+        }
+        sheet.frame = grid_frame(grid)?;
+        Ok(
+            json!({"range":range,"cells_formatted":(area.end_row-area.start_row+1)*(area.end_column-area.start_column+1)}),
+        )
+    }
+
+    pub async fn get_cell_format(
+        &self,
+        id: &str,
+        sheet_name: &str,
+        cell: &str,
+    ) -> Result<Value, String> {
+        let (row, column) = parse_cell(cell)?;
+        let handle = self.handle(id).await?;
+        let record = handle.read().await;
+        let sheet = find_sheet(&record.sheets, sheet_name)?;
+        Ok(sheet
+            .cell_metadata
+            .get(&(row, column))
+            .and_then(|meta| meta.format.as_ref())
+            .map(format_json)
+            .unwrap_or(Value::Null))
+    }
+
+    pub async fn set_number_format(
+        &self,
+        id: &str,
+        sheet_name: &str,
+        range: &str,
+        number_format: String,
+    ) -> Result<Value, String> {
+        if number_format.is_empty() || number_format.len() > 256 {
+            return Err("invalid_number_format: must contain 1 to 256 characters".into());
+        }
+        let area = parse_range(range)?;
+        check_area(
+            area.start_row,
+            area.start_column,
+            area.end_row - area.start_row + 1,
+            area.end_column - area.start_column + 1,
+        )?;
+        let handle = self.handle(id).await?;
+        let mut record = handle.write().await;
+        let sheet = find_sheet_mut(&mut record.sheets, sheet_name)?;
+        let mut grid = frame_grid(&sheet.frame);
+        for row in area.start_row..=area.end_row {
+            for column in area.start_column..=area.end_column {
+                grow_grid(&mut grid, row, column);
+                let meta = sheet.cell_metadata.entry((row, column)).or_default();
+                meta.format
+                    .get_or_insert_with(CellFormat::default)
+                    .number_format = Some(number_format.clone());
+            }
+        }
+        sheet.frame = grid_frame(grid)?;
+        Ok(json!({"range":range,"number_format":number_format}))
+    }
+
+    pub async fn auto_fit_columns(
+        &self,
+        id: &str,
+        sheet_name: &str,
+        range: Option<&str>,
+    ) -> Result<Value, String> {
+        let area = range.map(parse_range).transpose()?;
+        let handle = self.handle(id).await?;
+        let mut record = handle.write().await;
+        let sheet = find_sheet_mut(&mut record.sheets, sheet_name)?;
+        let grid = frame_grid(&sheet.frame);
+        let start = area.map_or(1, |r| r.start_column);
+        let end = area.map_or_else(
+            || grid.iter().map(Vec::len).max().unwrap_or(0),
+            |r| r.end_column,
+        );
+        if end == 0 {
+            return Ok(json!({"columns_adjusted":0}));
+        }
+        if end > 16_384 {
+            return Err("excel_dimensions_exceeded: column outside worksheet limits".into());
+        }
+        for column in start..=end {
+            let width = grid
+                .iter()
+                .map(|row| {
+                    row.get(column - 1)
+                        .and_then(Value::as_str)
+                        .map(str::len)
+                        .unwrap_or_else(|| {
+                            row.get(column - 1)
+                                .map(Value::to_string)
+                                .map(|v| v.len())
+                                .unwrap_or(0)
+                        })
+                })
+                .max()
+                .unwrap_or(0);
+            sheet
+                .column_widths
+                .insert(column, (width as f64 + 2.0).clamp(8.0, 80.0));
+        }
+        Ok(json!({"columns_adjusted":end-start+1,"start_column":start,"end_column":end}))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn set_conditional_formatting(
+        &self,
+        id: &str,
+        sheet_name: &str,
+        range: &str,
+        operator: &str,
+        value: f64,
+        second_value: Option<f64>,
+        format: CellFormat,
+    ) -> Result<Value, String> {
+        let area = parse_range(range)?;
+        check_area(
+            area.start_row,
+            area.start_column,
+            area.end_row - area.start_row + 1,
+            area.end_column - area.start_column + 1,
+        )?;
+        if !value.is_finite() || second_value.is_some_and(|v| !v.is_finite()) {
+            return Err("invalid_conditional_value: value must be finite".into());
+        }
+        if !matches!(
+            operator,
+            "equal"
+                | "not_equal"
+                | "greater_than"
+                | "greater_or_equal"
+                | "less_than"
+                | "less_or_equal"
+                | "between"
+        ) {
+            return Err(format!("invalid_conditional_operator: {operator}"));
+        }
+        if (operator == "between") != second_value.is_some() {
+            return Err(
+                "invalid_conditional_value: between requires second_value; other rules forbid it"
+                    .into(),
+            );
+        }
+        for color in [&format.font_color, &format.background_color]
+            .into_iter()
+            .flatten()
+        {
+            if !valid_hex_color(color) {
+                return Err(format!("invalid_color: expected #RRGGBB, got {color}"));
+            }
+        }
+        let handle = self.handle(id).await?;
+        let mut record = handle.write().await;
+        let sheet = find_sheet_mut(&mut record.sheets, sheet_name)?;
+        if sheet.conditional_formats.len() >= 256 {
+            return Err("too_many_conditional_formats: maximum is 256 per sheet".into());
+        }
+        sheet.conditional_formats.push(ConditionalFormatRule {
+            range: area,
+            operator: operator.to_string(),
+            value,
+            second_value,
+            format,
+        });
+        Ok(json!({"range":range,"operator":operator,"value":value,"second_value":second_value}))
+    }
+
+    pub async fn set_freeze_panes(
+        &self,
+        id: &str,
+        sheet_name: &str,
+        rows: usize,
+        columns: usize,
+    ) -> Result<Value, String> {
+        if rows > 1_048_576 || columns > 16_384 {
+            return Err("excel_dimensions_exceeded: freeze pane outside worksheet limits".into());
+        }
+        let handle = self.handle(id).await?;
+        let mut record = handle.write().await;
+        let sheet = find_sheet_mut(&mut record.sheets, sheet_name)?;
+        sheet.freeze_panes = if rows == 0 && columns == 0 {
+            None
+        } else {
+            Some(FreezePanes { rows, columns })
+        };
+        Ok(json!({"frozen_rows":rows,"frozen_columns":columns}))
+    }
+
+    pub async fn set_page_layout(
+        &self,
+        id: &str,
+        sheet_name: &str,
+        paper_size: &str,
+        orientation: &str,
+        margins: [f64; 4],
+    ) -> Result<Value, String> {
+        let paper = match paper_size.to_ascii_lowercase().as_str() {
+            "letter" => 1,
+            "tabloid" => 3,
+            "legal" => 5,
+            "executive" => 7,
+            "a3" => 8,
+            "a4" => 9,
+            "a5" => 11,
+            "b5" => 13,
+            _ => return Err(format!("invalid_paper_size: {paper_size}")),
+        };
+        let orientation = orientation.to_ascii_lowercase();
+        if !matches!(orientation.as_str(), "portrait" | "landscape") {
+            return Err(format!("invalid_orientation: {orientation}"));
+        }
+        if margins
+            .iter()
+            .any(|m| !m.is_finite() || !(0.0..=49.0).contains(m))
+        {
+            return Err("invalid_margins: margins must be between 0 and 49 inches".into());
+        }
+        let handle = self.handle(id).await?;
+        let mut record = handle.write().await;
+        let sheet = find_sheet_mut(&mut record.sheets, sheet_name)?;
+        sheet.page_layout = Some(PageLayout {
+            paper_size: paper,
+            orientation: orientation.clone(),
+            margins,
+        });
+        Ok(
+            json!({"paper_size":paper_size,"orientation":orientation,"margins":{"left":margins[0],"right":margins[1],"top":margins[2],"bottom":margins[3]}}),
+        )
+    }
+
+    pub async fn set_print_area(
+        &self,
+        id: &str,
+        sheet_name: &str,
+        range: Option<&str>,
+    ) -> Result<Value, String> {
+        let area = range.map(parse_range).transpose()?;
+        let handle = self.handle(id).await?;
+        let mut record = handle.write().await;
+        let sheet = find_sheet_mut(&mut record.sheets, sheet_name)?;
+        sheet.print_area = area;
+        Ok(json!({"print_area":range}))
+    }
     pub async fn edit_excel_rows(
         &self,
         id: &str,
@@ -734,6 +1063,69 @@ fn remap_sheet_metadata(
         ranges.push(range);
     }
     sheet.merged_ranges = ranges;
+    sheet.conditional_formats = std::mem::take(&mut sheet.conditional_formats)
+        .into_iter()
+        .filter_map(|mut rule| {
+            if rows_axis {
+                (insert || rule.range.end_row < start || rule.range.start_row >= start + count)
+                    .then(|| {
+                        rule.range.start_row =
+                            shift(rule.range.start_row).unwrap_or(rule.range.start_row);
+                        rule.range.end_row =
+                            shift(rule.range.end_row).unwrap_or(rule.range.end_row);
+                        rule
+                    })
+            } else {
+                (insert
+                    || rule.range.end_column < start
+                    || rule.range.start_column >= start + count)
+                    .then(|| {
+                        rule.range.start_column =
+                            shift(rule.range.start_column).unwrap_or(rule.range.start_column);
+                        rule.range.end_column =
+                            shift(rule.range.end_column).unwrap_or(rule.range.end_column);
+                        rule
+                    })
+            }
+        })
+        .collect();
+    if let Some(mut area) = sheet.print_area {
+        let (first, last) = if rows_axis {
+            (area.start_row, area.end_row)
+        } else {
+            (area.start_column, area.end_column)
+        };
+        if !insert && first < start + count && last >= start {
+            sheet.print_area = None;
+        } else if rows_axis {
+            area.start_row = shift(first).unwrap_or(first);
+            area.end_row = shift(last).unwrap_or(last);
+            sheet.print_area = Some(area);
+        } else {
+            area.start_column = shift(first).unwrap_or(first);
+            area.end_column = shift(last).unwrap_or(last);
+            sheet.print_area = Some(area);
+        }
+    }
+    if let Some(freeze) = sheet.freeze_panes.as_mut() {
+        let frozen = if rows_axis {
+            &mut freeze.rows
+        } else {
+            &mut freeze.columns
+        };
+        if insert {
+            if start <= *frozen {
+                *frozen = frozen.saturating_add(count);
+            }
+        } else {
+            let removed = if start > *frozen {
+                0
+            } else {
+                (*frozen).min(start + count - 1) - start + 1
+            };
+            *frozen = frozen.saturating_sub(removed);
+        }
+    }
     if rows_axis {
         sheet.row_heights = remap_index_map(std::mem::take(&mut sheet.row_heights), &shift);
         sheet.hidden_rows = remap_index_set(std::mem::take(&mut sheet.hidden_rows), &shift);
@@ -774,6 +1166,45 @@ fn find_sheet<'a>(sheets: &'a [WorkbookSheet], name: &str) -> Result<&'a Workboo
         .find(|s| s.name.eq_ignore_ascii_case(name))
         .ok_or_else(|| format!("sheet_not_found: {name}"))
 }
+fn format_json(format: &CellFormat) -> Value {
+    json!({"bold":format.bold,"italic":format.italic,"font_name":format.font_name,"font_size":format.font_size,"font_color":format.font_color,"background_color":format.background_color,"border":format.border,"border_color":format.border_color,"alignment":format.alignment,"wrap_text":format.wrap_text,"number_format":format.number_format})
+}
+fn valid_hex_color(value: &str) -> bool {
+    let hex = value.strip_prefix('#').unwrap_or(value);
+    hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit())
+}
+fn apply_format_patch(format: &mut CellFormat, patch: &CellFormatPatch) {
+    if let Some(v) = patch.bold {
+        format.bold = v;
+    }
+    if let Some(v) = patch.italic {
+        format.italic = v;
+    }
+    if let Some(v) = &patch.font_name {
+        format.font_name = Some(v.clone());
+    }
+    if let Some(v) = patch.font_size {
+        format.font_size = Some(v);
+    }
+    if let Some(v) = &patch.font_color {
+        format.font_color = Some(v.clone());
+    }
+    if let Some(v) = &patch.background_color {
+        format.background_color = Some(v.clone());
+    }
+    if let Some(v) = &patch.border {
+        format.border = Some(v.clone());
+    }
+    if let Some(v) = &patch.border_color {
+        format.border_color = Some(v.clone());
+    }
+    if let Some(v) = &patch.alignment {
+        format.alignment = Some(v.clone());
+    }
+    if let Some(v) = patch.wrap_text {
+        format.wrap_text = v;
+    }
+}
 fn find_sheet_mut<'a>(
     sheets: &'a mut [WorkbookSheet],
     name: &str,
@@ -801,7 +1232,7 @@ fn cell_json(sheet: &WorkbookSheet, row: usize, column: usize) -> Value {
             .unwrap_or(Value::Null)
     };
     let meta = sheet.cell_metadata.get(&(row, column));
-    json!({"cell":format!("{}{}",column_name(column),row),"value":value,"formula":meta.and_then(|m|m.formula.clone()),"format":meta.and_then(|m|m.format.as_ref()).map(|f|json!({"bold":f.bold,"italic":f.italic,"number_format":f.number_format,"background_color":f.background_color,"font_color":f.font_color}))})
+    json!({"cell":format!("{}{}",column_name(column),row),"value":value,"formula":meta.and_then(|m|m.formula.clone()),"format":meta.and_then(|m|m.format.as_ref()).map(format_json)})
 }
 fn frame_grid(frame: &DataFrame) -> Vec<Vec<Value>> {
     let mut rows = Vec::new();

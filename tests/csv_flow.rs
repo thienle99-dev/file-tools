@@ -1796,3 +1796,93 @@ fn row_and_column_tools_work_over_mcp() {
     let loaded = s.call("load_excel", json!({"file_path":path.to_string_lossy()}));
     assert_eq!(loaded["success"], true, "load response={loaded}");
 }
+
+#[test]
+fn formatting_and_layout_tools_work_over_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Server::start();
+    let created = s.call("create_excel", json!({"sheet_names":["Report"]}));
+    let workbook_id = created["workbook"]["workbook_id"].as_str().unwrap();
+    assert_eq!(s.call("write_range",json!({"workbook_id":workbook_id,"sheet_name":"Report","range":"A1:B3","values":[["Item","Rate"],["alpha",0.25],["beta",0.8]]}))["success"],true);
+    assert_eq!(s.call("format_range",json!({"workbook_id":workbook_id,"sheet_name":"Report","range":"A1:B1","bold":true,"font_name":"Arial","font_size":12,"font_color":"#FFFFFF","background_color":"#224466","border":"thin","border_color":"#000000","alignment":"center","wrap_text":true}))["success"],true);
+    let format = s.call(
+        "get_cell_format",
+        json!({"workbook_id":workbook_id,"sheet_name":"Report","cell":"A1"}),
+    );
+    assert_eq!(format["result"]["bold"], true);
+    assert_eq!(s.call("set_number_format",json!({"workbook_id":workbook_id,"sheet_name":"Report","range":"B2:B3","number_format":"0.00%"}))["success"],true);
+    assert_eq!(
+        s.call(
+            "get_cell_format",
+            json!({"workbook_id":workbook_id,"sheet_name":"Report","cell":"B2"})
+        )["result"]["number_format"],
+        "0.00%"
+    );
+    assert_eq!(
+        s.call(
+            "auto_fit_columns",
+            json!({"workbook_id":workbook_id,"sheet_name":"Report"})
+        )["success"],
+        true
+    );
+    assert_eq!(s.call("set_conditional_formatting",json!({"workbook_id":workbook_id,"sheet_name":"Report","range":"B2:B3","operator":"greater_than","value":0.5,"background_color":"#00FF00","bold":true}))["success"],true);
+    assert_eq!(
+        s.call(
+            "set_freeze_panes",
+            json!({"workbook_id":workbook_id,"sheet_name":"Report","rows":1,"columns":1})
+        )["success"],
+        true
+    );
+    assert_eq!(s.call("set_page_layout",json!({"workbook_id":workbook_id,"sheet_name":"Report","paper_size":"a4","orientation":"landscape","left_margin":0.5,"right_margin":0.5,"top_margin":0.6,"bottom_margin":0.6}))["success"],true);
+    assert_eq!(
+        s.call(
+            "set_print_area",
+            json!({"workbook_id":workbook_id,"sheet_name":"Report","range":"A1:B3"})
+        )["success"],
+        true
+    );
+    assert_eq!(
+        s.call(
+            "format_range",
+            json!({"workbook_id":workbook_id,"sheet_name":"Report","range":"D6","bold":true})
+        )["success"],
+        true
+    );
+    let path = dir.path().join("layout.xlsx");
+    assert_eq!(
+        s.call(
+            "save_excel",
+            json!({"workbook_id":workbook_id,"file_path":path.to_string_lossy()})
+        )["success"],
+        true
+    );
+    assert_eq!(
+        s.call("close_excel", json!({"workbook_id":workbook_id}))["closed"],
+        true
+    );
+    let loaded = s.call("load_excel", json!({"file_path":path.to_string_lossy()}));
+    assert_eq!(loaded["success"], true, "load response={loaded}");
+    let loaded_id = loaded["workbook"]["workbook_id"].as_str().unwrap();
+    let loaded_format = s.call(
+        "get_cell_format",
+        json!({"workbook_id":loaded_id,"sheet_name":"Report","cell":"A1"}),
+    )["result"]
+        .clone();
+    assert_eq!(loaded_format["bold"], true);
+    assert_eq!(loaded_format["font_name"], "Arial");
+    assert_eq!(loaded_format["font_size"], 12.0);
+    assert_eq!(loaded_format["border"], "thin");
+    assert_eq!(loaded_format["alignment"], "center");
+    assert_eq!(loaded_format["wrap_text"], true);
+    assert_eq!(
+        s.call(
+            "get_cell_format",
+            json!({"workbook_id":loaded_id,"sheet_name":"Report","cell":"D6"})
+        )["result"]["bold"],
+        true
+    );
+    assert_eq!(
+        s.call("close_excel", json!({"workbook_id":loaded_id}))["closed"],
+        true
+    );
+}

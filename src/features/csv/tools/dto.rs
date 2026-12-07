@@ -645,6 +645,102 @@ pub struct SetColumnVisibilityParams {
     pub hidden: bool,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct FormatRangeParams {
+    pub workbook_id: String,
+    pub sheet_name: String,
+    pub range: String,
+    #[serde(default)]
+    pub bold: Option<bool>,
+    #[serde(default)]
+    pub italic: Option<bool>,
+    #[serde(default)]
+    pub font_name: Option<String>,
+    #[serde(default)]
+    pub font_size: Option<f64>,
+    #[serde(default)]
+    pub font_color: Option<String>,
+    #[serde(default)]
+    pub background_color: Option<String>,
+    #[serde(default)]
+    pub border: Option<String>,
+    #[serde(default)]
+    pub border_color: Option<String>,
+    #[serde(default)]
+    pub alignment: Option<String>,
+    #[serde(default)]
+    pub wrap_text: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct GetCellFormatParams {
+    pub workbook_id: String,
+    pub sheet_name: String,
+    pub cell: String,
+}
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SetNumberFormatParams {
+    pub workbook_id: String,
+    pub sheet_name: String,
+    pub range: String,
+    pub number_format: String,
+}
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct AutoFitColumnsParams {
+    pub workbook_id: String,
+    pub sheet_name: String,
+    #[serde(default)]
+    pub range: Option<String>,
+}
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ConditionalFormattingParams {
+    pub workbook_id: String,
+    pub sheet_name: String,
+    pub range: String,
+    /// One of: equal, not_equal, greater_than, greater_or_equal, less_than, less_or_equal, between.
+    pub operator: String,
+    pub value: f64,
+    #[serde(default)]
+    pub second_value: Option<f64>,
+    #[serde(default)]
+    pub background_color: Option<String>,
+    #[serde(default)]
+    pub font_color: Option<String>,
+    #[serde(default)]
+    pub bold: Option<bool>,
+}
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct FreezePanesParams {
+    pub workbook_id: String,
+    pub sheet_name: String,
+    pub rows: usize,
+    pub columns: usize,
+}
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct PageLayoutParams {
+    pub workbook_id: String,
+    pub sheet_name: String,
+    /// `letter`, `legal`, `a3`, `a4`, `a5`, `executive`, `tabloid`, or `b5`.
+    pub paper_size: String,
+    /// `portrait` or `landscape`.
+    pub orientation: String,
+    #[serde(default)]
+    pub left_margin: Option<f64>,
+    #[serde(default)]
+    pub right_margin: Option<f64>,
+    #[serde(default)]
+    pub top_margin: Option<f64>,
+    #[serde(default)]
+    pub bottom_margin: Option<f64>,
+}
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SetPrintAreaParams {
+    pub workbook_id: String,
+    pub sheet_name: String,
+    #[serde(default)]
+    pub range: Option<String>,
+}
+
 /// One filter condition.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct FilterCondition {
