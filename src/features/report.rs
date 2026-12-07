@@ -49,6 +49,101 @@ pub struct ReportPageParams {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct ResizeReportPageParams {
+    pub session_id: String,
+    pub page: String,
+    pub width: f64,
+    pub height: f64,
+    pub dry_run: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SetPageBackgroundParams {
+    pub session_id: String,
+    pub page: String,
+    /// Power BI-compatible raw `section.config.background` value.
+    pub background: Value,
+    pub dry_run: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SnapVisualsToGridParams {
+    pub session_id: String,
+    pub page: String,
+    /// Visual names or page-scoped indexes. Omit to include every visual.
+    pub visuals: Option<Vec<String>>,
+    pub grid_size: f64,
+    pub dry_run: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct EqualizeVisualSizesParams {
+    pub session_id: String,
+    pub page: String,
+    pub visuals: Vec<String>,
+    /// Missing dimensions use the first visual's corresponding dimension.
+    pub width: Option<f64>,
+    pub height: Option<f64>,
+    pub dry_run: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SetVisualSpacingParams {
+    pub session_id: String,
+    pub page: String,
+    pub visuals: Vec<String>,
+    /// `horizontal` or `vertical`; the first visual anchors the sequence.
+    pub direction: String,
+    pub spacing: f64,
+    pub start_x: Option<f64>,
+    pub start_y: Option<f64>,
+    pub dry_run: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct FitVisualsToPageParams {
+    pub session_id: String,
+    pub page: String,
+    /// Visual names or page-scoped indexes. Omit to include every visual.
+    pub visuals: Option<Vec<String>>,
+    pub margin: Option<f64>,
+    pub dry_run: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CreateLayoutTemplateParams {
+    pub session_id: String,
+    pub page: String,
+    pub name: String,
+    /// Visual names or page-scoped indexes. Omit to include every visual.
+    pub visuals: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ApplyLayoutTemplateParams {
+    pub session_id: String,
+    pub page: String,
+    /// Template returned by `create_layout_template`.
+    pub template: Value,
+    /// Scale coordinates and dimensions proportionally to the target canvas.
+    pub scale_to_page: Option<bool>,
+    pub dry_run: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ValidateReportLayoutParams {
+    pub session_id: String,
+    pub page: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct RenderReportWireframeParams {
+    pub session_id: String,
+    pub page: String,
+    pub include_labels: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct RenameReportPageParams {
     pub session_id: String,
     pub page: String,
@@ -784,6 +879,600 @@ pub fn get_page(doc: &Value, page: &str) -> Result<Value, String> {
         "visual_count": visuals.len(),
         "visuals": visuals,
     }))
+}
+
+fn section_config(section: &Value) -> Result<Value, String> {
+    match section.get("config") {
+        Some(Value::String(text)) => {
+            serde_json::from_str(text).map_err(|error| format!("invalid_page_config: {error}"))
+        }
+        Some(value @ Value::Object(_)) => Ok(value.clone()),
+        Some(Value::Null) | None => Ok(json!({})),
+        Some(_) => Err("invalid_page_config: expected a stringified JSON object".into()),
+    }
+}
+
+fn set_section_config(section: &mut Value, config: &Value) -> Result<(), String> {
+    if !config.is_object() {
+        return Err("invalid_page_config: expected an object".into());
+    }
+    section["config"] = Value::String(
+        serde_json::to_string(config).map_err(|error| format!("invalid_page_config: {error}"))?,
+    );
+    Ok(())
+}
+
+fn page_visual_names(
+    doc: &Value,
+    page: &str,
+    requested: Option<&[String]>,
+) -> Result<Vec<String>, String> {
+    let page_index = find_page_index(doc, page)?;
+    let section = &sections(doc)?[page_index];
+    let containers = section
+        .get("visualContainers")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "invalid_page: visualContainers must be an array".to_string())?;
+    let names = if let Some(requested) = requested {
+        if requested.is_empty() {
+            return Err("invalid_visuals: provide at least one visual or omit the list".into());
+        }
+        requested
+            .iter()
+            .map(|visual| {
+                get_visual(doc, Some(page), visual)?["name"]
+                    .as_str()
+                    .map(str::to_string)
+                    .ok_or_else(|| format!("invalid_visual_name: {visual}"))
+            })
+            .collect::<Result<Vec<_>, String>>()?
+    } else {
+        containers
+            .iter()
+            .enumerate()
+            .map(|(index, container)| {
+                let config = visual_config(container)?;
+                Ok(config
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .unwrap_or_else(|| index.to_string()))
+            })
+            .collect::<Result<Vec<_>, String>>()?
+    };
+    let mut seen = HashSet::new();
+    if names.iter().any(|name| !seen.insert(name.clone())) {
+        return Err(
+            "duplicate_visual: layout operation contains the same visual more than once".into(),
+        );
+    }
+    Ok(names)
+}
+
+pub fn resize_report_page(
+    doc: &mut Value,
+    page: &str,
+    width: f64,
+    height: f64,
+) -> Result<Value, String> {
+    if width <= 0.0 || height <= 0.0 {
+        return Err("invalid_page_size: width and height must be positive".into());
+    }
+    validate_coordinate(width, "width")?;
+    validate_coordinate(height, "height")?;
+    let index = find_page_index(doc, page)?;
+    let section = &mut sections_mut(doc)?[index];
+    section["width"] = json!(width);
+    section["height"] = json!(height);
+    Ok(json!({"page": page_name(section)?, "width": width, "height": height}))
+}
+
+pub fn set_page_background(
+    doc: &mut Value,
+    page: &str,
+    background: &Value,
+) -> Result<Value, String> {
+    if !background.is_array() {
+        return Err("invalid_page_background: expected a Power BI background array".into());
+    }
+    let index = find_page_index(doc, page)?;
+    let section = &mut sections_mut(doc)?[index];
+    let name = page_name(section)?.to_string();
+    let mut config = section_config(section)?;
+    config["background"] = background.clone();
+    set_section_config(section, &config)?;
+    Ok(json!({"page": name, "background": background}))
+}
+
+pub fn snap_visuals_to_grid(
+    doc: &mut Value,
+    page: &str,
+    visuals: Option<&[String]>,
+    grid_size: f64,
+) -> Result<Value, String> {
+    if grid_size <= 0.0 {
+        return Err("invalid_grid_size: grid_size must be positive".into());
+    }
+    validate_coordinate(grid_size, "grid_size")?;
+    let names = page_visual_names(doc, page, visuals)?;
+    let mut results = Vec::with_capacity(names.len());
+    for name in names {
+        let info = get_visual(doc, Some(page), &name)?;
+        let x = info["position"]["x"]
+            .as_f64()
+            .ok_or("invalid_visual_geometry: x must be numeric")?;
+        let y = info["position"]["y"]
+            .as_f64()
+            .ok_or("invalid_visual_geometry: y must be numeric")?;
+        let snapped_x = (x / grid_size).round() * grid_size;
+        let snapped_y = (y / grid_size).round() * grid_size;
+        let result = set_position(doc, Some(page), &name, snapped_x, snapped_y)?;
+        results.push(result);
+    }
+    Ok(json!({"page": page, "grid_size": grid_size, "count": results.len(), "visuals": results}))
+}
+
+pub fn equalize_visual_sizes(
+    doc: &mut Value,
+    page: &str,
+    visuals: &[String],
+    width: Option<f64>,
+    height: Option<f64>,
+) -> Result<Value, String> {
+    if visuals.is_empty() {
+        return Err("invalid_visuals: provide at least one visual".into());
+    }
+    let names = page_visual_names(doc, page, Some(visuals))?;
+    let first = get_visual(doc, Some(page), &names[0])?;
+    let width = width.unwrap_or(first["position"]["width"].as_f64().unwrap_or(0.0));
+    let height = height.unwrap_or(first["position"]["height"].as_f64().unwrap_or(0.0));
+    if width <= 0.0 || height <= 0.0 {
+        return Err("invalid_size: target width and height must be positive".into());
+    }
+    validate_coordinate(width, "width")?;
+    validate_coordinate(height, "height")?;
+    let results = names
+        .iter()
+        .map(|name| resize(doc, Some(page), name, width, height))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(
+        json!({"page": page, "width": width, "height": height, "count": results.len(), "visuals": results}),
+    )
+}
+
+pub fn set_visual_spacing(
+    doc: &mut Value,
+    page: &str,
+    visuals: &[String],
+    direction: &str,
+    spacing: f64,
+    start_x: Option<f64>,
+    start_y: Option<f64>,
+) -> Result<Value, String> {
+    if visuals.is_empty() {
+        return Err("invalid_visuals: provide at least one visual".into());
+    }
+    if !matches!(direction, "horizontal" | "vertical") {
+        return Err("invalid_direction: expected horizontal or vertical".into());
+    }
+    if spacing < 0.0 {
+        return Err("invalid_spacing: spacing must be non-negative".into());
+    }
+    validate_coordinate(spacing, "spacing")?;
+    if let Some(x) = start_x {
+        validate_coordinate(x, "start_x")?;
+    }
+    if let Some(y) = start_y {
+        validate_coordinate(y, "start_y")?;
+    }
+    let names = page_visual_names(doc, page, Some(visuals))?;
+    let first = get_visual(doc, Some(page), &names[0])?;
+    let mut cursor_x = start_x.unwrap_or(
+        first["position"]["x"]
+            .as_f64()
+            .ok_or("invalid_visual_geometry: x must be numeric")?,
+    );
+    let mut cursor_y = start_y.unwrap_or(
+        first["position"]["y"]
+            .as_f64()
+            .ok_or("invalid_visual_geometry: y must be numeric")?,
+    );
+    let mut results = Vec::with_capacity(names.len());
+    for name in names {
+        let info = get_visual(doc, Some(page), &name)?;
+        let result = set_position(doc, Some(page), &name, cursor_x, cursor_y)?;
+        results.push(result);
+        if direction == "horizontal" {
+            cursor_x += info["position"]["width"]
+                .as_f64()
+                .ok_or("invalid_visual_geometry: width must be numeric")?
+                + spacing;
+        } else {
+            cursor_y += info["position"]["height"]
+                .as_f64()
+                .ok_or("invalid_visual_geometry: height must be numeric")?
+                + spacing;
+        }
+    }
+    Ok(
+        json!({"page": page, "direction": direction, "spacing": spacing, "count": results.len(), "visuals": results}),
+    )
+}
+
+pub fn fit_visuals_to_page(
+    doc: &mut Value,
+    page: &str,
+    visuals: Option<&[String]>,
+    margin: f64,
+) -> Result<Value, String> {
+    if margin < 0.0 {
+        return Err("invalid_margin: margin must be non-negative".into());
+    }
+    validate_coordinate(margin, "margin")?;
+    let page_index = find_page_index(doc, page)?;
+    let section = &sections(doc)?[page_index];
+    let page_width = section.get("width").and_then(Value::as_f64).unwrap_or(0.0);
+    let page_height = section.get("height").and_then(Value::as_f64).unwrap_or(0.0);
+    if page_width <= 0.0
+        || page_height <= 0.0
+        || margin * 2.0 >= page_width
+        || margin * 2.0 >= page_height
+    {
+        return Err(
+            "invalid_canvas: page dimensions must be positive and leave room after margins".into(),
+        );
+    }
+    let names = page_visual_names(doc, page, visuals)?;
+    let mut rects = Vec::with_capacity(names.len());
+    for name in &names {
+        let info = get_visual(doc, Some(page), name)?;
+        let p = &info["position"];
+        let (x, y, width, height) = (
+            p["x"].as_f64(),
+            p["y"].as_f64(),
+            p["width"].as_f64(),
+            p["height"].as_f64(),
+        );
+        let (Some(x), Some(y), Some(width), Some(height)) = (x, y, width, height) else {
+            return Err(format!(
+                "invalid_visual_geometry: {name} has incomplete position"
+            ));
+        };
+        if width <= 0.0 || height <= 0.0 {
+            return Err(format!(
+                "invalid_visual_geometry: {name} has non-positive size"
+            ));
+        }
+        rects.push((name.clone(), x, y, width, height));
+    }
+    let min_x = rects
+        .iter()
+        .map(|rect| rect.1)
+        .fold(f64::INFINITY, f64::min);
+    let min_y = rects
+        .iter()
+        .map(|rect| rect.2)
+        .fold(f64::INFINITY, f64::min);
+    let max_x = rects
+        .iter()
+        .map(|rect| rect.1 + rect.3)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let max_y = rects
+        .iter()
+        .map(|rect| rect.2 + rect.4)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let bounds_width = max_x - min_x;
+    let bounds_height = max_y - min_y;
+    if bounds_width <= 0.0 || bounds_height <= 0.0 {
+        return Err("invalid_visual_bounds: selected visuals have empty bounds".into());
+    }
+    let scale = ((page_width - 2.0 * margin) / bounds_width)
+        .min((page_height - 2.0 * margin) / bounds_height);
+    let mut results = Vec::with_capacity(rects.len());
+    for (name, x, y, width, height) in rects {
+        let nx = margin + (x - min_x) * scale;
+        let ny = margin + (y - min_y) * scale;
+        set_position(doc, Some(page), &name, nx, ny)?;
+        results.push(resize(
+            doc,
+            Some(page),
+            &name,
+            width * scale,
+            height * scale,
+        )?);
+    }
+    Ok(
+        json!({"page": page, "scale": scale, "margin": margin, "count": results.len(), "visuals": results}),
+    )
+}
+
+pub fn create_layout_template(
+    doc: &Value,
+    page: &str,
+    name: &str,
+    visuals: Option<&[String]>,
+) -> Result<Value, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("invalid_template_name: name cannot be empty".into());
+    }
+    let page_index = find_page_index(doc, page)?;
+    let section = &sections(doc)?[page_index];
+    let names = page_visual_names(doc, page, visuals)?;
+    let entries = names
+        .iter()
+        .map(|visual| {
+            let info = get_visual(doc, Some(page), visual)?;
+            Ok(json!({"name": info["name"], "type": info["type"], "position": info["position"]}))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok(json!({
+        "schema": "file-tools.report-layout-template.v1",
+        "name": name,
+        "source_page": page_name(section)?,
+        "canvas": {"width": section.get("width").cloned().unwrap_or(Value::Null), "height": section.get("height").cloned().unwrap_or(Value::Null)},
+        "visuals": entries,
+    }))
+}
+
+pub fn apply_layout_template(
+    doc: &mut Value,
+    page: &str,
+    template: &Value,
+    scale_to_page: bool,
+) -> Result<Value, String> {
+    if template.get("schema").and_then(Value::as_str)
+        != Some("file-tools.report-layout-template.v1")
+    {
+        return Err("invalid_layout_template: unsupported or missing schema".into());
+    }
+    let entries = template
+        .get("visuals")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "invalid_layout_template: visuals must be an array".to_string())?;
+    if entries.is_empty() {
+        return Err("invalid_layout_template: visuals cannot be empty".into());
+    }
+    let page_index = find_page_index(doc, page)?;
+    let target = &sections(doc)?[page_index];
+    let target_width = target.get("width").and_then(Value::as_f64).unwrap_or(0.0);
+    let target_height = target.get("height").and_then(Value::as_f64).unwrap_or(0.0);
+    let source_width = template
+        .pointer("/canvas/width")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+    let source_height = template
+        .pointer("/canvas/height")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+    if scale_to_page
+        && (source_width <= 0.0
+            || source_height <= 0.0
+            || target_width <= 0.0
+            || target_height <= 0.0)
+    {
+        return Err("invalid_layout_template: scaling requires positive source and target canvas dimensions".into());
+    }
+    let (sx, sy) = if scale_to_page {
+        (target_width / source_width, target_height / source_height)
+    } else {
+        (1.0, 1.0)
+    };
+    let mut seen = HashSet::new();
+    let mut changes = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let name = entry
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "invalid_layout_template: each visual needs a name".to_string())?;
+        if !seen.insert(name.to_string()) {
+            return Err(format!("invalid_layout_template: duplicate visual {name}"));
+        }
+        let _ = get_visual(doc, Some(page), name)?;
+        let p = entry
+            .get("position")
+            .ok_or_else(|| format!("invalid_layout_template: {name} has no position"))?;
+        let x = p
+            .get("x")
+            .and_then(Value::as_f64)
+            .ok_or_else(|| format!("invalid_layout_template: {name} x must be numeric"))?
+            * sx;
+        let y = p
+            .get("y")
+            .and_then(Value::as_f64)
+            .ok_or_else(|| format!("invalid_layout_template: {name} y must be numeric"))?
+            * sy;
+        let width = p
+            .get("width")
+            .and_then(Value::as_f64)
+            .ok_or_else(|| format!("invalid_layout_template: {name} width must be numeric"))?
+            * sx;
+        let height = p
+            .get("height")
+            .and_then(Value::as_f64)
+            .ok_or_else(|| format!("invalid_layout_template: {name} height must be numeric"))?
+            * sy;
+        for (value, key) in [(x, "x"), (y, "y"), (width, "width"), (height, "height")] {
+            validate_coordinate(value, key)?;
+        }
+        if width <= 0.0 || height <= 0.0 {
+            return Err(format!(
+                "invalid_layout_template: {name} size must be positive"
+            ));
+        }
+        changes.push((name.to_string(), x, y, width, height));
+    }
+    let mut results = Vec::with_capacity(changes.len());
+    for (name, x, y, width, height) in changes {
+        set_position(doc, Some(page), &name, x, y)?;
+        results.push(resize(doc, Some(page), &name, width, height)?);
+    }
+    Ok(
+        json!({"page": page, "template": template.get("name"), "scaled": scale_to_page, "count": results.len(), "visuals": results}),
+    )
+}
+
+pub fn validate_report_layout(doc: &Value, page: &str) -> Result<Value, String> {
+    let page_index = find_page_index(doc, page)?;
+    let section = &sections(doc)?[page_index];
+    let page_width = section.get("width").and_then(Value::as_f64).unwrap_or(0.0);
+    let page_height = section.get("height").and_then(Value::as_f64).unwrap_or(0.0);
+    let mut issues = Vec::new();
+    if page_width <= 0.0 || page_height <= 0.0 {
+        issues.push(json!({"kind": "canvas_dimensions_missing", "message": "page width and height must be positive to validate bounds"}));
+    }
+    let mut valid_rects = Vec::new();
+    for (index, container) in section
+        .get("visualContainers")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        let name = visual_config(container)
+            .ok()
+            .and_then(|config| {
+                config
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
+            .unwrap_or_else(|| index.to_string());
+        let geometry =
+            ["x", "y", "width", "height"].map(|key| container.get(key).and_then(Value::as_f64));
+        let [Some(x), Some(y), Some(width), Some(height)] = geometry else {
+            issues.push(json!({"kind": "invalid_geometry", "visual": name, "message": "position requires numeric x, y, width and height"}));
+            continue;
+        };
+        if ![x, y, width, height].iter().all(|value| value.is_finite())
+            || width <= 0.0
+            || height <= 0.0
+        {
+            issues.push(json!({"kind": "invalid_geometry", "visual": name, "position": visual_position(container)}));
+            continue;
+        }
+        if page_width > 0.0
+            && page_height > 0.0
+            && (x < 0.0 || y < 0.0 || x + width > page_width || y + height > page_height)
+        {
+            issues.push(json!({"kind": "canvas_overflow", "visual": name, "position": visual_position(container), "canvas": {"width": page_width, "height": page_height}}));
+        }
+        if !container
+            .get("isHidden")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            valid_rects.push((name, x, y, width, height));
+        }
+    }
+    let mut overlap_count = 0usize;
+    let mut overlaps_truncated = false;
+    for i in 0..valid_rects.len() {
+        for j in (i + 1)..valid_rects.len() {
+            let a = &valid_rects[i];
+            let b = &valid_rects[j];
+            if a.1 < b.1 + b.3 && a.1 + a.3 > b.1 && a.2 < b.2 + b.4 && a.2 + a.4 > b.2 {
+                overlap_count += 1;
+                if overlap_count <= 1000 {
+                    issues.push(json!({"kind": "visual_overlap", "visuals": [a.0, b.0]}));
+                } else {
+                    overlaps_truncated = true;
+                }
+            }
+        }
+    }
+    let non_overlap_issues = issues.len().saturating_sub(overlap_count.min(1000));
+    Ok(json!({
+        "page": page_name(section)?,
+        "valid": issues.is_empty(),
+        "issue_count": non_overlap_issues + overlap_count,
+        "overlap_count": overlap_count,
+        "issues_truncated": overlaps_truncated,
+        "issues": issues
+    }))
+}
+
+pub fn render_report_wireframe(
+    doc: &Value,
+    page: &str,
+    include_labels: bool,
+) -> Result<Value, String> {
+    use std::fmt::Write as _;
+    let page_index = find_page_index(doc, page)?;
+    let section = &sections(doc)?[page_index];
+    let width = section
+        .get("width")
+        .and_then(Value::as_f64)
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .ok_or_else(|| "invalid_canvas: page width must be positive".to_string())?;
+    let height = section
+        .get("height")
+        .and_then(Value::as_f64)
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .ok_or_else(|| "invalid_canvas: page height must be positive".to_string())?;
+    let mut svg = String::with_capacity(1024);
+    write!(&mut svg, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\" viewBox=\"0 0 {width} {height}\"><rect width=\"100%\" height=\"100%\" fill=\"white\"/><g font-family=\"Arial,sans-serif\" font-size=\"12\"> ").unwrap();
+    let mut rendered = 0usize;
+    let mut skipped = 0usize;
+    for (index, container) in section
+        .get("visualContainers")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        let rect =
+            ["x", "y", "width", "height"].map(|key| container.get(key).and_then(Value::as_f64));
+        let [Some(x), Some(y), Some(w), Some(h)] = rect else {
+            skipped += 1;
+            continue;
+        };
+        if ![x, y, w, h].iter().all(|value| value.is_finite()) || w <= 0.0 || h <= 0.0 {
+            skipped += 1;
+            continue;
+        }
+        let config = visual_config(container).unwrap_or_else(|_| json!({}));
+        let label = config
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("visual-{index}"));
+        let fill = if container
+            .get("isHidden")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            "#f3f4f6"
+        } else {
+            "#e8f1fb"
+        };
+        write!(&mut svg, "<rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" rx=\"3\" fill=\"{fill}\" stroke=\"#2563eb\" stroke-width=\"1\"/>").unwrap();
+        if include_labels {
+            let label: String = label.chars().take(256).collect();
+            write!(
+                &mut svg,
+                "<text x=\"{}\" y=\"{}\">{}</text>",
+                x + 6.0,
+                y + 18.0,
+                escape_xml(&label)
+            )
+            .unwrap();
+        }
+        rendered += 1;
+    }
+    svg.push_str("</g></svg>");
+    Ok(
+        json!({"page": page_name(section)?, "width": width, "height": height, "rendered_visuals": rendered, "skipped_visuals": skipped, "svg": svg}),
+    )
+}
+
+fn escape_xml(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
 }
 
 pub fn rename_page(doc: &mut Value, page: &str, display_name: &str) -> Result<Value, String> {
