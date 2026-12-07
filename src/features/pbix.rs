@@ -13,6 +13,18 @@ use zip::write::SimpleFileOptions;
 const MAX_ENTRIES: usize = 10_000;
 const PATCHABLE: &[&str] = &["Report", "Metadata", "DiagramLayout"];
 
+pub(crate) mod tools;
+
+pub fn registrations() -> Vec<crate::server::ToolRegistration> {
+    crate::server::registrations_for(
+        tools::router()
+            .list_all()
+            .into_iter()
+            .map(|tool| tool.name.to_string()),
+        "pbix",
+    )
+}
+
 #[derive(Debug, Clone)]
 struct Component {
     bytes: Arc<Vec<u8>>,

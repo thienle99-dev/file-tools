@@ -14,6 +14,18 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
+pub(crate) mod tools;
+
+pub fn registrations() -> Vec<crate::server::ToolRegistration> {
+    crate::server::registrations_for(
+        tools::router()
+            .list_all()
+            .into_iter()
+            .map(|tool| tool.name.to_string()),
+        "report",
+    )
+}
+
 pub const LAYOUT_COMPONENT: &str = "Report/Layout";
 /// Guard against a hostile layout nesting more pages than we can reasonably
 /// expose in one response.

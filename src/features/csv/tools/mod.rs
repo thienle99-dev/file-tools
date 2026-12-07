@@ -5,19 +5,11 @@
 
 pub mod dto;
 
-mod archive_ops;
 mod autosave;
 mod csv_data;
 mod csv_history;
 mod csv_persistence;
 mod csv_transform;
-mod excel_cells;
-mod excel_workbook;
-mod file_ops;
-mod pbix;
-mod report;
-mod structured;
-mod text_files;
 
 use std::sync::Arc;
 
@@ -38,15 +30,27 @@ use crate::shared::file_io::write_coordinator::WriteCoordinator;
 
 use dto::*;
 
+/// Shared MCP adapter surface used by feature-owned tool modules.
+pub(crate) mod prelude {
+    pub(crate) use super::dto::*;
+    pub(crate) use super::{
+        archive_result, cell_tool_response, decode_hex, error_code_from_message, CsvServer,
+    };
+    pub(crate) use rmcp::handler::server::wrapper::{Json, Parameters};
+    pub(crate) use rmcp::{tool, tool_router};
+    pub(crate) use serde::Serialize;
+    pub(crate) use serde_json;
+}
+
 /// Shared server state, passed into every tool.
 #[derive(Clone)]
 pub struct CsvServer {
-    info: ServerInfo,
-    service: Arc<CsvService>,
-    sessions: Arc<SessionManager>,
-    coordinator: Arc<WriteCoordinator>,
-    workbooks: Arc<WorkbookManager>,
-    pbix: Arc<PbixManager>,
+    pub(crate) info: ServerInfo,
+    pub(crate) service: Arc<CsvService>,
+    pub(crate) sessions: Arc<SessionManager>,
+    pub(crate) coordinator: Arc<WriteCoordinator>,
+    pub(crate) workbooks: Arc<WorkbookManager>,
+    pub(crate) pbix: Arc<PbixManager>,
 }
 
 /// Result of `health_check`.
@@ -97,7 +101,7 @@ fn validation_error(error: String) -> serde_json::Value {
     serde_json::json!({"success": false, "error": error, "code": code})
 }
 
-fn archive_result<T: Serialize>(result: Result<T, String>) -> Json<serde_json::Value> {
+pub(crate) fn archive_result<T: Serialize>(result: Result<T, String>) -> Json<serde_json::Value> {
     match result {
         Ok(value) => Json(serde_json::json!({"success": true, "result": value})),
         Err(error) => Json(
@@ -106,7 +110,7 @@ fn archive_result<T: Serialize>(result: Result<T, String>) -> Json<serde_json::V
     }
 }
 
-fn decode_hex(value: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn decode_hex(value: &str) -> Result<Vec<u8>, String> {
     if value.len() % 2 != 0 {
         return Err("invalid_hex: expected an even number of digits".into());
     }
@@ -125,7 +129,7 @@ fn decode_hex(value: &str) -> Result<Vec<u8>, String> {
         .collect()
 }
 
-fn error_code_from_message(error: &str) -> &str {
+pub(crate) fn error_code_from_message(error: &str) -> &str {
     error
         .split_once(':')
         .map(|(code, _)| code)
@@ -208,6 +212,14 @@ impl CsvServer {
     /// Names exposed by the tool router, shared with startup registration and metadata.
     pub fn registered_tool_names() -> Vec<String> {
         Self::tool_router()
+            .list_all()
+            .into_iter()
+            .map(|tool| tool.name.to_string())
+            .collect()
+    }
+
+    pub fn csv_tool_names() -> Vec<String> {
+        Self::csv_tool_router()
             .list_all()
             .into_iter()
             .map(|tool| tool.name.to_string())
@@ -315,26 +327,29 @@ impl CsvServer {
 }
 
 impl CsvServer {
-    /// Router combining every tool group into one dispatch table.
-    pub fn tool_router() -> rmcp::handler::server::router::tool::ToolRouter<Self> {
+    fn csv_tool_router() -> rmcp::handler::server::router::tool::ToolRouter<Self> {
         Self::tool_router_core()
-            + Self::tool_router_excel_workbook()
-            + Self::tool_router_text_files()
-            + Self::tool_router_structured()
-            + Self::tool_router_file_ops()
-            + Self::tool_router_archive_ops()
             + Self::tool_router_csv_data()
             + Self::tool_router_csv_transform()
             + Self::tool_router_csv_history()
             + Self::tool_router_csv_persistence()
             + Self::tool_router_autosave()
-            + Self::tool_router_excel_cells()
-            + Self::tool_router_pbix()
-            + Self::tool_router_report()
+    }
+
+    /// Router combining every tool group into one dispatch table.
+    pub fn tool_router() -> rmcp::handler::server::router::tool::ToolRouter<Self> {
+        Self::csv_tool_router()
+            + crate::features::excel::tools::router()
+            + crate::features::text::tools::router()
+            + crate::features::structured::tools::router()
+            + crate::features::pbix::tools::router()
+            + crate::features::report::tools::router()
     }
 }
 
-fn cell_tool_response(result: Result<serde_json::Value, String>) -> Json<serde_json::Value> {
+pub(crate) fn cell_tool_response(
+    result: Result<serde_json::Value, String>,
+) -> Json<serde_json::Value> {
     match result {
         Ok(value) => Json(serde_json::json!({"success": true, "result": value})),
         Err(error) => Json(

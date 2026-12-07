@@ -25,6 +25,20 @@ pub struct ToolRegistration {
     pub feature: String,
 }
 
+/// Assigns ownership metadata to the tool names exposed by one feature router.
+pub fn registrations_for(
+    names: impl IntoIterator<Item = String>,
+    feature: &str,
+) -> Vec<ToolRegistration> {
+    names
+        .into_iter()
+        .map(|name| ToolRegistration {
+            name,
+            feature: feature.to_string(),
+        })
+        .collect()
+}
+
 /// Check for duplicate names before inserting into the router.
 ///
 /// Stops startup on a duplicate, naming both features.

@@ -4,17 +4,15 @@
 
 mod autosave;
 mod csv;
-mod excel;
 mod results;
-mod structured;
-mod text;
+
+pub use crate::features::excel::tools::dto::*;
+pub use crate::features::structured::tools::dto::*;
+pub use crate::features::text::tools::dto::*;
 
 pub use autosave::*;
 pub use csv::*;
-pub use excel::*;
 pub use results::*;
-pub use structured::*;
-pub use text::*;
 
 use schemars::JsonSchema;
 use serde::Deserialize;

@@ -213,9 +213,24 @@ fn tools_list_contains_registered_tools() {
     advertised.sort();
     registered.sort();
     assert_eq!(advertised, registered, "capabilities must match tools/list");
-    let mut startup_names = file_tools::features::csv::registrations()
+    let registrations = file_tools::features::registrations();
+    for (name, feature) in [
+        ("load_csv", "csv"),
+        ("load_excel", "excel"),
+        ("read_json", "structured"),
+        ("read_text_file", "text"),
+        ("load_pbix", "pbix"),
+        ("list_report_pages", "report"),
+    ] {
+        assert!(
+            registrations
+                .iter()
+                .any(|registration| registration.name == name && registration.feature == feature),
+            "{name} should be registered under {feature}"
+        );
+    }
+    let mut startup_names = registrations
         .into_iter()
-        .chain(file_tools::features::excel::registrations())
         .map(|registration| registration.name)
         .collect::<Vec<_>>();
     let mut listed_names = registered.clone();

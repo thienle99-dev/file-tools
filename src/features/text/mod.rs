@@ -5,6 +5,18 @@ mod archive_files;
 mod files;
 mod markdown;
 
+pub mod tools;
+
+pub fn registrations() -> Vec<crate::server::ToolRegistration> {
+    crate::server::registrations_for(
+        tools::router()
+            .list_all()
+            .into_iter()
+            .map(|tool| tool.name.to_string()),
+        "text",
+    )
+}
+
 pub use archive::{
     compare_archives, extract_archive, extract_archive_entry, inspect_archive,
     list_archive_entries, pack_archive, read_archive_entry, replace_archive_entry,

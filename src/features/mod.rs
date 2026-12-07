@@ -1,4 +1,4 @@
-//! Feature registration. CSV is implemented first.
+//! Feature modules and the application-wide tool registration list.
 
 pub mod csv;
 pub mod excel;
@@ -6,3 +6,17 @@ pub mod pbix;
 pub mod report;
 pub mod structured;
 pub mod text;
+
+use crate::server::ToolRegistration;
+
+pub fn registrations() -> Vec<ToolRegistration> {
+    [
+        csv::registrations(),
+        excel::registrations(),
+        pbix::registrations(),
+        report::registrations(),
+        structured::registrations(),
+        text::registrations(),
+    ]
+    .concat()
+}

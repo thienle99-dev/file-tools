@@ -7,6 +7,18 @@
 pub mod json;
 pub mod xml;
 
+pub mod tools;
+
+pub fn registrations() -> Vec<crate::server::ToolRegistration> {
+    crate::server::registrations_for(
+        tools::router()
+            .list_all()
+            .into_iter()
+            .map(|tool| tool.name.to_string()),
+        "structured",
+    )
+}
+
 use std::path::Path;
 
 use crate::shared::file_io::write_coordinator::{OwnerId, WriteCoordinator};
