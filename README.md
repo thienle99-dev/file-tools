@@ -1,6 +1,6 @@
 # File Tools
 
-CSV tools written in **Rust + Polars**, exposed over **MCP** (stdio/HTTP). Ported from the Python `csv-editor`.
+CSV, Excel, text and structured JSON/XML tools written in **Rust + Polars**, exposed over **MCP** (stdio/HTTP). Ported from the Python `csv-editor`.
 
 > Full docs: [`docs/README.md`](docs/README.md) · Performance report: [`docs/benchmarks/phase-1-performance.md`](docs/benchmarks/phase-1-performance.md)
 
@@ -19,6 +19,7 @@ CSV tools written in **Rust + Polars**, exposed over **MCP** (stdio/HTTP). Porte
 - **36 CSV and server tools** for loading, inspecting, transforming, tracking, and saving CSV sessions.
 - **18 Excel workbook and worksheet tools** for multi-sheet loading, editing, saving, export, cloning, and comparison.
 - **30 text/Markdown and file-agent tools** for text I/O, navigation, search, patching, file management, archives, tables, and document checks.
+- **8 structured JSON/XML tools** for pointer/JSONPath reads, RFC 6902 patches, validation, formatting, structural diffs, and selector-based XML edits.
 - **History**: snapshot after every operation, undo/redo moves exactly one step.
 - **Auto-save**: off by default; supports after-operation / periodic / hybrid × overwrite / backup / versioned / custom.
 - **Atomic writes**: shared write coordinator — per-target owner, BLAKE3 fingerprint, temp + fsync + replace, external-modification detection.
@@ -167,6 +168,54 @@ CSV operations use a `session_id`; Excel workbook operations use a `workbook_id`
 Với `filter_rows`, các toán tử gồm `==`, `!=`, `>`, `<`, `>=`, `<=`, `contains`, `starts_with`, `ends_with`, `in`, `not_in`, `is_null`, `not_null`. Với `add_column`, công thức phải theo grammar được hỗ trợ của server.
 
 Nhóm structured giữ thứ tự key của JSON. `query_json` hỗ trợ subset JSONPath gồm `$`, `.key`, `['key']`, `[n]`, `[*]`, `..key` và `..*`. `patch_json` theo RFC 6902 với `add`, `remove`, `replace`, `move`, `copy`, `test`. Selector XML dạng `/root/item[2]` là tuyệt đối, `//item` tìm mọi descendant, chỉ số bắt đầu từ 1; một operation phải khớp đúng một element trừ khi đặt `all=true`. `set_text` thay toàn bộ nội dung con của element, còn `insert_child.index` là vị trí 0-based. `patch_json`, `format_json` và `patch_xml` mặc định `dry_run=true` nên không ghi file cho tới khi truyền `false`.
+
+### Structured JSON/XML tools
+
+Các tool này thao tác trực tiếp trên `file_path`, không cần session, phù hợp với Report/Layout JSON hoặc XML lồng sâu.
+
+Đọc subtree bằng JSON Pointer:
+
+```json
+{"file_path": "Report/Layout.json", "pointer": "/Report/Layout"}
+```
+
+Truy vấn bằng JSONPath hoặc JSON Pointer:
+
+```json
+{"file_path": "Report/Layout.json", "query": "$..items[*].name", "max_results": 50}
+```
+
+Sửa JSON theo RFC 6902; nếu một operation lỗi thì không có thay đổi nào được ghi:
+
+```json
+{
+  "file_path": "Report/Layout.json",
+  "operations": [
+    {"op": "replace", "path": "/Report/Layout/rows", "value": 3},
+    {"op": "add", "path": "/Report/Layout/items/-", "value": {"id": 4}}
+  ],
+  "dry_run": false
+}
+```
+
+Đọc và sửa XML bằng selector:
+
+```json
+{"file_path": "Report/Layout.xml", "path": "//Item", "max_depth": 16}
+```
+
+```json
+{
+  "file_path": "Report/Layout.xml",
+  "operations": [
+    {"op": "set_attribute", "path": "/Report/Layout", "name": "name", "value": "compact"},
+    {"op": "set_text", "path": "/Report/Layout/Item[2]", "value": "Updated"}
+  ],
+  "dry_run": false
+}
+```
+
+`format_json` nhận `indent` (0 = compact, mặc định 2) và `sort_keys`. `diff_json` trả `differences` dạng `{path, kind, left, right}` với `kind` là `added`, `removed` hoặc `changed`.
 
 Worksheet protection chỉ chặn thao tác chỉnh sửa trong Excel, không mã hóa dữ liệu. Khi mở workbook hiện có, protection metadata được báo là `unknown`; `unprotect_sheet` chỉ xử lý protection đã đặt trong session này.
 
@@ -402,4 +451,4 @@ Results depend on machine and cache state. Full artifacts (RSS, min/max, provena
 cargo test --release
 ```
 
-56 unit tests + 7 auto-save integration tests + 8 CSV flow integration tests + 5 MCP transport integration tests.
+Bao gồm unit tests, auto-save, CSV flow, MCP transport và structured JSON/XML integration tests.
