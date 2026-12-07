@@ -1624,12 +1624,18 @@ pub fn validate_report_layout(doc: &Value, page: &str) -> Result<Value, String> 
             valid_rects.push((name, x, y, width, height));
         }
     }
+    // Sort by the left edge so pages with separated visuals avoid comparing
+    // every possible pair. Dense overlaps still require reporting each pair.
+    valid_rects.sort_by(|a, b| a.1.total_cmp(&b.1));
     let mut overlap_count = 0usize;
     let mut overlaps_truncated = false;
     for i in 0..valid_rects.len() {
         for j in (i + 1)..valid_rects.len() {
             let a = &valid_rects[i];
             let b = &valid_rects[j];
+            if b.1 >= a.1 + a.3 {
+                break;
+            }
             if a.1 < b.1 + b.3 && a.1 + a.3 > b.1 && a.2 < b.2 + b.4 && a.2 + a.4 > b.2 {
                 overlap_count += 1;
                 if overlap_count <= 1000 {
@@ -2077,6 +2083,29 @@ pub fn create_visual(
     x: Option<f64>,
     y: Option<f64>,
 ) -> Result<Value, String> {
+    let mut existing_names: HashSet<String> = sections(doc)?
+        .iter()
+        .flat_map(|section| {
+            section
+                .get("visualContainers")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(visual_name)
+        })
+        .collect();
+    create_visual_with_names(doc, page, template, name, x, y, &mut existing_names)
+}
+
+fn create_visual_with_names(
+    doc: &mut Value,
+    page: &str,
+    template: &Value,
+    name: Option<&str>,
+    x: Option<f64>,
+    y: Option<f64>,
+    existing_names: &mut HashSet<String>,
+) -> Result<Value, String> {
     if !template.is_object() {
         return Err("invalid_visual_template: expected a visual-container object".into());
     }
@@ -2086,8 +2115,20 @@ pub fn create_visual(
         return Err("invalid_visual_template: config.singleVisual must be an object".into());
     }
     let page_index = find_page_index(doc, page)?;
-    let fallback = generated_visual_name(doc);
-    let name = normalized_visual_name(doc, name, &fallback)?;
+    let fallback = loop {
+        let candidate = uuid::Uuid::new_v4().simple().to_string();
+        if !existing_names.contains(&candidate) {
+            break candidate;
+        }
+    };
+    let name = name.unwrap_or(&fallback).trim();
+    if name.is_empty() {
+        return Err("invalid_visual_name: name cannot be empty".into());
+    }
+    if existing_names.contains(name) {
+        return Err(format!("duplicate_visual_name: '{name}' already exists"));
+    }
+    let name = name.to_string();
     set_container_visual_name(&mut container, &name)?;
     if let Some(x) = x {
         validate_coordinate(x, "x")?;
@@ -2120,6 +2161,7 @@ pub fn create_visual(
     }
     let index = containers.len();
     containers.push(container);
+    existing_names.insert(name.clone());
     Ok(
         json!({"page": page, "name": name, "type": visual_type, "index": index, "position": position}),
     )
@@ -4139,6 +4181,17 @@ fn generate_report_page_inner(
         set_page_background(doc, &page_id, background)?;
     }
     let mut created = Vec::with_capacity(visuals.len());
+    let mut existing_names: HashSet<String> = sections(doc)?
+        .iter()
+        .flat_map(|section| {
+            section
+                .get("visualContainers")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(visual_name)
+        })
+        .collect();
     for (index, visual) in visuals.iter().enumerate() {
         let template = visual
             .get("template")
@@ -4149,13 +4202,14 @@ fn generate_report_page_inner(
             .map(str::to_string);
         let x = visual.get("x").and_then(Value::as_f64);
         let y = visual.get("y").and_then(Value::as_f64);
-        created.push(create_visual(
+        created.push(create_visual_with_names(
             doc,
             &page_id,
             template,
             name.as_deref(),
             x,
             y,
+            &mut existing_names,
         )?);
     }
     Ok(json!({
@@ -4347,11 +4401,24 @@ pub fn optimize_report_layout(
     }
     let mut working = doc.clone();
     let mut changes = Vec::with_capacity(names.len());
-    for (index, name) in names.iter().enumerate() {
+    let section = &mut sections_mut(&mut working)?[page_index];
+    let containers = section
+        .get_mut("visualContainers")
+        .and_then(Value::as_array_mut)
+        .ok_or_else(|| "invalid_visual_containers: expected an array".to_string())?;
+    for (index, (name, container)) in names.iter().zip(containers.iter_mut()).enumerate() {
         let x = margin + (index % cols) as f64 * (cell_width + gap);
         let y = margin + (index / cols) as f64 * (cell_height + gap);
-        resize(&mut working, Some(page), name, cell_width, cell_height)?;
-        set_position(&mut working, Some(page), name, x, y)?;
+        container["x"] = json!(x);
+        container["y"] = json!(y);
+        container["width"] = json!(cell_width);
+        container["height"] = json!(cell_height);
+        update_config_position(container, |position| {
+            position["x"] = json!(x);
+            position["y"] = json!(y);
+            position["width"] = json!(cell_width);
+            position["height"] = json!(cell_height);
+        })?;
         changes.push(json!({"visual": name, "position": {"x": x, "y": y, "width": cell_width, "height": cell_height}}));
     }
     *doc = working;
@@ -4453,11 +4520,17 @@ pub fn generate_mobile_layout(
     let mut pages = Vec::new();
     for page_index in page_indexes {
         let section = &sections(doc)?[page_index];
-        let names = page_visual_names(doc, page_name(section)?, None)?;
-        let visuals: Vec<Value> = names.iter().enumerate().map(|(index, name)| {
-            let info = get_visual(doc, Some(page_name(section).unwrap_or("")), name)?;
+        let visuals: Vec<Value> = section
+            .get("visualContainers")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .map(|(index, container)| {
+            let config = visual_config(container)?;
+            let name = config.get("name").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| index.to_string());
             let y = margin + index as f64 * (visual_height + gap);
-            Ok(json!({"visual": name, "type": info["type"], "position": {"x": margin, "y": y, "width": canvas_width - 2.0 * margin, "height": visual_height}}))
+            Ok(json!({"visual": name, "type": config.pointer("/singleVisual/visualType").cloned().unwrap_or(Value::Null), "position": {"x": margin, "y": y, "width": canvas_width - 2.0 * margin, "height": visual_height}}))
         }).collect::<Result<_, String>>()?;
         let content_height = margin * 2.0
             + visuals.len() as f64 * visual_height

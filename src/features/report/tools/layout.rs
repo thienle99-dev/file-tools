@@ -1122,7 +1122,11 @@ impl CsvServer {
         Parameters(p): Parameters<ApplyDesignSystemParams>,
     ) -> Json<Value> {
         archive_result((|| {
-            let themes = available_themes(&self.pbix, &p.session_id)?;
+            let themes = if p.theme.is_some() {
+                available_themes(&self.pbix, &p.session_id)?
+            } else {
+                Vec::new()
+            };
             mutate_report(&self.pbix, &p.session_id, p.dry_run, |doc| {
                 apply_design_system(
                     doc,
