@@ -138,6 +138,9 @@ fn tool_group(name: &str) -> &'static str {
             | "find_broken_references"
             | "find_orphan_resources"
             | "get_page_dependencies"
+            | "apply_design_system"
+            | "generate_mobile_layout"
+            | "generate_dashboard"
     ) {
         "report_layout"
     } else if name.contains("excel")

@@ -239,6 +239,8 @@ Filters & Interactions add `add_report_filter`, `remove_report_filter`, `set_pag
 
 Report Refactoring adds `find_field_references`, `replace_field_references`, `replace_measure_references`, `rename_visuals_batch`, `find_duplicate_visuals`, `find_broken_references`, `find_orphan_resources`, `get_visual_dependencies`, `get_page_dependencies`, and `batch_report_operations`. Cross-table replacements use qualified entity/property names; broken-reference checks accept a caller-supplied tables/columns/measures schema. Orphan resources are candidates based on `Report/Layout` references. Batch operations allow ordered field/measure replacements and visual renames, and roll back the full update if any operation fails.
 
+Power BI Report Builder adds `generate_dashboard`, `generate_report_page`, `recommend_visual_types`, `optimize_report_layout`, `apply_design_system`, `generate_mobile_layout`, `audit_report_accessibility`, `audit_report_design`, `export_report_template`, and `generate_report_from_template`. Page generation uses an existing legacy page as a structural seed and accepts complete visual-container templates. Mobile layouts are returned as portable JSON proposals; accessibility and design audits use heuristics over fields present in `Report/Layout`.
+
 Worksheet protection chỉ chặn thao tác chỉnh sửa trong Excel, không mã hóa dữ liệu. Khi mở workbook hiện có, protection metadata được báo là `unknown`; `unprotect_sheet` chỉ xử lý protection đã đặt trong session này.
 
 ## Build and run

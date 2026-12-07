@@ -7,9 +7,12 @@ Run `file-tools --command catalog` to regenerate this file.
 | `add_column` | `csv` | Add a new column to the dataframe. |
 | `add_report_filter` | `report_layout` | Append one Power BI-compatible filter object to report-level filters. Previews unless dry_run=false. |
 | `append_text_file` | `filesystem` | Append UTF-8 text to a file, creating it if missing. |
+| `apply_design_system` | `report_layout` | Apply an available theme, compatible visual format patch, and/or page background to selected pages. Preview unless dry_run=false. |
 | `apply_file_patch` | `filesystem` | Preview or apply one exact, unique text replacement. dry_run defaults to true; apply uses an atomic write. |
 | `apply_layout_template` | `csv` | Apply a portable template returned by create_layout_template to visuals with matching names. Previews unless dry_run=false. |
 | `archive_files` | `archive` | Preview or create/extract bounded ZIP archives; extraction rejects unsafe paths and symlinks. |
+| `audit_report_accessibility` | `report_layout` | Heuristically audit missing visual titles/alt-text-like fields on a page or across the report. |
+| `audit_report_design` | `report_layout` | Audit page layout geometry, duplicate visuals, canvas/background consistency, and active theme. |
 | `auto_fit_columns` | `csv` | Estimate and persist widths for columns in the used sheet or an optional A1 range. |
 | `batch_apply_patches` | `csv` | Preview or apply up to 50 unique-file exact-match patches; all patches are checked before writes. |
 | `batch_format_visuals` | `report_layout` | Apply one compatible formatting object to multiple visuals. Previews unless dry_run=false. |
@@ -57,6 +60,7 @@ Run `file-tools --command catalog` to regenerate this file.
 | `export_csv` | `csv` | Export session data to CSV, TSV, JSON, Excel, HTML, Markdown or Parquet. CSV/TSV support utf-8, utf-16, utf-16-le and utf-16-be encoding. |
 | `export_excel` | `excel` | Export all sheets or one named sheet to a separate XLSX file. |
 | `export_history` | `csv` | Export the session history to a JSON or CSV file. |
+| `export_report_template` | `report_layout` | Export selected pages, canvas settings and complete visual-container templates as file-tools.report-template.v1 JSON. |
 | `extract_archive` | `archive` | Safely extract a ZIP archive with path traversal and symlink checks; defaults to preview. |
 | `extract_archive_entry` | `archive` | Extract one validated archive file atomically. |
 | `extract_markdown_tables` | `markdown` | Extract Markdown pipe tables into headers and rows. |
@@ -74,7 +78,11 @@ Run `file-tools --command catalog` to regenerate this file.
 | `fit_visuals_to_page` | `report_layout` | Uniformly scale and reposition selected visuals so their bounding box fits the page with a margin. Previews unless dry_run=false. |
 | `format_json` | `json_xml` | Pretty-print or compact a JSON file; indent 0 compacts and dry_run defaults to true. |
 | `format_range` | `excel` | Apply font, fill, border, alignment, and wrapping options to a bounded A1 range. |
+| `generate_dashboard` | `report_layout` | Generate multiple report pages from JSON specifications and complete legacy visual-container templates. Requires a source page as a structural seed. Preview unless dry_run=false. |
 | `generate_markdown_toc` | `markdown` | Generate a Markdown table of contents from headings without modifying the file. |
+| `generate_mobile_layout` | `report_layout` | Generate a portable stacked mobile layout JSON from existing report visuals. This returns a proposal and does not modify the PBIX. |
+| `generate_report_from_template` | `report_layout` | Generate pages from a file-tools.report-template.v1 export, using an existing page as a structural seed. Preview unless dry_run=false. |
+| `generate_report_page` | `report_layout` | Create one page from a JSON spec containing display_name, optional canvas/background/filters, and visual templates. Uses an existing page as a structural seed. Preview unless dry_run=false. |
 | `get_auto_save_status` | `csv` | Get auto-save status for a session. |
 | `get_cell_format` | `excel` | Read the stored formatting metadata for a worksheet cell. |
 | `get_column_statistics` | `csv` | Compute descriptive statistics for one column. |
@@ -132,6 +140,7 @@ Run `file-tools --command catalog` to regenerate this file.
 | `move_file` | `filesystem` | Move a regular file without overwriting an existing destination. |
 | `move_range` | `excel` | Move a worksheet range to another A1-style cell. |
 | `move_sheet` | `excel` | Move a worksheet to a one-based position in the workbook. |
+| `optimize_report_layout` | `report_layout` | Reflow every visual on one page into a uniform grid fitted to its canvas. Preview unless dry_run=false. |
 | `pack_archive` | `archive` | Pack files from a directory into a ZIP archive, preserving relative paths; defaults to preview. |
 | `patch_json` | `json_xml` | Apply RFC 6902 JSON Patch operations to a file; dry_run defaults to true and a failed operation writes nothing. |
 | `patch_pbix_component` | `pbix` | Replace the full contents of an existing UTF-8 Report, Metadata, or DiagramLayout component. Binary and DataModel components cannot be patched. |
@@ -150,6 +159,7 @@ Run `file-tools --command catalog` to regenerate this file.
 | `read_range` | `excel` | Read a bounded A1-style worksheet range. |
 | `read_text_file` | `filesystem` | Read a UTF-8 text file, including Markdown files. |
 | `read_xml` | `json_xml` | Read an XML file as a nested tree, optionally narrowed by an element selector such as /root/item[2] or //item. |
+| `recommend_visual_types` | `report_layout` | Recommend Power BI visual types deterministically from column names, data_type values, and an optional analytical intent. |
 | `redo` | `csv` | Redo a previously undone operation. |
 | `remove_columns` | `csv` | Remove columns from the dataframe. |
 | `remove_duplicates` | `csv` | Remove duplicate rows from a session. |
