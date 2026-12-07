@@ -343,6 +343,56 @@ pub struct CompareWorkbooksParams {
     pub max_cells: Option<usize>,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SheetNameParams {
+    pub workbook_id: String,
+    pub sheet_name: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CreateSheetParams {
+    pub workbook_id: String,
+    pub sheet_name: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct RenameSheetParams {
+    pub workbook_id: String,
+    pub old_name: String,
+    pub new_name: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CopySheetParams {
+    pub workbook_id: String,
+    pub source_name: String,
+    pub new_name: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct MoveSheetParams {
+    pub workbook_id: String,
+    pub sheet_name: String,
+    /// One-based target position in the workbook.
+    pub position: usize,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SetSheetVisibilityParams {
+    pub workbook_id: String,
+    pub sheet_name: String,
+    /// `visible`, `hidden`, or `very_hidden`.
+    pub visibility: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SheetProtectionParams {
+    pub workbook_id: String,
+    pub sheet_name: String,
+    #[serde(default)]
+    pub password: Option<String>,
+}
+
 /// One filter condition.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct FilterCondition {

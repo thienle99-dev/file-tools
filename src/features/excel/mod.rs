@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use calamine::{open_workbook_auto, Data, Reader};
+use calamine::{open_workbook_auto, Data, Reader, SheetVisible};
 use polars::prelude::{AnyValue, DataFrame, NamedFrom, Series};
 use serde_json::{json, Value};
 use tokio::sync::RwLock;
@@ -21,6 +21,28 @@ const EXACT_INTEGER_LIMIT: u64 = 9_007_199_254_740_992;
 pub struct WorkbookSheet {
     pub name: String,
     pub frame: DataFrame,
+    pub visibility: SheetVisibility,
+    pub protection: SheetProtectionState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SheetVisibility {
+    Visible,
+    Hidden,
+    VeryHidden,
+}
+
+#[derive(Debug, Clone)]
+pub struct SheetProtection {
+    password: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub enum SheetProtectionState {
+    /// The source reader doesn't expose protection metadata for imported sheets.
+    Unknown,
+    Unprotected,
+    Protected(SheetProtection),
 }
 
 #[derive(Debug, Clone)]
@@ -65,6 +87,8 @@ impl WorkbookManager {
             .map(|name| WorkbookSheet {
                 name,
                 frame: DataFrame::empty(),
+                visibility: SheetVisibility::Visible,
+                protection: SheetProtectionState::Unprotected,
             })
             .collect();
         self.insert(None, sheets).await
@@ -80,6 +104,7 @@ impl WorkbookManager {
         }
         let mut workbook =
             open_workbook_auto(path).map_err(|error| format!("excel_read_error: {error}"))?;
+        let metadata = workbook.sheets_metadata().to_vec();
         let names = workbook.sheet_names();
         if names.is_empty() {
             return Err("empty_workbook: workbook has no worksheets".into());
@@ -93,8 +118,19 @@ impl WorkbookManager {
                 .worksheet_range(&name)
                 .map_err(|error| format!("excel_read_error: sheet {name}: {error}"))?;
             sheets.push(WorkbookSheet {
+                visibility: match metadata
+                    .iter()
+                    .find(|sheet| sheet.name == name)
+                    .map(|sheet| sheet.visible)
+                    .unwrap_or(SheetVisible::Visible)
+                {
+                    SheetVisible::Visible => SheetVisibility::Visible,
+                    SheetVisible::Hidden => SheetVisibility::Hidden,
+                    SheetVisible::VeryHidden => SheetVisibility::VeryHidden,
+                },
                 name,
                 frame: range_to_frame(&range)?,
+                protection: SheetProtectionState::Unknown,
             });
         }
         self.insert(Some(path.to_path_buf()), sheets).await
@@ -258,6 +294,10 @@ impl WorkbookManager {
                     "name": sheet.name,
                     "rows": sheet.frame.height(),
                     "columns": sheet.frame.width(),
+                    "used_range": used_range(&sheet.frame),
+                    "visibility": sheet.visibility.as_str(),
+                    "protected": sheet_protection_json(&sheet.protection),
+                    "protection_state": sheet_protection_state(&sheet.protection),
                     "column_names": sheet.frame.get_column_names().iter().map(|name| name.to_string()).collect::<Vec<_>>(),
                 })
             })
@@ -269,6 +309,237 @@ impl WorkbookManager {
             "sheet_count": snapshot.sheets.len(),
             "sheets": sheets,
         }))
+    }
+
+    pub async fn list_sheets(&self, workbook_id: &str) -> Result<Value, String> {
+        let snapshot = self.get(workbook_id).await?;
+        Ok(json!({
+            "workbook_id": workbook_id,
+            "sheets": snapshot.sheets.iter().enumerate().map(|(index, sheet)| json!({
+                "name": sheet.name,
+                "position": index + 1,
+                "rows": sheet.frame.height(),
+                "columns": sheet.frame.width(),
+                "used_range": used_range(&sheet.frame),
+                "visibility": sheet.visibility.as_str(),
+                "protected": sheet_protection_json(&sheet.protection),
+                "protection_state": sheet_protection_state(&sheet.protection),
+            })).collect::<Vec<_>>(),
+        }))
+    }
+
+    pub async fn get_sheet_info(
+        &self,
+        workbook_id: &str,
+        sheet_name: &str,
+    ) -> Result<Value, String> {
+        let snapshot = self.get(workbook_id).await?;
+        let (position, sheet) = find_sheet(&snapshot.sheets, sheet_name)?;
+        Ok(json!({
+            "workbook_id": workbook_id,
+            "name": sheet.name,
+            "position": position + 1,
+            "rows": sheet.frame.height(),
+            "columns": sheet.frame.width(),
+            "used_range": used_range(&sheet.frame),
+            "visibility": sheet.visibility.as_str(),
+            "protected": sheet_protection_json(&sheet.protection),
+            "protection_state": sheet_protection_state(&sheet.protection),
+            "column_names": sheet.frame.get_column_names().iter().map(|name| name.to_string()).collect::<Vec<_>>(),
+        }))
+    }
+
+    pub async fn create_sheet(
+        &self,
+        workbook_id: &str,
+        sheet_name: String,
+    ) -> Result<Value, String> {
+        validate_sheet_names(std::slice::from_ref(&sheet_name))?;
+        let handle = self.handle(workbook_id).await?;
+        let mut record = handle.write().await;
+        if record.sheets.len() >= MAX_WORKBOOK_SHEETS {
+            return Err("too_many_sheets: Excel supports up to 255 worksheets".into());
+        }
+        if record
+            .sheets
+            .iter()
+            .any(|sheet| sheet.name.eq_ignore_ascii_case(&sheet_name))
+        {
+            return Err(format!("duplicate_sheet_name: {sheet_name}"));
+        }
+        record.sheets.push(WorkbookSheet {
+            name: sheet_name.clone(),
+            frame: DataFrame::empty(),
+            visibility: SheetVisibility::Visible,
+            protection: SheetProtectionState::Unprotected,
+        });
+        Ok(json!({"workbook_id": workbook_id, "name": sheet_name, "position": record.sheets.len()}))
+    }
+
+    pub async fn delete_sheet(&self, workbook_id: &str, sheet_name: &str) -> Result<Value, String> {
+        let handle = self.handle(workbook_id).await?;
+        let mut record = handle.write().await;
+        if record.sheets.len() <= 1 {
+            return Err("last_sheet: a workbook must retain at least one worksheet".into());
+        }
+        let (index, target) = find_sheet(&record.sheets, sheet_name)?;
+        if target.visibility == SheetVisibility::Visible
+            && !record
+                .sheets
+                .iter()
+                .enumerate()
+                .any(|(other_index, sheet)| {
+                    other_index != index && sheet.visibility == SheetVisibility::Visible
+                })
+        {
+            return Err("last_visible_sheet: at least one worksheet must remain visible".into());
+        }
+        let removed = record.sheets.remove(index);
+        Ok(json!({"workbook_id": workbook_id, "deleted_sheet": removed.name}))
+    }
+
+    pub async fn rename_sheet(
+        &self,
+        workbook_id: &str,
+        old_name: &str,
+        new_name: String,
+    ) -> Result<Value, String> {
+        validate_sheet_names(std::slice::from_ref(&new_name))?;
+        let handle = self.handle(workbook_id).await?;
+        let mut record = handle.write().await;
+        let (index, _) = find_sheet(&record.sheets, old_name)?;
+        if record
+            .sheets
+            .iter()
+            .enumerate()
+            .any(|(other_index, sheet)| {
+                other_index != index && sheet.name.eq_ignore_ascii_case(&new_name)
+            })
+        {
+            return Err(format!("duplicate_sheet_name: {new_name}"));
+        }
+        record.sheets[index].name = new_name.clone();
+        Ok(json!({"workbook_id": workbook_id, "old_name": old_name, "new_name": new_name}))
+    }
+
+    pub async fn copy_sheet(
+        &self,
+        workbook_id: &str,
+        source_name: &str,
+        new_name: String,
+    ) -> Result<Value, String> {
+        validate_sheet_names(std::slice::from_ref(&new_name))?;
+        let handle = self.handle(workbook_id).await?;
+        let mut record = handle.write().await;
+        if record.sheets.len() >= MAX_WORKBOOK_SHEETS {
+            return Err("too_many_sheets: Excel supports up to 255 worksheets".into());
+        }
+        if record
+            .sheets
+            .iter()
+            .any(|sheet| sheet.name.eq_ignore_ascii_case(&new_name))
+        {
+            return Err(format!("duplicate_sheet_name: {new_name}"));
+        }
+        let (_, source) = find_sheet(&record.sheets, source_name)?;
+        let copied = WorkbookSheet {
+            name: new_name.clone(),
+            frame: source.frame.clone(),
+            visibility: source.visibility,
+            protection: source.protection.clone(),
+        };
+        record.sheets.push(copied);
+        Ok(
+            json!({"workbook_id": workbook_id, "source_name": source_name, "name": new_name, "position": record.sheets.len()}),
+        )
+    }
+
+    pub async fn move_sheet(
+        &self,
+        workbook_id: &str,
+        sheet_name: &str,
+        position: usize,
+    ) -> Result<Value, String> {
+        let handle = self.handle(workbook_id).await?;
+        let mut record = handle.write().await;
+        if position == 0 || position > record.sheets.len() {
+            return Err(format!(
+                "invalid_position: expected 1..={}",
+                record.sheets.len()
+            ));
+        }
+        let (old_index, _) = find_sheet(&record.sheets, sheet_name)?;
+        let sheet = record.sheets.remove(old_index);
+        record.sheets.insert(position - 1, sheet);
+        Ok(json!({"workbook_id": workbook_id, "sheet_name": sheet_name, "position": position}))
+    }
+
+    pub async fn set_sheet_visibility(
+        &self,
+        workbook_id: &str,
+        sheet_name: &str,
+        visibility: &str,
+    ) -> Result<Value, String> {
+        let visibility = SheetVisibility::parse(visibility)?;
+        let handle = self.handle(workbook_id).await?;
+        let mut record = handle.write().await;
+        let (index, _) = find_sheet(&record.sheets, sheet_name)?;
+        let visible_count = record
+            .sheets
+            .iter()
+            .filter(|sheet| sheet.visibility == SheetVisibility::Visible)
+            .count();
+        if visibility != SheetVisibility::Visible
+            && record.sheets[index].visibility == SheetVisibility::Visible
+            && visible_count <= 1
+        {
+            return Err("last_visible_sheet: at least one worksheet must remain visible".into());
+        }
+        record.sheets[index].visibility = visibility;
+        Ok(
+            json!({"workbook_id": workbook_id, "sheet_name": sheet_name, "visibility": visibility.as_str()}),
+        )
+    }
+
+    pub async fn protect_sheet(
+        &self,
+        workbook_id: &str,
+        sheet_name: &str,
+        password: Option<String>,
+    ) -> Result<Value, String> {
+        let handle = self.handle(workbook_id).await?;
+        let mut record = handle.write().await;
+        let (_, sheet) = find_sheet_mut(&mut record.sheets, sheet_name)?;
+        if matches!(sheet.protection, SheetProtectionState::Protected(_)) {
+            return Err(format!("sheet_already_protected: {sheet_name}"));
+        }
+        sheet.protection = SheetProtectionState::Protected(SheetProtection { password });
+        Ok(json!({"workbook_id": workbook_id, "sheet_name": sheet_name, "protected": true}))
+    }
+
+    pub async fn unprotect_sheet(
+        &self,
+        workbook_id: &str,
+        sheet_name: &str,
+        password: Option<String>,
+    ) -> Result<Value, String> {
+        let handle = self.handle(workbook_id).await?;
+        let mut record = handle.write().await;
+        let (_, sheet) = find_sheet_mut(&mut record.sheets, sheet_name)?;
+        let protection = match &sheet.protection {
+            SheetProtectionState::Protected(protection) => protection,
+            SheetProtectionState::Unknown => {
+                return Err(format!("protection_state_unknown: {sheet_name}"));
+            }
+            SheetProtectionState::Unprotected => {
+                return Err(format!("sheet_not_protected: {sheet_name}"));
+            }
+        };
+        if protection.password.as_deref() != password.as_deref() {
+            return Err("incorrect_password: password does not match".into());
+        }
+        sheet.protection = SheetProtectionState::Unprotected;
+        Ok(json!({"workbook_id": workbook_id, "sheet_name": sheet_name, "protected": false}))
     }
 
     pub async fn compare(
@@ -397,6 +668,86 @@ fn same_path(left: &Path, right: &Path) -> bool {
         .zip(std::fs::canonicalize(right).ok())
         .is_some_and(|(left, right)| left == right)
         || left == right
+}
+
+impl SheetVisibility {
+    fn parse(value: &str) -> Result<Self, String> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "visible" => Ok(Self::Visible),
+            "hidden" => Ok(Self::Hidden),
+            "very_hidden" | "very hidden" | "veryhidden" => Ok(Self::VeryHidden),
+            _ => Err(format!(
+                "invalid_visibility: expected visible, hidden, or very_hidden; got {value}"
+            )),
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Visible => "visible",
+            Self::Hidden => "hidden",
+            Self::VeryHidden => "very_hidden",
+        }
+    }
+}
+
+fn find_sheet<'a>(
+    sheets: &'a [WorkbookSheet],
+    name: &str,
+) -> Result<(usize, &'a WorkbookSheet), String> {
+    sheets
+        .iter()
+        .enumerate()
+        .find(|(_, sheet)| sheet.name.eq_ignore_ascii_case(name))
+        .ok_or_else(|| format!("sheet_not_found: {name}"))
+}
+
+fn find_sheet_mut<'a>(
+    sheets: &'a mut [WorkbookSheet],
+    name: &str,
+) -> Result<(usize, &'a mut WorkbookSheet), String> {
+    sheets
+        .iter_mut()
+        .enumerate()
+        .find(|(_, sheet)| sheet.name.eq_ignore_ascii_case(name))
+        .ok_or_else(|| format!("sheet_not_found: {name}"))
+}
+
+fn used_range(frame: &DataFrame) -> Option<String> {
+    if frame.width() == 0 {
+        return None;
+    }
+    Some(format!(
+        "A1:{}{}",
+        excel_column_name(frame.width()),
+        frame.height() + 1
+    ))
+}
+
+fn sheet_protection_json(protection: &SheetProtectionState) -> Value {
+    match protection {
+        SheetProtectionState::Unknown => Value::Null,
+        SheetProtectionState::Unprotected => Value::Bool(false),
+        SheetProtectionState::Protected(_) => Value::Bool(true),
+    }
+}
+
+fn sheet_protection_state(protection: &SheetProtectionState) -> &'static str {
+    match protection {
+        SheetProtectionState::Unknown => "unknown",
+        SheetProtectionState::Unprotected => "unprotected",
+        SheetProtectionState::Protected(_) => "protected",
+    }
+}
+
+fn excel_column_name(mut column: usize) -> String {
+    let mut name = Vec::new();
+    while column > 0 {
+        column -= 1;
+        name.push((b'A' + (column % 26) as u8) as char);
+        column /= 26;
+    }
+    name.iter().rev().collect()
 }
 
 fn validate_sheet_names(names: &[String]) -> Result<(), String> {
@@ -570,6 +921,12 @@ fn write_xlsx(
     if sheets.is_empty() {
         return Err("empty_workbook: at least one worksheet is required".into());
     }
+    if !sheets
+        .iter()
+        .any(|sheet| sheet.visibility == SheetVisibility::Visible)
+    {
+        return Err("last_visible_sheet: at least one worksheet must remain visible".into());
+    }
     let mut seen = HashSet::new();
     for sheet in sheets {
         validate_sheet_names(std::slice::from_ref(&sheet.name))?;
@@ -589,6 +946,31 @@ fn write_xlsx(
                     .set_name(&sheet.name)
                     .map_err(std::io::Error::other)?;
                 write_frame_to_worksheet(&sheet.frame, worksheet)?;
+                match sheet.visibility {
+                    SheetVisibility::Visible => {}
+                    SheetVisibility::Hidden => {
+                        worksheet.set_hidden(true);
+                    }
+                    SheetVisibility::VeryHidden => {
+                        worksheet.set_very_hidden(true);
+                    }
+                }
+                if let SheetProtectionState::Protected(protection) = &sheet.protection {
+                    if let Some(password) = &protection.password {
+                        worksheet.protect_with_password(password);
+                    } else {
+                        worksheet.protect();
+                    }
+                }
+            }
+            if let Some(index) = sheets
+                .iter()
+                .position(|sheet| sheet.visibility == SheetVisibility::Visible)
+            {
+                workbook
+                    .worksheet_from_index(index)
+                    .map_err(std::io::Error::other)?
+                    .set_active(true);
             }
             workbook.save_to_writer(file).map_err(std::io::Error::other)
         })
@@ -700,6 +1082,16 @@ pub fn registrations() -> Vec<ToolRegistration> {
         "close_excel",
         "clone_workbook",
         "compare_workbooks",
+        "list_sheets",
+        "get_sheet_info",
+        "create_sheet",
+        "delete_sheet",
+        "rename_sheet",
+        "copy_sheet",
+        "move_sheet",
+        "set_sheet_visibility",
+        "protect_sheet",
+        "unprotect_sheet",
     ]
     .into_iter()
     .map(|name| ToolRegistration {
@@ -746,6 +1138,7 @@ mod tests {
         assert_eq!(info["sheet_count"], 2);
         assert_eq!(info["sheets"][0]["name"], "Data");
         assert_eq!(info["sheets"][0]["rows"], 1);
+        assert_eq!(info["sheets"][0]["used_range"], "A1:B2");
 
         let comparison = manager
             .compare(&left.workbook_id, &right.workbook_id, 100)
@@ -792,5 +1185,119 @@ mod tests {
             .await
             .unwrap_err()
             .starts_with("duplicate_sheet_name:"));
+    }
+
+    #[tokio::test]
+    async fn manages_worksheet_order_visibility_and_protection() {
+        let manager = WorkbookManager::new(4, Arc::new(WriteCoordinator::new()));
+        let workbook = manager
+            .create(vec!["Data".into(), "Notes".into()])
+            .await
+            .unwrap();
+
+        let info = manager
+            .get_sheet_info(&workbook.workbook_id, "data")
+            .await
+            .unwrap();
+        assert!(info["used_range"].is_null());
+        assert_eq!(info["position"], 1);
+
+        manager
+            .create_sheet(&workbook.workbook_id, "Audit".into())
+            .await
+            .unwrap();
+        manager
+            .rename_sheet(&workbook.workbook_id, "Audit", "Log".into())
+            .await
+            .unwrap();
+        manager
+            .copy_sheet(&workbook.workbook_id, "Data", "Data Copy".into())
+            .await
+            .unwrap();
+        manager
+            .move_sheet(&workbook.workbook_id, "Data Copy", 1)
+            .await
+            .unwrap();
+        let sheets = manager.list_sheets(&workbook.workbook_id).await.unwrap();
+        assert_eq!(sheets["sheets"][0]["name"], "Data Copy");
+        assert_eq!(sheets["sheets"][0]["position"], 1);
+        assert!(manager
+            .delete_sheet(&workbook.workbook_id, "missing")
+            .await
+            .unwrap_err()
+            .starts_with("sheet_not_found:"));
+
+        manager
+            .set_sheet_visibility(&workbook.workbook_id, "Data", "hidden")
+            .await
+            .unwrap();
+        manager
+            .set_sheet_visibility(&workbook.workbook_id, "Log", "hidden")
+            .await
+            .unwrap();
+        manager
+            .set_sheet_visibility(&workbook.workbook_id, "Notes", "very_hidden")
+            .await
+            .unwrap();
+        assert!(manager
+            .set_sheet_visibility(&workbook.workbook_id, "Data Copy", "hidden")
+            .await
+            .unwrap_err()
+            .starts_with("last_visible_sheet:"));
+        manager
+            .protect_sheet(&workbook.workbook_id, "Data Copy", Some("secret".into()))
+            .await
+            .unwrap();
+        assert!(manager
+            .unprotect_sheet(&workbook.workbook_id, "Data Copy", Some("wrong".into()),)
+            .await
+            .unwrap_err()
+            .starts_with("incorrect_password:"));
+        assert!(
+            manager
+                .unprotect_sheet(&workbook.workbook_id, "Data Copy", Some("secret".into()),)
+                .await
+                .unwrap()["protected"]
+                == false
+        );
+        manager
+            .protect_sheet(&workbook.workbook_id, "Data Copy", None)
+            .await
+            .unwrap();
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("sheets.xlsx");
+        manager
+            .save(&workbook.workbook_id, Some(&path), false)
+            .await
+            .unwrap();
+        let loaded: calamine::Xlsx<_> = calamine::open_workbook(&path).unwrap();
+        assert_eq!(loaded.sheets_metadata()[0].visible, SheetVisible::Visible);
+        assert_eq!(loaded.sheets_metadata()[1].visible, SheetVisible::Hidden);
+        assert_eq!(
+            loaded.sheets_metadata()[2].visible,
+            SheetVisible::VeryHidden
+        );
+        let mut archive = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+        let mut worksheet_xml = String::new();
+        std::io::Read::read_to_string(
+            &mut archive.by_name("xl/worksheets/sheet1.xml").unwrap(),
+            &mut worksheet_xml,
+        )
+        .unwrap();
+        assert!(worksheet_xml.contains("<sheetProtection"));
+
+        manager
+            .delete_sheet(&workbook.workbook_id, "Notes")
+            .await
+            .unwrap();
+        assert_eq!(
+            manager.list_sheets(&workbook.workbook_id).await.unwrap()["sheets"]
+                .as_array()
+                .unwrap()
+                .len(),
+            3
+        );
+        assert!(manager.close(&workbook.workbook_id).await);
     }
 }

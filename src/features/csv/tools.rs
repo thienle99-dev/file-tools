@@ -408,6 +408,186 @@ impl CsvServer {
         }
     }
 
+    #[tool(
+        description = "List workbook worksheets in their current order with size and state metadata."
+    )]
+    async fn list_sheets(
+        &self,
+        Parameters(p): Parameters<WorkbookIdParams>,
+    ) -> Json<serde_json::Value> {
+        match self.workbooks.list_sheets(&p.workbook_id).await {
+            Ok(sheets) => Json(serde_json::json!({"success": true, "result": sheets})),
+            Err(error) => Json(
+                serde_json::json!({"success": false, "error": error, "code": error.split(':').next().unwrap_or("invalid_workbook")}),
+            ),
+        }
+    }
+
+    #[tool(
+        description = "Get a worksheet's used range, dimensions, columns, visibility, and protection state."
+    )]
+    async fn get_sheet_info(
+        &self,
+        Parameters(p): Parameters<SheetNameParams>,
+    ) -> Json<serde_json::Value> {
+        match self
+            .workbooks
+            .get_sheet_info(&p.workbook_id, &p.sheet_name)
+            .await
+        {
+            Ok(sheet) => Json(serde_json::json!({"success": true, "sheet": sheet})),
+            Err(error) => Json(
+                serde_json::json!({"success": false, "error": error, "code": error.split(':').next().unwrap_or("sheet_not_found")}),
+            ),
+        }
+    }
+
+    #[tool(description = "Create an empty worksheet in a workbook.")]
+    async fn create_sheet(
+        &self,
+        Parameters(p): Parameters<CreateSheetParams>,
+    ) -> Json<serde_json::Value> {
+        match self
+            .workbooks
+            .create_sheet(&p.workbook_id, p.sheet_name)
+            .await
+        {
+            Ok(sheet) => Json(serde_json::json!({"success": true, "sheet": sheet})),
+            Err(error) => Json(
+                serde_json::json!({"success": false, "error": error, "code": error.split(':').next().unwrap_or("excel_error")}),
+            ),
+        }
+    }
+
+    #[tool(
+        description = "Delete a worksheet; at least one worksheet must remain and one must be visible."
+    )]
+    async fn delete_sheet(
+        &self,
+        Parameters(p): Parameters<SheetNameParams>,
+    ) -> Json<serde_json::Value> {
+        match self
+            .workbooks
+            .delete_sheet(&p.workbook_id, &p.sheet_name)
+            .await
+        {
+            Ok(sheet) => Json(serde_json::json!({"success": true, "sheet": sheet})),
+            Err(error) => Json(
+                serde_json::json!({"success": false, "error": error, "code": error.split(':').next().unwrap_or("sheet_not_found")}),
+            ),
+        }
+    }
+
+    #[tool(description = "Rename a worksheet while preserving its data and settings.")]
+    async fn rename_sheet(
+        &self,
+        Parameters(p): Parameters<RenameSheetParams>,
+    ) -> Json<serde_json::Value> {
+        match self
+            .workbooks
+            .rename_sheet(&p.workbook_id, &p.old_name, p.new_name)
+            .await
+        {
+            Ok(sheet) => Json(serde_json::json!({"success": true, "sheet": sheet})),
+            Err(error) => Json(
+                serde_json::json!({"success": false, "error": error, "code": error.split(':').next().unwrap_or("sheet_error")}),
+            ),
+        }
+    }
+
+    #[tool(
+        description = "Copy a worksheet, including its cell data, visibility, and protection settings."
+    )]
+    async fn copy_sheet(
+        &self,
+        Parameters(p): Parameters<CopySheetParams>,
+    ) -> Json<serde_json::Value> {
+        match self
+            .workbooks
+            .copy_sheet(&p.workbook_id, &p.source_name, p.new_name)
+            .await
+        {
+            Ok(sheet) => Json(serde_json::json!({"success": true, "sheet": sheet})),
+            Err(error) => Json(
+                serde_json::json!({"success": false, "error": error, "code": error.split(':').next().unwrap_or("sheet_error")}),
+            ),
+        }
+    }
+
+    #[tool(description = "Move a worksheet to a one-based position in the workbook.")]
+    async fn move_sheet(
+        &self,
+        Parameters(p): Parameters<MoveSheetParams>,
+    ) -> Json<serde_json::Value> {
+        match self
+            .workbooks
+            .move_sheet(&p.workbook_id, &p.sheet_name, p.position)
+            .await
+        {
+            Ok(sheet) => Json(serde_json::json!({"success": true, "sheet": sheet})),
+            Err(error) => Json(
+                serde_json::json!({"success": false, "error": error, "code": error.split(':').next().unwrap_or("sheet_error")}),
+            ),
+        }
+    }
+
+    #[tool(
+        description = "Set a worksheet to visible, hidden, or very_hidden. A workbook must keep a visible sheet."
+    )]
+    async fn set_sheet_visibility(
+        &self,
+        Parameters(p): Parameters<SetSheetVisibilityParams>,
+    ) -> Json<serde_json::Value> {
+        match self
+            .workbooks
+            .set_sheet_visibility(&p.workbook_id, &p.sheet_name, &p.visibility)
+            .await
+        {
+            Ok(sheet) => Json(serde_json::json!({"success": true, "sheet": sheet})),
+            Err(error) => Json(
+                serde_json::json!({"success": false, "error": error, "code": error.split(':').next().unwrap_or("sheet_error")}),
+            ),
+        }
+    }
+
+    #[tool(
+        description = "Protect a worksheet with an optional password. Worksheet protection does not encrypt workbook data."
+    )]
+    async fn protect_sheet(
+        &self,
+        Parameters(p): Parameters<SheetProtectionParams>,
+    ) -> Json<serde_json::Value> {
+        match self
+            .workbooks
+            .protect_sheet(&p.workbook_id, &p.sheet_name, p.password)
+            .await
+        {
+            Ok(sheet) => Json(serde_json::json!({"success": true, "sheet": sheet})),
+            Err(error) => Json(
+                serde_json::json!({"success": false, "error": error, "code": error.split(':').next().unwrap_or("sheet_error")}),
+            ),
+        }
+    }
+
+    #[tool(
+        description = "Remove worksheet protection when the supplied password matches the session setting."
+    )]
+    async fn unprotect_sheet(
+        &self,
+        Parameters(p): Parameters<SheetProtectionParams>,
+    ) -> Json<serde_json::Value> {
+        match self
+            .workbooks
+            .unprotect_sheet(&p.workbook_id, &p.sheet_name, p.password)
+            .await
+        {
+            Ok(sheet) => Json(serde_json::json!({"success": true, "sheet": sheet})),
+            Err(error) => Json(
+                serde_json::json!({"success": false, "error": error, "code": error.split(':').next().unwrap_or("sheet_error")}),
+            ),
+        }
+    }
+
     #[tool(description = "Read a UTF-8 text file, including Markdown files.")]
     fn read_text_file(&self, Parameters(p): Parameters<TextPathParams>) -> Json<serde_json::Value> {
         match crate::features::text::read(
@@ -2379,6 +2559,16 @@ mod tests {
             "close_excel",
             "clone_workbook",
             "compare_workbooks",
+            "list_sheets",
+            "get_sheet_info",
+            "create_sheet",
+            "delete_sheet",
+            "rename_sheet",
+            "copy_sheet",
+            "move_sheet",
+            "set_sheet_visibility",
+            "protect_sheet",
+            "unprotect_sheet",
             "preview_data",
             "get_schema",
             "describe_data",

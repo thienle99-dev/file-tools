@@ -17,7 +17,7 @@ CSV tools written in **Rust + Polars**, exposed over **MCP** (stdio/HTTP). Porte
 ## Features
 
 - **36 CSV and server tools** for loading, inspecting, transforming, tracking, and saving CSV sessions.
-- **8 Excel workbook tools** for multi-sheet loading, saving, export, cloning, and comparison.
+- **18 Excel workbook and worksheet tools** for multi-sheet loading, editing, saving, export, cloning, and comparison.
 - **30 text/Markdown and file-agent tools** for text I/O, navigation, search, patching, file management, archives, tables, and document checks.
 - **History**: snapshot after every operation, undo/redo moves exactly one step.
 - **Auto-save**: off by default; supports after-operation / periodic / hybrid × overwrite / backup / versioned / custom.
@@ -39,6 +39,16 @@ CSV operations use a `session_id`; Excel workbook operations use a `workbook_id`
 | `close_excel` | Đóng workbook session và giải phóng dữ liệu trong bộ nhớ. | `workbook_id` |
 | `clone_workbook` | Nhân bản workbook session cùng các sheet và dữ liệu. | `workbook_id` |
 | `compare_workbooks` | So sánh tên sheet, kích thước và ô giữa hai workbook session. | `left_workbook_id`, `right_workbook_id`; tùy chọn `max_cells` |
+| `list_sheets` | Liệt kê worksheet theo thứ tự, kích thước và trạng thái. | `workbook_id` |
+| `get_sheet_info` | Xem used range, số hàng/cột, visibility và trạng thái bảo vệ. | `workbook_id`, `sheet_name` |
+| `create_sheet` | Tạo worksheet rỗng. | `workbook_id`, `sheet_name` |
+| `delete_sheet` | Xóa worksheet; workbook phải còn ít nhất một sheet và một sheet hiện. | `workbook_id`, `sheet_name` |
+| `rename_sheet` | Đổi tên worksheet mà giữ dữ liệu và thiết lập. | `workbook_id`, `old_name`, `new_name` |
+| `copy_sheet` | Nhân bản dữ liệu và thiết lập của worksheet. | `workbook_id`, `source_name`, `new_name` |
+| `move_sheet` | Đổi vị trí worksheet (vị trí bắt đầu từ 1). | `workbook_id`, `sheet_name`, `position` |
+| `set_sheet_visibility` | Đặt `visible`, `hidden` hoặc `very_hidden`; phải giữ ít nhất một sheet hiện. | `workbook_id`, `sheet_name`, `visibility` |
+| `protect_sheet` | Bảo vệ worksheet bằng mật khẩu tùy chọn; không mã hóa dữ liệu. | `workbook_id`, `sheet_name`; tùy chọn `password` |
+| `unprotect_sheet` | Bỏ bảo vệ khi mật khẩu khớp với thiết lập trong session. | `workbook_id`, `sheet_name`; tùy chọn `password` |
 | `preview_data` | Xem head, tail và trang dữ liệu; có thể chọn cột. | `session_id`; tùy chọn `columns`, `offset`, `limit`, `head_rows`, `tail_rows` |
 | `get_schema` | Xem tên cột, dtype và null quan sát được. | `session_id` |
 | `describe_data` | Thống kê count, null, unique, min/max/mean/median/std và giá trị phổ biến trên tối đa 100.000 dòng đầu. | `session_id`; tùy chọn `max_rows` |
@@ -105,6 +115,8 @@ CSV operations use a `session_id`; Excel workbook operations use a `workbook_id`
 | `trigger_manual_save` | Kích hoạt lưu thủ công theo cấu hình autosave. | `session_id` |
 
 Với `filter_rows`, các toán tử gồm `==`, `!=`, `>`, `<`, `>=`, `<=`, `contains`, `starts_with`, `ends_with`, `in`, `not_in`, `is_null`, `not_null`. Với `add_column`, công thức phải theo grammar được hỗ trợ của server.
+
+Worksheet protection chỉ chặn thao tác chỉnh sửa trong Excel, không mã hóa dữ liệu. Khi mở workbook hiện có, protection metadata được báo là `unknown`; `unprotect_sheet` chỉ xử lý protection đã đặt trong session này.
 
 ## Build and run
 
