@@ -433,13 +433,11 @@ where
     manifest.current_seq = seq;
     manifest.revision_seq = manifest.revision_seq.max(seq);
     let path = manifest_dir.join(format!("{}.manifest.json", manifest.session_id));
-    if let Err(err) = write_manifest_fn(&path, &manifest) {
-        // The manifest may already have been replaced before its parent
-        // directory sync failed. Keep the immutable checkpoint so a visible
-        // manifest can never point at an artifact removed here. If replacement
-        // did not happen, this file is an unreferenced orphan for later cleanup.
-        return Err(err);
-    }
+    // The manifest may already have been replaced before its parent directory
+    // sync failed. Keep the immutable checkpoint so a visible manifest can
+    // never point at an artifact removed here. If replacement did not happen,
+    // this file is an unreferenced orphan for later cleanup.
+    write_manifest_fn(&path, &manifest)?;
     Ok(manifest)
 }
 

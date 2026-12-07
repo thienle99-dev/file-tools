@@ -50,7 +50,14 @@ impl Server {
     ) -> Self {
         let mut command = Command::new(bin_path());
         command
-            .args(["--transport", "stdio", "--log-level", "error"])
+            .args([
+                "--transport",
+                "stdio",
+                "--tool-mode",
+                "full",
+                "--log-level",
+                "error",
+            ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -949,7 +956,9 @@ fn export_csv_formats_over_mcp() {
     let utf16_bytes = std::fs::read(&out_utf16).unwrap();
     assert!(!utf16_bytes.starts_with(&[0xff, 0xfe]));
     let units: Vec<u16> = utf16_bytes
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
         .collect();
     assert!(String::from_utf16(&units).unwrap().contains("name"));
@@ -969,7 +978,9 @@ fn export_csv_formats_over_mcp() {
         &utf16_bom_bytes[2..]
     };
     let units: Vec<u16> = payload
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|chunk| {
             if cfg!(target_endian = "little") {
                 u16::from_le_bytes([chunk[0], chunk[1]])
@@ -989,7 +1000,9 @@ fn export_csv_formats_over_mcp() {
     let utf16_tsv_bytes = std::fs::read(&out_utf16_tsv).unwrap();
     assert!(!utf16_tsv_bytes.starts_with(&[0xfe, 0xff]));
     let units: Vec<u16> = utf16_tsv_bytes
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|chunk| u16::from_be_bytes([chunk[0], chunk[1]]))
         .collect();
     assert!(String::from_utf16(&units).unwrap().contains('\t'));

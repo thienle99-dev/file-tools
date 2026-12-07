@@ -3,6 +3,8 @@
 CSV, Excel, text and structured JSON/XML tools written in **Rust + Polars**, exposed over **MCP** (stdio/HTTP).
 
 > Full docs: [`docs/README.md`](docs/README.md) · Performance report: [`docs/benchmarks/phase-1-performance.md`](docs/benchmarks/phase-1-performance.md)
+>
+> Generated full tool catalog: [`docs/tool-catalog.md`](docs/tool-catalog.md).
 
 ## Table of contents
 
@@ -27,6 +29,14 @@ CSV, Excel, text and structured JSON/XML tools written in **Rust + Polars**, exp
 - **Atomic writes**: shared write coordinator — per-target owner, BLAKE3 fingerprint, temp + fsync + replace, external-modification detection.
 
 ## MCP tools
+
+By default, `tools/list` exposes only `search_tools`, `get_tool_schema`, and `execute_tool` to reduce the initial schema payload. Search accepts the groups `csv`, `excel`, `pbix`, `report_layout`, `json_xml`, `markdown`, `filesystem`, `archive`, and `server`; its result limit defaults to 5 and is capped at 10. Use `--tool-mode full` to expose the complete legacy catalog for debugging and backward compatibility. HTTP remains an unimplemented stub.
+
+```json
+{"name":"search_tools","arguments":{"query":"read spreadsheet","group":"excel","include_schema":true}}
+```
+
+Use `get_tool_schema` for the full original input schema, and `execute_tool` with a registered tool name and its original arguments to call its existing handler. Dispatcher calls preserve the handler's defaults and validation. Meta-tools cannot dispatch themselves.
 
 CSV operations use a `session_id`; Excel workbook operations use a `workbook_id`. `load_csv` and `load_csv_from_content` create a session when `session_id` is omitted. Parameters marked optional can be omitted.
 
@@ -227,6 +237,8 @@ The Report Layout tools include `list_report_pages`, `get_report_page`, `resize_
 
 Filters & Interactions add `add_report_filter`, `remove_report_filter`, `set_page_filters`, `set_visual_filters`, `clear_filters`, `get_visual_interactions`, `set_visual_interactions`, `get_slicer_sync`, `set_slicer_sync`, and `set_drillthrough_fields`. Filters use compatible legacy filter arrays. Visual interaction overrides use page `visualInteractions` entries with `Default`, `DataFilter`, `HighlightFilter`, or `NoFilter`; slicer groups use `singleVisual.syncGroup`. Drillthrough requires complete filter and pod payloads, with matching filter names, parameters, and `boundSection`.
 
+Report Refactoring adds `find_field_references`, `replace_field_references`, `replace_measure_references`, `rename_visuals_batch`, `find_duplicate_visuals`, `find_broken_references`, `find_orphan_resources`, `get_visual_dependencies`, `get_page_dependencies`, and `batch_report_operations`. Cross-table replacements use qualified entity/property names; broken-reference checks accept a caller-supplied tables/columns/measures schema. Orphan resources are candidates based on `Report/Layout` references. Batch operations allow ordered field/measure replacements and visual renames, and roll back the full update if any operation fails.
+
 Worksheet protection chỉ chặn thao tác chỉnh sửa trong Excel, không mã hóa dữ liệu. Khi mở workbook hiện có, protection metadata được báo là `unknown`; `unprotect_sheet` chỉ xử lý protection đã đặt trong session này.
 
 ## Build and run
@@ -237,6 +249,8 @@ cargo build --release
 ```
 
 **CLI**
+
+Generate the complete catalog from the same route registry used at runtime with `./target/release/file-tools --command catalog`; redirect its output to refresh `docs/tool-catalog.md`.
 
 | Flag | Values | Default |
 | --- | --- | --- |

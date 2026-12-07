@@ -80,7 +80,7 @@ impl CsvService {
 
         let checkpoint_due = snapshot.reset_history
             || snapshot.persisted_operation.is_none()
-            || snapshot.seq % cp::CHECKPOINT_INTERVAL == 0;
+            || snapshot.seq.is_multiple_of(cp::CHECKPOINT_INTERVAL);
         if checkpoint_due {
             let entry = cp::write_checkpoint_artifact(
                 &checkpoint_dir,

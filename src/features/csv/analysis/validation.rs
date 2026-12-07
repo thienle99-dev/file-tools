@@ -483,9 +483,7 @@ pub fn find_anomalies(
         }
     }
     let selected = match columns {
-        Some(names) if names.is_empty() => {
-            return Err("invalid_columns: provide at least one column".into())
-        }
+        Some([]) => return Err("invalid_columns: provide at least one column".into()),
         Some(names) => {
             for name in names {
                 if frame.column(name).is_err() {

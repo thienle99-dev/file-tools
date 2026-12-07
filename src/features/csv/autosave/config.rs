@@ -116,12 +116,9 @@ impl AutoSaveConfig {
         .filter_map(|entry_result| {
             let entry = entry_result.ok()?;
             let name = entry.file_name().to_string_lossy().to_string();
-            let Some(sequence) = name
+            let sequence = name
                 .strip_prefix(&session_prefix)
-                .and_then(|name| name.strip_suffix(".csv"))
-            else {
-                return None;
-            };
+                .and_then(|name| name.strip_suffix(".csv"))?;
             sequence.parse::<u64>().ok().map(|n| (n, entry.path()))
         })
         .collect();

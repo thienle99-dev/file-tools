@@ -127,7 +127,7 @@ pub async fn run(
         }
         times.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
         let n = times.len();
-        let median = if n % 2 == 0 {
+        let median = if n.is_multiple_of(2) {
             (times[n / 2 - 1] + times[n / 2]) / 2.0
         } else {
             times[n / 2]

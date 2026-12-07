@@ -30,8 +30,23 @@ struct Server {
 
 impl Server {
     fn start() -> Self {
+        Self::start_mode("full")
+    }
+
+    fn start_discovery() -> Self {
+        Self::start_mode("discovery")
+    }
+
+    fn start_mode(mode: &str) -> Self {
         let mut child = Command::new(bin_path())
-            .args(["--transport", "stdio", "--log-level", "error"])
+            .args([
+                "--transport",
+                "stdio",
+                "--tool-mode",
+                mode,
+                "--log-level",
+                "error",
+            ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -78,6 +93,89 @@ impl Server {
         self.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}}));
         init
     }
+}
+
+#[test]
+fn discovery_mode_exposes_only_meta_tools_and_dispatches_registered_tool() {
+    let mut s = Server::start_discovery();
+    s.initialize();
+    s.send(json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}));
+    let listed = s.recv();
+    let names = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    let mut names = names;
+    names.sort();
+    assert_eq!(names, ["execute_tool", "get_tool_schema", "search_tools"]);
+    let found = s.call(3, "search_tools", json!({"query":"load csv"}));
+    assert!(found["result"]["structuredContent"]["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t["name"] == "load_csv"));
+    let exact = s.call(32, "search_tools", json!({"query":"load_csv"}));
+    assert_eq!(
+        exact["result"]["structuredContent"]["results"][0]["name"],
+        "load_csv"
+    );
+    let bounded = s.call(30, "search_tools", json!({"query":"data","limit":99}));
+    assert!(
+        bounded["result"]["structuredContent"]["results"]
+            .as_array()
+            .unwrap()
+            .len()
+            <= 10
+    );
+    let invalid_group = s.call(
+        31,
+        "search_tools",
+        json!({"query":"load","group":"missing"}),
+    );
+    assert_eq!(invalid_group["error"]["code"], -32602);
+    let schema = s.call(4, "get_tool_schema", json!({"name":"health_check"}));
+    assert!(schema["result"]["structuredContent"]["input_schema"].is_object());
+    let executed = s.call(
+        5,
+        "execute_tool",
+        json!({"name":"health_check","arguments":{}}),
+    );
+    assert_eq!(executed["result"]["structuredContent"]["status"], "healthy");
+    let recursive = s.call(
+        6,
+        "execute_tool",
+        json!({"name":"execute_tool","arguments":{}}),
+    );
+    assert_eq!(recursive["error"]["code"], -32602);
+    let invalid_arguments = s.call(
+        7,
+        "execute_tool",
+        json!({"name":"close_session","arguments":{}}),
+    );
+    assert_eq!(invalid_arguments["result"]["isError"], true);
+
+    // Multiple discovery operations may be in flight at once against the
+    // shared immutable registry.
+    for id in 40..48 {
+        let (name, arguments) = if id % 2 == 0 {
+            ("search_tools", json!({"query":"load csv","limit":5}))
+        } else {
+            ("get_tool_schema", json!({"name":"health_check"}))
+        };
+        s.send(json!({
+            "jsonrpc":"2.0",
+            "id":id,
+            "method":"tools/call",
+            "params":{"name":name,"arguments":arguments}
+        }));
+    }
+    let mut completed_ids = (0..8)
+        .map(|_| s.recv()["id"].as_u64().unwrap())
+        .collect::<Vec<_>>();
+    completed_ids.sort_unstable();
+    assert_eq!(completed_ids, (40..48).collect::<Vec<_>>());
 }
 
 impl Drop for Server {
@@ -406,7 +504,14 @@ fn server_info_returns_structured_content() {
 #[test]
 fn config_env_is_honoured() {
     let mut child = Command::new(bin_path())
-        .args(["--transport", "stdio", "--log-level", "error"])
+        .args([
+            "--transport",
+            "stdio",
+            "--tool-mode",
+            "full",
+            "--log-level",
+            "error",
+        ])
         .env("CSV_MAX_SESSIONS", "3")
         .env("CSV_SESSION_TIMEOUT", "2")
         .stdin(Stdio::piped())

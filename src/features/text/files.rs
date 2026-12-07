@@ -746,7 +746,7 @@ pub fn batch_apply_patches(
             let mut written = Vec::new();
             let mut failure = None;
             for (path, original, updated, _) in &planned {
-                if let Err(error) = coordinator.write(&path, &owner, false, |file| {
+                if let Err(error) = coordinator.write(path, &owner, false, |file| {
                     file.write_all(updated.as_bytes())
                 }) {
                     failure = Some(error.to_string());

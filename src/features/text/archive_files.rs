@@ -19,6 +19,7 @@ pub struct ArchiveFilesResult {
 const MAX_ARCHIVE_ENTRIES: usize = 1000;
 const MAX_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
 
+#[allow(clippy::too_many_arguments)]
 pub fn archive_files(
     coordinator: &WriteCoordinator,
     operation: &str,
@@ -197,7 +198,7 @@ fn extract_zip_archive(
             size_bytes: entry.size(),
             directory: entry.is_dir(),
         });
-        if target.starts_with(destination_directory) == false {
+        if !target.starts_with(destination_directory) {
             return Err("unsafe_archive_path: entry escapes destination".into());
         }
     }

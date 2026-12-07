@@ -6,7 +6,7 @@ use std::sync::Arc;
 use clap::{Parser, ValueEnum};
 
 use file_tools::config::Config;
-use file_tools::features::csv::tools::CsvServer;
+use file_tools::features::csv::tools::{CsvServer, ToolMode};
 use file_tools::server::{check_unique, ServerInfo};
 use file_tools::shared::file_io::write_coordinator::WriteCoordinator;
 
@@ -22,6 +22,14 @@ enum Command {
     Serve,
     /// Measure the engine directly, without the MCP transport.
     Bench,
+    /// Print the complete generated Markdown tool catalog.
+    Catalog,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum CliToolMode {
+    Discovery,
+    Full,
 }
 
 #[derive(Debug, Parser)]
@@ -30,6 +38,10 @@ struct Cli {
     /// Command: serve (default) or bench.
     #[arg(long, value_enum, default_value = "serve")]
     command: Command,
+
+    /// Public MCP tool catalog: compact discovery tools or the full catalog.
+    #[arg(long, value_enum, default_value = "discovery")]
+    tool_mode: CliToolMode,
 
     /// CSV path for `bench`.
     #[arg(long)]
@@ -148,6 +160,10 @@ fn main() -> ExitCode {
             }
         };
     }
+    if matches!(cli.command, Command::Catalog) {
+        print!("{}", CsvServer::tool_catalog_markdown());
+        return ExitCode::SUCCESS;
+    }
 
     // Read and validate configuration before opening the transport.
     let config = match Config::from_env() {
@@ -159,7 +175,13 @@ fn main() -> ExitCode {
     };
 
     // Check for duplicate tool names before inserting routes.
-    let registrations = file_tools::features::registrations();
+    let registrations = CsvServer::registered_tool_names()
+        .into_iter()
+        .map(|name| file_tools::server::ToolRegistration {
+            name,
+            feature: "registry".into(),
+        })
+        .collect::<Vec<_>>();
     if let Err(e) = check_unique(&registrations) {
         eprintln!("khởi động thất bại: {e}");
         return ExitCode::FAILURE;
@@ -192,7 +214,11 @@ fn main() -> ExitCode {
                 }
             };
             rt.block_on(async move {
-                let service = CsvServer::new(&config, coordinator);
+                let mode = match cli.tool_mode {
+                    CliToolMode::Discovery => ToolMode::Discovery,
+                    CliToolMode::Full => ToolMode::Full,
+                };
+                let service = CsvServer::new_with_mode(&config, coordinator, mode);
                 match rmcp::serve_server(service, rmcp::transport::stdio()).await {
                     Ok(running) => {
                         if let Err(e) = running.waiting().await {

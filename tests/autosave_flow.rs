@@ -28,7 +28,14 @@ fn bin_path() -> std::path::PathBuf {
 impl Server {
     fn start() -> Self {
         let mut child = Command::new(bin_path())
-            .args(["--transport", "stdio", "--log-level", "error"])
+            .args([
+                "--transport",
+                "stdio",
+                "--tool-mode",
+                "full",
+                "--log-level",
+                "error",
+            ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
