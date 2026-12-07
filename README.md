@@ -126,6 +126,14 @@ CSV operations use a `session_id`; Excel workbook operations use a `workbook_id`
 | `pack_archive` | Preview hoặc đóng gói thư mục, giữ đường dẫn tương đối trong archive. | `source_directory`, `archive_path`; tùy chọn `recursive`, `dry_run`, `overwrite` |
 | `compare_archives` | So sánh entry thêm, xóa hoặc thay đổi dựa trên kích thước và CRC. | `left_path`, `right_path` |
 | `replace_markdown_section` | Thay phần thân dưới heading, giữ nguyên heading và nội dung khác. | `file_path`, `heading`, `content`; tùy chọn `occurrence` nếu trùng tiêu đề |
+| `read_json` | Đọc JSON, có thể chọn subtree bằng JSON Pointer. | `file_path`; tùy chọn `pointer` |
+| `query_json` | Truy vấn JSON bằng JSON Pointer hoặc JSONPath. | `file_path`, `query`; tùy chọn `query_type`, `max_results` |
+| `patch_json` | Áp dụng JSON Patch RFC 6902; mặc định chỉ preview. | `file_path`, `operations` (`op`, `path`, tùy chọn `from`, `value`); tùy chọn `dry_run` |
+| `validate_json` | Kiểm tra cú pháp JSON và báo dòng/cột lỗi. | `file_path` |
+| `format_json` | Pretty print hoặc compact JSON; mặc định chỉ preview. | `file_path`; tùy chọn `indent`, `sort_keys`, `dry_run` |
+| `diff_json` | So sánh cấu trúc hai file JSON theo JSON Pointer. | `left_path`, `right_path`; tùy chọn `max_differences` |
+| `read_xml` | Đọc XML thành cây element, có thể chọn bằng selector. | `file_path`; tùy chọn `path`, `max_depth` |
+| `patch_xml` | Sửa XML theo selector; mặc định chỉ preview. | `file_path`, `operations` (`op`, `path`, tùy chọn `name`, `value`, `index`, `all`); tùy chọn `dry_run` |
 | `load_csv` | Đọc CSV từ file vào session. | `file_path`; tùy chọn `delimiter`, `encoding`, `session_id` |
 | `load_csv_from_content` | Đọc CSV từ chuỗi nội dung. | `content`; tùy chọn `delimiter`, `has_header`, `session_id` |
 | `load_csv_from_url` | Tải CSV từ URL có giới hạn dung lượng. | `url`; tùy chọn `delimiter`, `session_id` |
@@ -157,6 +165,8 @@ CSV operations use a `session_id`; Excel workbook operations use a `workbook_id`
 | `trigger_manual_save` | Kích hoạt lưu thủ công theo cấu hình autosave. | `session_id` |
 
 Với `filter_rows`, các toán tử gồm `==`, `!=`, `>`, `<`, `>=`, `<=`, `contains`, `starts_with`, `ends_with`, `in`, `not_in`, `is_null`, `not_null`. Với `add_column`, công thức phải theo grammar được hỗ trợ của server.
+
+Nhóm structured giữ thứ tự key của JSON. `query_json` hỗ trợ subset JSONPath gồm `$`, `.key`, `['key']`, `[n]`, `[*]`, `..key` và `..*`. `patch_json` theo RFC 6902 với `add`, `remove`, `replace`, `move`, `copy`, `test`. Selector XML dạng `/root/item[2]` là tuyệt đối, `//item` tìm mọi descendant, chỉ số bắt đầu từ 1; một operation phải khớp đúng một element trừ khi đặt `all=true`. `set_text` thay toàn bộ nội dung con của element, còn `insert_child.index` là vị trí 0-based. `patch_json`, `format_json` và `patch_xml` mặc định `dry_run=true` nên không ghi file cho tới khi truyền `false`.
 
 Worksheet protection chỉ chặn thao tác chỉnh sửa trong Excel, không mã hóa dữ liệu. Khi mở workbook hiện có, protection metadata được báo là `unknown`; `unprotect_sheet` chỉ xử lý protection đã đặt trong session này.
 

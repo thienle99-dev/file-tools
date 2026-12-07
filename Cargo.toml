@@ -53,7 +53,7 @@ polars-io = { version = "0.55", default-features = false, features = ["ipc"] }
 calamine = "=0.39.0"
 
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
 schemars = "1"
 regex = "1"
 clap = { version = "4", features = ["derive"] }
@@ -72,6 +72,7 @@ reqwest = { version = "0.12", default-features = false, features = [
 ] }
 futures-util = "0.3"
 rust_xlsxwriter = { version = "=0.105.0", default-features = false, features = ["constant_memory"] }
+quick-xml = { version = "0.39", default-features = false, features = ["escape-html"] }
 
 # Đọc peak RSS qua getrusage trong bench.
 [target.'cfg(unix)'.dependencies]

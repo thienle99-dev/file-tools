@@ -118,6 +118,14 @@ fn tools_list_contains_registered_tools() {
         "validate_schema",
         "check_data_quality",
         "find_anomalies",
+        "read_json",
+        "query_json",
+        "patch_json",
+        "validate_json",
+        "format_json",
+        "diff_json",
+        "read_xml",
+        "patch_xml",
     ] {
         assert!(
             names.iter().any(|registered| registered == name),

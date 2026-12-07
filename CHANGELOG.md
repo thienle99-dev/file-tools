@@ -4,6 +4,20 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 
 ## Unreleased
 
+### 2026-12-07 — Structured JSON/XML tools
+
+#### Added
+
+- Thêm 8 MCP tools cho file có cấu trúc: `read_json`, `query_json` (JSON Pointer + subset JSONPath), `patch_json` (RFC 6902), `validate_json`, `format_json`, `diff_json`, `read_xml` và `patch_xml`.
+- `patch_json`, `format_json`, `patch_xml` mặc định `dry_run=true`; ghi file qua write coordinator và chỉ ghi khi thao tác thành công.
+- `read_xml` giữ đường dẫn selector cho từng element; `patch_xml` sửa trực tiếp theo byte offset nên giữ nguyên declaration, comment, namespace và định dạng ngoài vùng sửa.
+- Bật `serde_json/preserve_order` để JSON giữ thứ tự key khi đọc, patch và format.
+
+#### Trạng thái kiểm tra
+
+- `cargo check --all-targets --offline`: đạt (trong bản sao tách biệt, do workspace đang có thay đổi PBIX song song).
+- `cargo test --lib structured`: 20/20 đạt; `cargo test --test csv_flow structured_json_and_xml_tools_work_over_mcp` và `cargo test --test mcp_transports tools_list_contains_registered_tools` đạt. Toàn bộ lib suite chạy trong bản sao tách biệt: 172/172 (workspace chính đang có thay đổi PBIX và checkpoint song song).
+
 ### 2026-12-07 — Phase 3: schema, quality, anomaly validation và tool parity
 
 #### Added

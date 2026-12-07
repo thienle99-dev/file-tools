@@ -55,13 +55,28 @@ pub fn registrations() -> Vec<ToolRegistration> {
     .into_iter()
     .collect::<std::collections::HashSet<_>>();
 
+    let structured_names = [
+        "read_json",
+        "query_json",
+        "patch_json",
+        "validate_json",
+        "format_json",
+        "diff_json",
+        "read_xml",
+        "patch_xml",
+    ]
+    .into_iter()
+    .collect::<std::collections::HashSet<_>>();
+
     crate::features::csv::tools::CsvServer::registered_tool_names()
         .into_iter()
         .filter_map(|name| {
             if workbook_names.contains(&name) {
                 return None;
             }
-            let feature = if text_names.contains(name.as_str()) {
+            let feature = if structured_names.contains(name.as_str()) {
+                "structured"
+            } else if text_names.contains(name.as_str()) {
                 "text"
             } else {
                 "csv"

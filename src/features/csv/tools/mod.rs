@@ -14,6 +14,7 @@ mod csv_transform;
 mod excel_cells;
 mod excel_workbook;
 mod file_ops;
+mod structured;
 mod text_files;
 
 use std::sync::Arc;
@@ -292,10 +293,12 @@ impl CsvServer {
             session_timeout_minutes: self.info.session_timeout_minutes,
             max_sessions: self.info.max_sessions,
             capabilities,
-            supported_formats: ["csv", "tsv", "json", "excel", "parquet", "html", "markdown"]
-                .iter()
-                .map(|s| s.to_string())
-                .collect(),
+            supported_formats: [
+                "csv", "tsv", "json", "xml", "excel", "parquet", "html", "markdown",
+            ]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
         })
     }
 
@@ -311,6 +314,7 @@ impl CsvServer {
         Self::tool_router_core()
             + Self::tool_router_excel_workbook()
             + Self::tool_router_text_files()
+            + Self::tool_router_structured()
             + Self::tool_router_file_ops()
             + Self::tool_router_archive_ops()
             + Self::tool_router_csv_data()
@@ -470,6 +474,14 @@ mod tests {
             "pack_archive",
             "compare_archives",
             "replace_markdown_section",
+            "read_json",
+            "query_json",
+            "patch_json",
+            "validate_json",
+            "format_json",
+            "diff_json",
+            "read_xml",
+            "patch_xml",
             "load_csv",
             "load_csv_from_content",
             "load_csv_from_url",

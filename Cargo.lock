@@ -848,6 +848,7 @@ dependencies = [
  "libc",
  "polars",
  "polars-io",
+ "quick-xml 0.39.4",
  "regex",
  "reqwest",
  "rmcp",

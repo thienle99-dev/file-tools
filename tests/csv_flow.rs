@@ -1989,3 +1989,88 @@ fn formula_tools_work_over_mcp() {
         true
     );
 }
+
+#[test]
+fn structured_json_and_xml_tools_work_over_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let json_path = dir.path().join("report.json");
+    std::fs::write(
+        &json_path,
+        r#"{"Report":{"Layout":{"items":[{"id":1,"name":"a"},{"id":2,"name":"b"}]}}}"#,
+    )
+    .unwrap();
+    let xml_path = dir.path().join("layout.xml");
+    std::fs::write(
+        &xml_path,
+        "<Report><Layout><Item id=\"1\">First</Item></Layout></Report>",
+    )
+    .unwrap();
+    let mut s = Server::start_in(Some(dir.path()));
+    let json_arg = json_path.to_string_lossy().to_string();
+    let xml_arg = xml_path.to_string_lossy().to_string();
+
+    let read = s.call(
+        "read_json",
+        json!({"file_path": json_arg, "pointer": "/Report/Layout"}),
+    );
+    assert_eq!(read["success"], true, "read={read}");
+    assert_eq!(read["type"], "object");
+
+    let query = s.call(
+        "query_json",
+        json!({"file_path": json_arg, "query": "$..name"}),
+    );
+    assert_eq!(query["success"], true, "query={query}");
+    assert_eq!(query["count"], 2);
+
+    let patch = s.call(
+        "patch_json",
+        json!({
+            "file_path": json_arg,
+            "operations": [
+                {"op": "add", "path": "/Report/Layout/count", "value": null},
+                {"op": "replace", "path": "/Report/Layout/items/0/name", "value": "z"}
+            ],
+            "dry_run": false
+        }),
+    );
+    assert_eq!(patch["success"], true, "patch={patch}");
+    assert_eq!(patch["applied"], true);
+    let saved = std::fs::read_to_string(&json_path).unwrap();
+    assert!(saved.contains("\"count\":null"), "saved={saved}");
+    assert!(saved.contains("\"name\":\"z\""), "saved={saved}");
+
+    let validate = s.call("validate_json", json!({"file_path": json_arg}));
+    assert_eq!(validate["valid"], true, "validate={validate}");
+
+    let format = s.call(
+        "format_json",
+        json!({"file_path": json_arg, "indent": 0, "dry_run": true}),
+    );
+    assert_eq!(format["success"], true, "format={format}");
+
+    let diff = s.call(
+        "diff_json",
+        json!({"left_path": json_arg, "right_path": json_arg}),
+    );
+    assert_eq!(diff["identical"], true, "diff={diff}");
+
+    let xml = s.call("read_xml", json!({"file_path": xml_arg, "path": "//Item"}));
+    assert_eq!(xml["success"], true, "read_xml={xml}");
+    assert_eq!(xml["count"], 1);
+    assert_eq!(xml["nodes"][0]["path"], "/Report[1]/Layout[1]/Item[1]");
+
+    let xml_patch = s.call(
+        "patch_xml",
+        json!({
+            "file_path": xml_arg,
+            "operations": [{"op": "set_text", "path": "//Item", "value": "Updated"}],
+            "dry_run": false
+        }),
+    );
+    assert_eq!(xml_patch["success"], true, "patch_xml={xml_patch}");
+    assert_eq!(xml_patch["applied"], true);
+    assert!(std::fs::read_to_string(&xml_path)
+        .unwrap()
+        .contains(">Updated<"));
+}
