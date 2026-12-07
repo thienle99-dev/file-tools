@@ -4,6 +4,27 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 
 ## Unreleased
 
+### 2026-12-07 — Workbook sessions và concurrency Phase 2
+
+#### Added
+
+- Thêm các MCP tools `load_excel`, `create_excel`, `get_workbook_info`, `save_excel`, `export_excel`, `close_excel`, `clone_workbook`, `compare_workbooks` cho workbook nhiều sheet; XLSX được đọc bằng Calamine và ghi qua write coordinator.
+- Workbook source/save giữ file ownership theo session; close giải phóng ownership. Sheet name, workbook quota, file size, Excel dimensions và export một sheet được kiểm tra.
+- Mutation Polars chạy qua `tokio::task::spawn_blocking`, vẫn giữ mutation lock theo session. Có thể giới hạn thread pool bằng `POLARS_MAX_THREADS`.
+- Thêm MCP lifecycle/round-trip coverage cho workbook và kiểm tra lỗi filesystem thật khi checkpoint directory path là file.
+
+#### Ghi chú hiệu năng
+
+- Không có số đo throughput sau thay đổi concurrency vì release build không hoàn tất linking trong môi trường hiện tại. O-11 benchmark là follow-up.
+- O-10 vẫn ở mức RSS 500 MB giảm 16.2% so với Python + Polars, dưới ngưỡng 20%; D-14 chấp nhận Phase 1 đạt một phần.
+
+#### Trạng thái kiểm tra
+
+- `cargo check --all-targets --locked`: đạt.
+- `cargo fmt --all -- --check`: đạt.
+- `cargo test --locked`: 140 unit + 14 autosave + 28 CSV/MCP + 5 transport = 187 đạt, gồm test xác nhận mutation chậm không chặn session khác trên async executor.
+- `git diff --check`: đạt.
+
 ### 2026-12-07 — Phase 2: checkpoint theo chu kỳ và cast `ignore`
 
 #### Added
@@ -13,12 +34,13 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 - Nếu manifest không hợp lệ hoặc session thiếu/hỏng artifact được tham chiếu, startup phát cảnh báo và giữ artifacts để chẩn đoán. Nếu manifest replace đã hiển thị nhưng fsync thư mục lỗi, session đánh dấu durability không xác định; mutation/save tiếp theo phải đọc lại, xác thực và đồng bộ manifest trước khi tiếp tục.
 - `change_column_type(errors="ignore")` giờ giữ nguyên toàn bộ cột và dtype ban đầu nếu cast strict thất bại, theo `astype(errors="ignore")` của pandas. `coerce` và `raise` giữ semantics riêng.
 - Đóng session abort và đợi periodic autosave task trước khi nhả quyền file; regression test xác nhận timer không ghi sau close.
+- Hybrid autosave được kiểm tra qua MCP: lưu sau operation và ghi lại ở timer tick. Regression test cũng xác nhận lọc sau `drop` null vẫn trả dòng khớp, UTF-16 có BOM đúng byte order, và export sai format không làm thay đổi bytes file nguồn.
 - Thêm test replay cho 12 operation variants, crash point của operation log trước/sau manifest replace, và MCP flow 104 mutation → retention 100 → restart → undo → restart → redo.
 
 #### Trạng thái kiểm tra
 
 - `cargo check --offline --locked --all-targets`: đạt.
-- Unit suite: 126/126; `autosave_flow`: 13/13; `csv_flow`: 25/25; `mcp_transports`: 5/5. Tổng 169/169 đạt khi chạy serial với quyền bind loopback cho URL fixtures.
+- Unit suite: 140/140; `autosave_flow`: 14/14; `csv_flow`: 28/28; `mcp_transports`: 5/5. Tổng 187/187 đạt.
 - `cargo fmt --all -- --check` và `git diff --check`: đạt.
 
 ### 2026-12-06 — Phase 2: ghi nhận hành vi recovery hiện tại

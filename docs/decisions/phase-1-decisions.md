@@ -22,11 +22,11 @@ Tham chiếu: [Plan](../csv-rust-migration-plan.md) · [Báo cáo performance Ph
 
 ## Việc còn mở
 
-| # | Việc | Chặn gì |
+| # | Việc | Chặn gì / trạng thái |
 | --- | --- | --- |
 | O-09 | Review độc lập số liệu/harness lần đo 7 | Xác nhận độc lập trước khi dùng cho quyết định cuối |
-| O-10 | Cải thiện RSS 500 MB vs Python + Polars (16.2% → ≥20%) | Cổng 2 đạt toàn bộ |
-| O-11 | Cải thiện concurrency nhiều session (spawn_blocking, giới hạn Polars thread pool) | Phase 2 |
+| O-10 | Cải thiện RSS 500 MB vs Python + Polars (16.2% → ≥20%) | Chỉ chặn tuyên bố cổng 2 đạt toàn bộ; D-14 chấp nhận kết quả Phase 1 đạt một phần |
+| O-11 | Cải thiện concurrency nhiều session (spawn_blocking, giới hạn Polars thread pool) | Mutation chuyển sang `spawn_blocking`; Polars có thể giới hạn bằng `POLARS_MAX_THREADS`. Benchmark throughput sau thay đổi vẫn cần chạy |
 | O-12 | Tăng lên ≥30 lượt nếu báo p95 | Độ chính xác p95 |
 
 ## Điều hướng

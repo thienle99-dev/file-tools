@@ -44,6 +44,8 @@ Hai envelope output đang tồn tại:
 
 Rust Excel export tạo một sheet `Sheet1` với header ở dòng đầu. Null và NaN/Infinity thành ô rỗng; boolean, số nguyên/float cơ bản và số nguyên 64-bit trong miền chính xác 53-bit ghi theo kiểu cell tương ứng. Số nguyên 64-bit vượt miền chính xác ghi dạng text để tránh mất chữ số; datetime, decimal, binary và kiểu lồng nhau được xuất thành text. Excel chỉ nhận UTF-8, tối đa 1.048.576 dòng (bao gồm header) và 16.384 cột.
 
+Khi export trùng đường dẫn file nguồn của session, chỉ `csv` được phép với nguồn `.csv`, hoặc `tsv` với nguồn `.tsv`. Format khác bị từ chối trước khi ghi; export khác định dạng cần đường dẫn riêng.
+
 ## 4. Nhóm transform (10 tool)
 
 | Tool | Input (mặc định) | Output | Session | History | File | Class đích |

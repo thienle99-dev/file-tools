@@ -620,6 +620,56 @@ fn load_from_content_works() {
 }
 
 #[test]
+fn content_and_url_load_clear_previous_source_overwrite_target() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let dir = tempfile::tempdir().unwrap();
+    let csv = write_csv(dir.path(), "source.csv", SAMPLE);
+    let source_bytes = std::fs::read(&csv).unwrap();
+    let mut server = Server::start_in(Some(dir.path()));
+    let loaded = server.call("load_csv", json!({"file_path": csv.to_string_lossy()}));
+    let session_id = loaded["session_id"].as_str().unwrap().to_string();
+    assert_eq!(loaded["success"], true, "local load={loaded}");
+
+    let content = server.call(
+        "load_csv_from_content",
+        json!({"session_id": session_id, "content": "name,value\ncontent,7\n"}),
+    );
+    assert_eq!(content["success"], true, "content load={content}");
+    assert!(
+        server.call("get_session_info", json!({"session_id": session_id}))["file_path"].is_null()
+    );
+    assert_eq!(std::fs::read(&csv).unwrap(), source_bytes);
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let body = "name,value\nurl,9\n".to_string();
+    let url_server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = [0u8; 1024];
+        let _ = stream.read(&mut request);
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/csv\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        stream.write_all(response.as_bytes()).unwrap();
+    });
+    let url = format!("http://{address}/replacement.csv");
+    let from_url = server.call(
+        "load_csv_from_url",
+        json!({"session_id": session_id, "url": url}),
+    );
+    url_server.join().unwrap();
+    assert_eq!(from_url["success"], true, "URL load={from_url}");
+    assert!(
+        server.call("get_session_info", json!({"session_id": session_id}))["file_path"].is_null()
+    );
+    assert_eq!(std::fs::read(&csv).unwrap(), source_bytes);
+}
+
+#[test]
 fn failed_load_inputs_do_not_consume_session_quota() {
     let dir = tempfile::tempdir().unwrap();
     let empty = dir.path().join("empty.csv");
@@ -718,6 +768,31 @@ fn change_column_type_coerce_reports_conversion_errors_over_mcp() {
 }
 
 #[test]
+fn failed_raise_cast_keeps_frame_dtype_and_revision_count() {
+    let mut s = Server::start();
+    let loaded = s.call(
+        "load_csv_from_content",
+        json!({"content": "value\n12\nbad\n"}),
+    );
+    let sid = loaded["session_id"].as_str().unwrap();
+    let before = s.call("get_session_info", json!({"session_id": sid}));
+    assert_eq!(before["revisions"], 1);
+
+    let cast = s.call(
+        "change_column_type",
+        json!({"session_id": sid, "column": "value", "dtype": "int", "errors": "raise"}),
+    );
+    assert_eq!(cast["success"], false, "invalid cast should fail: {cast}");
+
+    let after = s.call("get_session_info", json!({"session_id": sid}));
+    assert_eq!(after["revisions"], before["revisions"]);
+    assert_eq!(after["column_names"], before["column_names"]);
+    assert_eq!(after["rows"], before["rows"]);
+    let preview = s.call("preview_data", json!({"session_id": sid}));
+    assert_eq!(preview["data"]["page"][1]["value"], "bad");
+}
+
+#[test]
 fn add_formula_column_over_mcp() {
     let dir = tempfile::tempdir().unwrap();
     let csv = write_csv(dir.path(), "d.csv", SAMPLE);
@@ -813,11 +888,14 @@ fn history_restore_clear_export_over_mcp() {
     );
 
     // export_history with a bad format is rejected.
+    let bad_target = dir.path().join("h.xml");
+    std::fs::write(&bad_target, b"keep-existing-bytes").unwrap();
     let bad = s.call(
         "export_history",
-        json!({"session_id": sid, "file_path": dir.path().join("h.xml").to_string_lossy(), "format": "xml"}),
+        json!({"session_id": sid, "file_path": bad_target.to_string_lossy(), "format": "xml"}),
     );
     assert_eq!(bad["success"], false, "format lạ phải bị từ chối: {bad}");
+    assert_eq!(std::fs::read(&bad_target).unwrap(), b"keep-existing-bytes");
 
     // clear_history keeps the frame; undo after clear returns to the anchor.
     let c = s.call("clear_history", json!({"session_id": sid}));
@@ -846,6 +924,22 @@ fn export_csv_formats_over_mcp() {
     assert_eq!(r["success"], true, "csv export={r}");
     assert!(out_csv.exists());
 
+    let source_before_mismatch = std::fs::read(&csv).unwrap();
+    let wrong_format = s.call(
+        "export_csv",
+        json!({"session_id": sid, "file_path": csv.to_string_lossy(), "format": "parquet"}),
+    );
+    assert_eq!(
+        wrong_format["success"], false,
+        "wrong source format={wrong_format}"
+    );
+    assert_eq!(wrong_format["code"], "format_mismatch");
+    assert_eq!(
+        std::fs::read(&csv).unwrap(),
+        source_before_mismatch,
+        "rejecting a format mismatch must preserve source bytes"
+    );
+
     let out_utf16 = dir.path().join("out-utf16.csv");
     let r = s.call(
         "export_csv",
@@ -857,6 +951,32 @@ fn export_csv_formats_over_mcp() {
     let units: Vec<u16> = utf16_bytes
         .chunks_exact(2)
         .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
+        .collect();
+    assert!(String::from_utf16(&units).unwrap().contains("name"));
+
+    let out_utf16_bom = dir.path().join("out-utf16-bom.csv");
+    let r = s.call(
+        "export_csv",
+        json!({"session_id": sid, "file_path": out_utf16_bom.to_string_lossy(), "format": "csv", "encoding": "utf-16"}),
+    );
+    assert_eq!(r["success"], true, "utf-16 csv export={r}");
+    let utf16_bom_bytes = std::fs::read(&out_utf16_bom).unwrap();
+    let payload = if cfg!(target_endian = "little") {
+        assert!(utf16_bom_bytes.starts_with(&[0xff, 0xfe]));
+        &utf16_bom_bytes[2..]
+    } else {
+        assert!(utf16_bom_bytes.starts_with(&[0xfe, 0xff]));
+        &utf16_bom_bytes[2..]
+    };
+    let units: Vec<u16> = payload
+        .chunks_exact(2)
+        .map(|chunk| {
+            if cfg!(target_endian = "little") {
+                u16::from_le_bytes([chunk[0], chunk[1]])
+            } else {
+                u16::from_be_bytes([chunk[0], chunk[1]])
+            }
+        })
         .collect();
     assert!(String::from_utf16(&units).unwrap().contains("name"));
 
@@ -947,6 +1067,19 @@ fn export_csv_formats_over_mcp() {
         worksheet.contains("<v>100</v>"),
         "numeric cells should remain numeric: {worksheet}"
     );
+    let mut workbook: calamine::Xlsx<_> = calamine::open_workbook(&out_excel).unwrap();
+    let sheet = calamine::Reader::worksheet_range(&mut workbook, "Sheet1").unwrap();
+    assert_eq!(sheet.height(), 5, "header plus four data rows");
+    assert_eq!(sheet.width(), 3);
+    assert_eq!(
+        sheet.get_value((0, 0)),
+        Some(&calamine::Data::String("name".into()))
+    );
+    assert_eq!(
+        sheet.get_value((1, 0)),
+        Some(&calamine::Data::String("An".into()))
+    );
+    assert_eq!(sheet.get_value((1, 2)), Some(&calamine::Data::Float(100.0)));
 
     // UTF-16 is only valid for CSV/TSV and must not touch an Excel target.
     let invalid_excel = dir.path().join("invalid-encoding.xlsx");

@@ -987,6 +987,24 @@ mod tests {
     }
 
     #[test]
+    fn filter_after_drop_nulls_keeps_matching_rows() {
+        let df = df!("a" => [None::<i64>, Some(10), Some(20)]).unwrap();
+        let (dropped, _) = fill_missing_values(&df, "drop", None, None).unwrap();
+        let filtered = filter_rows(
+            &dropped,
+            &[("a".into(), ">".into(), Some(serde_json::json!(15)))],
+            "and",
+        )
+        .unwrap();
+
+        assert_eq!(filtered.height(), 1);
+        assert_eq!(
+            filtered.column("a").unwrap().i64().unwrap().get(0),
+            Some(20)
+        );
+    }
+
+    #[test]
     fn fill_missing_fill_value() {
         let df = df!("a" => [Some(1i64), None, Some(3)]).unwrap();
         let (out, _) = fill_missing_values(&df, "fill", Some(&serde_json::json!(0)), None).unwrap();

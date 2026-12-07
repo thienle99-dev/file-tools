@@ -305,6 +305,52 @@ fn periodic_timer_writes_the_latest_committed_revision() {
 }
 
 #[test]
+fn hybrid_autosave_writes_after_operation_and_on_timer_tick() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_csv, mut s, sid) = setup(dir.path());
+    let backup_dir = dir.path().join("hybrid");
+    let configured = s.call(
+        "configure_auto_save",
+        json!({"session_id": sid, "enabled": true, "mode": "hybrid",
+               "strategy": "backup", "interval_seconds": 1,
+               "backup_dir": backup_dir.to_string_lossy()}),
+    );
+    assert_eq!(configured["success"], true, "configure={configured}");
+    assert_eq!(
+        configured["timer_running"], true,
+        "hybrid timer={configured}"
+    );
+
+    let mutation = s.call(
+        "filter_rows",
+        json!({"session_id": sid, "conditions": [{"column": "salary", "operator": ">", "value": 150}]}),
+    );
+    assert_eq!(mutation["success"], true, "mutation={mutation}");
+    let files: Vec<_> = std::fs::read_dir(&backup_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(files.len(), 1, "after-operation should save immediately");
+    let first_mtime = std::fs::metadata(&files[0]).unwrap().modified().unwrap();
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    loop {
+        let next_mtime = std::fs::metadata(&files[0]).unwrap().modified().unwrap();
+        if next_mtime > first_mtime {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "hybrid timer did not write the latest committed revision"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    let disabled = s.call("disable_auto_save", json!({"session_id": sid}));
+    assert_eq!(disabled["success"], true, "disable={disabled}");
+}
+
+#[test]
 fn closing_session_stops_periodic_timer_before_later_write() {
     let dir = tempfile::tempdir().unwrap();
     let (csv, mut s, sid) = setup(dir.path());

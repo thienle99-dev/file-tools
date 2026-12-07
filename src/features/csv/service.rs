@@ -238,7 +238,7 @@ impl CsvService {
         apply: F,
     ) -> Result<CommitResult, ServiceError>
     where
-        F: FnOnce(&DataFrame) -> Result<DataFrame, ServiceError>,
+        F: FnOnce(&DataFrame) -> Result<DataFrame, ServiceError> + Send + 'static,
     {
         self.commit_inner(session_id, operation, None, apply).await
     }
@@ -254,7 +254,7 @@ impl CsvService {
         apply: F,
     ) -> Result<CommitResult, ServiceError>
     where
-        F: FnOnce(&DataFrame) -> Result<DataFrame, ServiceError>,
+        F: FnOnce(&DataFrame) -> Result<DataFrame, ServiceError> + Send + 'static,
     {
         self.commit_inner(session_id, operation, Some(persisted_operation), apply)
             .await
@@ -268,7 +268,7 @@ impl CsvService {
         apply: F,
     ) -> Result<CommitResult, ServiceError>
     where
-        F: FnOnce(&DataFrame) -> Result<DataFrame, ServiceError>,
+        F: FnOnce(&DataFrame) -> Result<DataFrame, ServiceError> + Send + 'static,
     {
         let handle = self.sessions.get(session_id).await?;
         let lock = {
@@ -280,7 +280,12 @@ impl CsvService {
         self.reconcile_checkpoint_durability(&mut session)?;
 
         let current = session.frame().ok_or(ServiceError::EmptyDataFrame)?;
-        let next = apply(&current)?;
+        // Polars transformations are synchronous and may be CPU-heavy. Keep
+        // the session mutation lock held, but run the work on Tokio's blocking
+        // pool so it does not occupy an async executor worker.
+        let next = tokio::task::spawn_blocking(move || apply(&current))
+            .await
+            .map_err(|error| ServiceError::Engine(format!("mutation_worker_failed: {error}")))??;
         let frame = Arc::new(next);
         let (rows, columns) = frame.shape();
 
@@ -916,6 +921,30 @@ impl CsvService {
             return Err(ServiceError::FormatMismatch(format.to_string()));
         }
 
+        // A same-session export may reuse the source's write ownership. Keep
+        // its delimited file format intact when the destination resolves to
+        // the loaded source path; other formats must use a separate target.
+        if let Some(source) = session.state.file_path.as_deref() {
+            let source =
+                crate::shared::file_io::atomic_write::normalize(std::path::Path::new(source));
+            let destination = crate::shared::file_io::atomic_write::normalize(path);
+            if source == destination {
+                let expected = if std::path::Path::new(&source)
+                    .extension()
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("tsv"))
+                {
+                    "tsv"
+                } else {
+                    "csv"
+                };
+                if fmt != expected {
+                    return Err(ServiceError::FormatMismatch(format!(
+                        "source_format_mismatch: expected {expected}, got {fmt}"
+                    )));
+                }
+            }
+        }
+
         let (key, _timing) = self
             .coordinator
             .write_profiled(path, &owner, true, |file| {
@@ -1400,6 +1429,39 @@ mod tests {
         df!("a" => vals.to_vec()).unwrap()
     }
 
+    #[tokio::test(flavor = "current_thread")]
+    async fn slow_mutation_does_not_block_other_session_on_async_executor() {
+        let (service, sessions) = service();
+        let service = Arc::new(service);
+        let slow_id = sessions.create().await.unwrap();
+        let fast_id = sessions.create().await.unwrap();
+        service.load(&slow_id, frame(&[1]), None).await.unwrap();
+        service.load(&fast_id, frame(&[2]), None).await.unwrap();
+
+        let slow_service = service.clone();
+        let slow = tokio::spawn(async move {
+            slow_service
+                .commit(&slow_id, "slow", move |current| {
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                    Ok(current.clone())
+                })
+                .await
+        });
+
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        let fast_commit = tokio::time::timeout(
+            std::time::Duration::from_millis(300),
+            service.commit(&fast_id, "fast", |current| Ok(current.clone())),
+        )
+        .await;
+        assert!(
+            fast_commit.is_ok(),
+            "another session should progress while Polars work blocks"
+        );
+        fast_commit.unwrap().unwrap();
+        slow.await.unwrap().unwrap();
+    }
+
     #[test]
     fn utf16_writer_handles_utf8_sequences_split_across_chunks() {
         use std::io::Write;
@@ -1574,7 +1636,7 @@ mod tests {
                 .unwrap();
             Ok(next)
         };
-        svc.commit(&id, "add_ten", |df| increment(df, 10))
+        svc.commit(&id, "add_ten", move |df| increment(df, 10))
             .await
             .unwrap();
 
@@ -1596,7 +1658,7 @@ mod tests {
             session.state.checkpoint_durability_uncertain = true;
         }
 
-        svc.commit(&id, "add_one", |df| increment(df, 1))
+        svc.commit(&id, "add_one", move |df| increment(df, 1))
             .await
             .unwrap();
         assert_eq!(

@@ -708,6 +708,37 @@ mod tests {
     }
 
     #[test]
+    fn checkpoint_write_reports_real_filesystem_directory_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let not_a_directory = dir.path().join("checkpoint-store");
+        std::fs::write(&not_a_directory, b"occupy the expected directory path").unwrap();
+        let result = write_checkpoint(
+            &not_a_directory,
+            Manifest {
+                session_id: "s1".into(),
+                revision_seq: 0,
+                current_seq: 0,
+                dirty_revision: None,
+                checkpoints: BTreeMap::new(),
+                operation_logs: BTreeMap::new(),
+                retained_revision_ids: Vec::new(),
+            },
+            1,
+            "edit",
+            "s1_000001",
+            &sample_frame(),
+        );
+        assert!(
+            result.is_err(),
+            "a regular file cannot serve as the checkpoint directory"
+        );
+        assert_eq!(
+            std::fs::read(&not_a_directory).unwrap(),
+            b"occupy the expected directory path"
+        );
+    }
+
+    #[test]
     fn writing_same_sequence_keeps_old_manifest_checkpoint_readable() {
         let dir = tempfile::tempdir().unwrap();
         let original = write_checkpoint(
