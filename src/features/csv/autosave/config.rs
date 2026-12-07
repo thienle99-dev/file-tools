@@ -100,9 +100,9 @@ impl AutoSaveConfig {
     /// Only applies when the strategy produces files in `backup_dir` with a
     /// predictable naming pattern. Returns the number of files removed.
     pub fn prune_backups(&self, session_id: &str, max_backups: usize) -> std::io::Result<usize> {
-        let prefix = match self.strategy {
-            AutoSaveStrategy::Backup => "backup_",
-            AutoSaveStrategy::Versioned => "version_",
+        let session_prefix = match self.strategy {
+            AutoSaveStrategy::Backup => format!("backup_{session_id}_"),
+            AutoSaveStrategy::Versioned => format!("version_{session_id}_v"),
             _ => return Ok(0),
         };
 
@@ -116,22 +116,13 @@ impl AutoSaveConfig {
         .filter_map(|entry_result| {
             let entry = entry_result.ok()?;
             let name = entry.file_name().to_string_lossy().to_string();
-            let full_prefix = format!("{}{}", prefix, session_id);
-            if !(name.starts_with(&full_prefix) && name.ends_with(".csv")) {
+            let Some(sequence) = name
+                .strip_prefix(&session_prefix)
+                .and_then(|name| name.strip_suffix(".csv"))
+            else {
                 return None;
-            }
-            let num = if self.strategy == AutoSaveStrategy::Backup {
-                name.split('_')
-                    .next_back()
-                    .and_then(|s| s.trim_end_matches(".csv").parse::<u64>().ok())
-            } else {
-                // version_<id>_v<NNNN>.csv → last segment is v<NNNN>.csv
-                name.split('_')
-                    .next_back()
-                    .and_then(|s| s.strip_prefix('v'))
-                    .and_then(|s| s.trim_end_matches(".csv").parse::<u64>().ok())
             };
-            num.map(|n| (n, entry.path()))
+            sequence.parse::<u64>().ok().map(|n| (n, entry.path()))
         })
         .collect();
 
@@ -278,5 +269,47 @@ mod tests {
         assert!(remaining.iter().any(|f| f.contains("v0003")));
         assert!(remaining.iter().any(|f| f.contains("v0004")));
         assert!(remaining.iter().any(|f| f.contains("v0005")));
+    }
+
+    #[test]
+    fn retention_does_not_match_a_session_with_a_shared_prefix() {
+        let dir = tempfile::tempdir().unwrap();
+        for (strategy, own_old, own_new, other, malformed) in [
+            (
+                AutoSaveStrategy::Backup,
+                "backup_team_000001.csv",
+                "backup_team_000002.csv",
+                "backup_team_archive_000003.csv",
+                "backup_team_notes.csv",
+            ),
+            (
+                AutoSaveStrategy::Versioned,
+                "version_team_v0001.csv",
+                "version_team_v0002.csv",
+                "version_team_archive_v0003.csv",
+                "version_team_vnotes.csv",
+            ),
+        ] {
+            std::fs::write(dir.path().join(own_old), "old").unwrap();
+            std::fs::write(dir.path().join(own_new), "new").unwrap();
+            std::fs::write(dir.path().join(other), "other session").unwrap();
+            std::fs::write(dir.path().join(malformed), "unmanaged").unwrap();
+            let config = AutoSaveConfig {
+                enabled: true,
+                strategy,
+                backup_dir: dir.path().to_path_buf(),
+                ..Default::default()
+            };
+
+            assert_eq!(config.prune_backups("team", 1).unwrap(), 1);
+            assert!(!dir.path().join(own_old).exists());
+            assert!(dir.path().join(own_new).is_file());
+            assert!(dir.path().join(other).is_file());
+            assert!(dir.path().join(malformed).is_file());
+
+            for name in [own_new, other, malformed] {
+                std::fs::remove_file(dir.path().join(name)).unwrap();
+            }
+        }
     }
 }

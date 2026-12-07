@@ -60,6 +60,7 @@ Rust Excel export tạo một sheet `Sheet1` với header ở dòng đầu. Null
 | `update_column` | `session_id`*, `column`*, `operation`*, `value=None`, `pattern=None`, `replacement=None` | `{success, column, operation, original_sample, updated_sample, rows_updated}` | thay cột | `entry` UPDATE_COLUMN | none | D |
 
 `dtype` nhận: `int`, `float`, `str`, `bool`, `datetime`, `category`.
+`errors` nhận `coerce`, `raise`, `ignore`; `coerce` dùng non-strict numeric cast và biến token sai/tràn miền thành null. `conversion_errors` là số giá trị non-null bị chuyển thành null, không tính null đã có trước. `raise` giữ lỗi trước khi commit revision. `ignore` thử cast strict; nếu có giá trị không chuyển được thì giữ nguyên toàn bộ cột và dtype ban đầu, theo semantics `astype(errors="ignore")` của pandas.
 `strategy` nhận: `drop`, `fill`, `forward`, `backward`, `mean`, `median`, `mode`.
 `operation` nhận: `replace`, `extract`, `split`, `strip`, `upper`, `lower`, `fill`.
 `keep` nhận: `first`, `last`, `none` (ánh xạ `False`).

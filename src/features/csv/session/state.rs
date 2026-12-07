@@ -37,6 +37,9 @@ pub struct SessionState {
     pub revision_seq: u64,
     /// Manifest for checkpoint persistence.
     pub manifest: Option<Manifest>,
+    /// A manifest replacement may have succeeded while its final directory
+    /// fsync failed. Mutations must reconcile it before proceeding.
+    pub checkpoint_durability_uncertain: bool,
     /// Maximum history size (for retention).
     pub max_history: usize,
 }
@@ -52,6 +55,7 @@ impl SessionState {
             scheduler: Arc::new(crate::features::csv::autosave::scheduler::Scheduler::new()),
             revision_seq: 0,
             manifest: None,
+            checkpoint_durability_uncertain: false,
             max_history,
         }
     }

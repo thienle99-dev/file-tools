@@ -92,6 +92,54 @@ pub fn registrations() -> Vec<ToolRegistration> {
             feature: "text".into(),
         },
         ToolRegistration {
+            name: "diff_files".into(),
+            feature: "text".into(),
+        },
+        ToolRegistration {
+            name: "get_file_info".into(),
+            feature: "text".into(),
+        },
+        ToolRegistration {
+            name: "create_directory".into(),
+            feature: "text".into(),
+        },
+        ToolRegistration {
+            name: "copy_file".into(),
+            feature: "text".into(),
+        },
+        ToolRegistration {
+            name: "move_file".into(),
+            feature: "text".into(),
+        },
+        ToolRegistration {
+            name: "delete_file".into(),
+            feature: "text".into(),
+        },
+        ToolRegistration {
+            name: "read_file_bytes".into(),
+            feature: "text".into(),
+        },
+        ToolRegistration {
+            name: "find_files_by_content".into(),
+            feature: "text".into(),
+        },
+        ToolRegistration {
+            name: "batch_read_files".into(),
+            feature: "text".into(),
+        },
+        ToolRegistration {
+            name: "batch_apply_patches".into(),
+            feature: "text".into(),
+        },
+        ToolRegistration {
+            name: "get_directory_tree".into(),
+            feature: "text".into(),
+        },
+        ToolRegistration {
+            name: "archive_files".into(),
+            feature: "text".into(),
+        },
+        ToolRegistration {
             name: "replace_markdown_section".into(),
             feature: "text".into(),
         },

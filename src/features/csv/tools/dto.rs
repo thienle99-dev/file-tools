@@ -89,6 +89,113 @@ pub struct ApplyFilePatchParams {
     pub dry_run: Option<bool>,
 }
 
+#[derive(Debug, serde::Deserialize, JsonSchema)]
+pub struct DiffFilesParams {
+    pub left_path: String,
+    pub right_path: String,
+    #[serde(default)]
+    pub context_lines: Option<usize>,
+}
+
+#[derive(Debug, serde::Deserialize, JsonSchema)]
+pub struct FileInfoParams {
+    pub file_path: String,
+    #[serde(default)]
+    pub include_hash: Option<bool>,
+}
+
+#[derive(Debug, serde::Deserialize, JsonSchema)]
+pub struct CreateDirectoryParams {
+    pub directory: String,
+    #[serde(default)]
+    pub recursive: Option<bool>,
+}
+
+#[derive(Debug, serde::Deserialize, JsonSchema)]
+pub struct CopyFileParams {
+    pub source_path: String,
+    pub destination_path: String,
+    #[serde(default)]
+    pub overwrite: Option<bool>,
+}
+
+#[derive(Debug, serde::Deserialize, JsonSchema)]
+pub struct MoveFileParams {
+    pub source_path: String,
+    pub destination_path: String,
+}
+
+#[derive(Debug, serde::Deserialize, JsonSchema)]
+pub struct DeleteFileParams {
+    pub file_path: String,
+    #[serde(default)]
+    pub dry_run: Option<bool>,
+}
+
+#[derive(Debug, serde::Deserialize, JsonSchema)]
+pub struct ReadFileBytesParams {
+    pub file_path: String,
+    #[serde(default)]
+    pub offset: Option<u64>,
+    #[serde(default)]
+    pub byte_count: Option<usize>,
+}
+
+#[derive(Debug, serde::Deserialize, JsonSchema)]
+pub struct FindFilesByContentParams {
+    pub path: String,
+    pub pattern: String,
+    #[serde(default)]
+    pub recursive: Option<bool>,
+    #[serde(default)]
+    pub case_sensitive: Option<bool>,
+    #[serde(default)]
+    pub max_results: Option<usize>,
+}
+
+#[derive(Debug, serde::Deserialize, JsonSchema)]
+pub struct BatchReadFilesParams {
+    pub file_paths: Vec<String>,
+}
+
+#[derive(Debug, serde::Deserialize, JsonSchema)]
+pub struct FilePatchChange {
+    pub file_path: String,
+    pub expected_text: String,
+    pub replacement_text: String,
+}
+
+#[derive(Debug, serde::Deserialize, JsonSchema)]
+pub struct BatchApplyPatchesParams {
+    pub patches: Vec<FilePatchChange>,
+    #[serde(default)]
+    pub dry_run: Option<bool>,
+}
+
+#[derive(Debug, serde::Deserialize, JsonSchema)]
+pub struct ArchiveFilesParams {
+    /// `create` or `extract`.
+    pub operation: String,
+    pub archive_path: String,
+    #[serde(default)]
+    pub source_paths: Vec<String>,
+    #[serde(default)]
+    pub destination_directory: Option<String>,
+    #[serde(default)]
+    pub dry_run: Option<bool>,
+    #[serde(default)]
+    pub overwrite: Option<bool>,
+}
+
+#[derive(Debug, serde::Deserialize, JsonSchema)]
+pub struct DirectoryTreeParams {
+    pub directory: String,
+    #[serde(default)]
+    pub max_depth: Option<usize>,
+    #[serde(default)]
+    pub max_entries: Option<usize>,
+}
+
 /// `load_csv`.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct LoadCsvParams {

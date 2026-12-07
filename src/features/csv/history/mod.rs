@@ -8,6 +8,7 @@
 //! Checkpoint persistence lives in the `checkpoint` submodule.
 
 pub mod checkpoint;
+pub mod operation;
 
 use std::sync::Arc;
 

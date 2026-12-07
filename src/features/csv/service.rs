@@ -34,6 +34,10 @@ pub enum ServiceError {
     DuplicateColumnNames(Vec<String>),
     #[error("format_mismatch: {0}")]
     FormatMismatch(String),
+    #[error("file_too_large: vượt trần {0} byte")]
+    FileTooLarge(u64),
+    #[error("checkpoint_durability_uncertain: {0}")]
+    CheckpointDurabilityUncertain(String),
     #[error("no_operations_to_undo")]
     NoUndo,
     #[error("no_operations_to_redo")]
@@ -56,6 +60,8 @@ impl ServiceError {
             ServiceError::UnsupportedExpression(_) => crate::error::codes::UNSUPPORTED_EXPRESSION,
             ServiceError::DuplicateColumnNames(_) => crate::error::codes::DUPLICATE_COLUMN_NAMES,
             ServiceError::FormatMismatch(_) => crate::error::codes::FORMAT_MISMATCH,
+            ServiceError::FileTooLarge(_) => "file_too_large",
+            ServiceError::CheckpointDurabilityUncertain(_) => "checkpoint_durability_uncertain",
             ServiceError::NoUndo => crate::error::codes::NO_OPERATIONS_TO_UNDO,
             ServiceError::NoRedo => crate::error::codes::NO_OPERATIONS_TO_REDO,
             ServiceError::Engine(_) => "engine_error",
@@ -99,6 +105,8 @@ struct CheckpointSnapshot<'a> {
     retained_revision_ids: &'a [String],
     reset_history: bool,
     frame: &'a DataFrame,
+    parent_revision_id: &'a str,
+    persisted_operation: Option<&'a cp::PersistedOperation>,
 }
 
 /// Service CSV.
@@ -159,12 +167,14 @@ impl CsvService {
         };
         let _guard = lock.lock().await;
         let mut session = handle.write().await;
+        self.reconcile_checkpoint_durability(&mut session)?;
 
         let frame = Arc::new(frame);
         let (rows, columns) = frame.shape();
         let mut history =
             crate::features::csv::history::History::new(session_id, session.state.max_history);
         let revision_id = session.history.next_revision_id();
+        let retained_revision_ids = vec![revision_id.clone()];
         self.persist_checkpoint(
             &mut session,
             CheckpointSnapshot {
@@ -172,9 +182,11 @@ impl CsvService {
                 operation: "load",
                 revision_id: &revision_id,
                 dirty_revision: None,
-                retained_revision_ids: &[],
+                retained_revision_ids: &retained_revision_ids,
                 reset_history: true,
                 frame: &frame,
+                parent_revision_id: "",
+                persisted_operation: None,
             },
         )?;
         history.push_with_id(revision_id.clone(), "load", frame.clone());
@@ -228,6 +240,36 @@ impl CsvService {
     where
         F: FnOnce(&DataFrame) -> Result<DataFrame, ServiceError>,
     {
+        self.commit_inner(session_id, operation, None, apply).await
+    }
+
+    /// Commit a mutation with the normalized arguments needed for deterministic
+    /// restart replay. `commit` remains available for internal/test operations
+    /// that are persisted as full checkpoints.
+    pub async fn commit_with_log<F>(
+        &self,
+        session_id: &str,
+        operation: &str,
+        persisted_operation: cp::PersistedOperation,
+        apply: F,
+    ) -> Result<CommitResult, ServiceError>
+    where
+        F: FnOnce(&DataFrame) -> Result<DataFrame, ServiceError>,
+    {
+        self.commit_inner(session_id, operation, Some(persisted_operation), apply)
+            .await
+    }
+
+    async fn commit_inner<F>(
+        &self,
+        session_id: &str,
+        operation: &str,
+        persisted_operation: Option<cp::PersistedOperation>,
+        apply: F,
+    ) -> Result<CommitResult, ServiceError>
+    where
+        F: FnOnce(&DataFrame) -> Result<DataFrame, ServiceError>,
+    {
         let handle = self.sessions.get(session_id).await?;
         let lock = {
             let s = handle.read().await;
@@ -235,6 +277,7 @@ impl CsvService {
         };
         let _guard = lock.lock().await;
         let mut session = handle.write().await;
+        self.reconcile_checkpoint_durability(&mut session)?;
 
         let current = session.frame().ok_or(ServiceError::EmptyDataFrame)?;
         let next = apply(&current)?;
@@ -243,8 +286,12 @@ impl CsvService {
 
         let next_seq = session.state.revision_seq + 1;
         let revision_id = session.history.next_revision_id();
+        let parent_revision_id = session.history.current_id().unwrap_or_default().to_string();
         let mut retained_ids = session.history.current_branch_ids();
         retained_ids.push(revision_id.clone());
+        if retained_ids.len() > session.state.max_history {
+            retained_ids.drain(..retained_ids.len() - session.state.max_history);
+        }
         self.persist_checkpoint(
             &mut session,
             CheckpointSnapshot {
@@ -255,6 +302,8 @@ impl CsvService {
                 retained_revision_ids: &retained_ids,
                 reset_history: false,
                 frame: &frame,
+                parent_revision_id: &parent_revision_id,
+                persisted_operation: persisted_operation.as_ref(),
             },
         )?;
         session
@@ -336,10 +385,9 @@ impl CsvService {
         Some(status)
     }
 
-    /// Persist the current revision as a checkpoint on disk.
-    ///
-    /// Creates or updates the manifest in a dedicated `.csv_checkpoints/`
-    /// directory. Persistence errors are returned to the caller.
+    /// Persist a revision artifact, then atomically replace its manifest. Full
+    /// IPC checkpoints are written every `CHECKPOINT_INTERVAL`; intervening
+    /// edits write normalized operation records that replay from their parent.
     fn persist_checkpoint(
         &self,
         session: &mut Session,
@@ -351,42 +399,167 @@ impl CsvService {
         // Build or load the manifest.
         let mut manifest =
             cp::load_or_create_manifest(&checkpoint_dir, &session_id, session.state.max_history);
-
-        // Write the checkpoint and update the manifest.
-        let new_checkpoint_file = format!("checkpoint_{}_{}.ipc", session_id, snapshot.seq);
-        let obsolete: Vec<_> = manifest
-            .checkpoints
-            .iter()
-            .filter(|(_, entry)| {
-                !snapshot.retained_revision_ids.contains(&entry.revision_id)
-                    && entry.file != new_checkpoint_file
-            })
-            .map(|(_, entry)| entry.clone())
-            .collect();
-        manifest
-            .checkpoints
-            .retain(|_, entry| snapshot.retained_revision_ids.contains(&entry.revision_id));
         if snapshot.reset_history {
             manifest.revision_seq = 0;
+            manifest.checkpoints.clear();
+            manifest.operation_logs.clear();
         }
+
+        let checkpoint_due = snapshot.reset_history
+            || snapshot.persisted_operation.is_none()
+            || snapshot.seq % cp::CHECKPOINT_INTERVAL == 0;
+        if checkpoint_due {
+            let entry = cp::write_checkpoint_artifact(
+                &checkpoint_dir,
+                &session_id,
+                snapshot.seq,
+                snapshot.operation,
+                snapshot.revision_id,
+                snapshot.frame,
+            )
+            .map_err(|e| ServiceError::Engine(format!("checkpoint_persist_failed: {e}")))?;
+            manifest.operation_logs.remove(&snapshot.seq);
+            manifest.checkpoints.insert(snapshot.seq, entry);
+        } else {
+            let payload = snapshot
+                .persisted_operation
+                .ok_or_else(|| ServiceError::Engine("operation_log_payload_missing".to_string()))?;
+            let entry = cp::write_operation_log_artifact(
+                &checkpoint_dir,
+                &session_id,
+                snapshot.seq,
+                snapshot.operation,
+                snapshot.revision_id,
+                snapshot.parent_revision_id,
+                payload,
+            )
+            .map_err(|e| ServiceError::Engine(format!("operation_log_persist_failed: {e}")))?;
+            manifest.checkpoints.remove(&snapshot.seq);
+            manifest.operation_logs.insert(snapshot.seq, entry);
+        }
+
+        manifest.retained_revision_ids = snapshot.retained_revision_ids.to_vec();
+        // Retain every visible revision and the parent chain back to its nearest
+        // full checkpoint. That checkpoint is the replay anchor for the oldest
+        // retained operation, even when it is no longer exposed to undo.
+        let mut needed = std::collections::HashSet::new();
+        for visible_id in &manifest.retained_revision_ids {
+            let mut id = visible_id.as_str();
+            loop {
+                if !needed.insert(id.to_string()) {
+                    break;
+                }
+                if manifest
+                    .checkpoints
+                    .values()
+                    .any(|entry| entry.revision_id == id)
+                {
+                    break;
+                }
+                let parent = manifest
+                    .operation_logs
+                    .values()
+                    .find(|entry| entry.revision_id == id)
+                    .map(|entry| entry.parent_revision_id.as_str())
+                    .filter(|parent| !parent.is_empty())
+                    .ok_or_else(|| {
+                        ServiceError::Engine(format!("operation_log_parent_missing: {id}"))
+                    })?;
+                id = parent;
+            }
+        }
+        manifest
+            .checkpoints
+            .retain(|_, entry| needed.contains(&entry.revision_id));
+        manifest
+            .operation_logs
+            .retain(|_, entry| needed.contains(&entry.revision_id));
+
+        manifest.current_seq = snapshot.seq;
+        manifest.revision_seq = manifest.revision_seq.max(snapshot.seq);
         manifest.dirty_revision = snapshot.dirty_revision;
-        let updated = cp::write_checkpoint(
-            &checkpoint_dir,
-            manifest,
-            snapshot.seq,
-            snapshot.operation,
-            snapshot.revision_id,
-            snapshot.frame,
-        )
-        .map_err(|e| ServiceError::Engine(format!("checkpoint_persist_failed: {e}")))?;
-        for entry in obsolete {
-            let _ = cp::remove_checkpoint_file(&checkpoint_dir, &session_id, &entry);
+        let manifest_path = checkpoint_dir.join(format!("{session_id}.manifest.json"));
+        if let Err(error) = cp::write_manifest(&manifest_path, &manifest) {
+            let visible_manifest = cp::read_manifest(&manifest_path);
+            let new_revision_is_visible = visible_manifest.as_ref().is_some_and(|visible| {
+                visible.current_seq == snapshot.seq
+                    && (visible
+                        .checkpoints
+                        .get(&snapshot.seq)
+                        .is_some_and(|entry| entry.revision_id == snapshot.revision_id)
+                        || visible
+                            .operation_logs
+                            .get(&snapshot.seq)
+                            .is_some_and(|entry| entry.revision_id == snapshot.revision_id))
+            });
+            if visible_manifest.is_none() || new_revision_is_visible {
+                session.state.checkpoint_durability_uncertain = true;
+                return Err(ServiceError::CheckpointDurabilityUncertain(format!(
+                    "manifest replace/sync failed: {error}"
+                )));
+            }
+            return Err(ServiceError::Engine(format!(
+                "checkpoint_manifest_commit_failed: {error}"
+            )));
         }
-        session.state.manifest = Some(cp::apply_retention(
-            &checkpoint_dir,
-            updated,
+        session.state.manifest = Some(manifest.clone());
+        if let Ok(_removed) = cp::cleanup_unreferenced_checkpoint_files(&checkpoint_dir, &manifest)
+        {
+            // Cleanup follows the commit point. A cleanup error must not make a
+            // committed mutation appear to have failed.
+        }
+        Ok(())
+    }
+
+    /// Re-read and re-sync an uncertain manifest before allowing the next
+    /// state-changing operation. The visible manifest is authoritative once
+    /// its referenced history is validated and the directory sync succeeds.
+    fn reconcile_checkpoint_durability(&self, session: &mut Session) -> Result<(), ServiceError> {
+        if !session.state.checkpoint_durability_uncertain {
+            return Ok(());
+        }
+        let dir = PathBuf::from(".csv_checkpoints");
+        let path = dir.join(format!("{}.manifest.json", session.state.session_id));
+        let manifest = cp::read_manifest(&path).ok_or_else(|| {
+            ServiceError::CheckpointDurabilityUncertain(
+                "manifest missing or invalid during reconciliation".to_string(),
+            )
+        })?;
+        let (history, frame, operation) = cp::build_history_from_manifest(
+            &dir,
+            &session.state.session_id,
             session.state.max_history,
-        ));
+            manifest.clone(),
+        )
+        .ok_or_else(|| {
+            ServiceError::CheckpointDurabilityUncertain(
+                "manifest references incomplete history during reconciliation".to_string(),
+            )
+        })?;
+        cp::write_manifest(&path, &manifest).map_err(|error| {
+            ServiceError::CheckpointDurabilityUncertain(format!(
+                "manifest durability could not be confirmed: {error}"
+            ))
+        })?;
+
+        let revision_seq = manifest
+            .checkpoints
+            .keys()
+            .chain(manifest.operation_logs.keys())
+            .copied()
+            .max()
+            .unwrap_or(manifest.current_seq)
+            .max(manifest.revision_seq);
+        session.history = history;
+        session.state.revision_seq = revision_seq;
+        session.state.dirty_revision = manifest.dirty_revision;
+        session.state.current = Some(crate::features::csv::session::state::Revision {
+            seq: manifest.current_seq,
+            operation,
+            frame: Arc::new(frame),
+        });
+        session.state.manifest = Some(manifest);
+        session.state.checkpoint_durability_uncertain = false;
         Ok(())
     }
 
@@ -397,8 +570,13 @@ impl CsvService {
         manifest.dirty_revision = session.state.dirty_revision;
         let path = PathBuf::from(".csv_checkpoints")
             .join(format!("{}.manifest.json", manifest.session_id));
-        cp::write_manifest(&path, manifest)
-            .map_err(|e| ServiceError::Engine(format!("checkpoint_state_persist_failed: {e}")))
+        if let Err(error) = cp::write_manifest(&path, manifest) {
+            session.state.checkpoint_durability_uncertain = true;
+            return Err(ServiceError::CheckpointDurabilityUncertain(format!(
+                "checkpoint state sync failed: {error}"
+            )));
+        }
+        Ok(())
     }
 
     fn persist_history_cursor(
@@ -411,11 +589,19 @@ impl CsvService {
                 "checkpoint_manifest_missing".to_string(),
             ));
         };
-        let Some((&seq, _)) = manifest
+        let seq = manifest
             .checkpoints
             .iter()
             .find(|(_, entry)| entry.revision_id == revision_id)
-        else {
+            .map(|(seq, _)| *seq)
+            .or_else(|| {
+                manifest
+                    .operation_logs
+                    .iter()
+                    .find(|(_, entry)| entry.revision_id == revision_id)
+                    .map(|(seq, _)| *seq)
+            });
+        let Some(seq) = seq else {
             return Err(ServiceError::Engine(format!(
                 "checkpoint_revision_missing: {revision_id}"
             )));
@@ -425,8 +611,13 @@ impl CsvService {
         session.state.dirty_revision = Some(seq);
         let path = PathBuf::from(".csv_checkpoints")
             .join(format!("{}.manifest.json", manifest.session_id));
-        cp::write_manifest(&path, manifest)
-            .map_err(|e| ServiceError::Engine(format!("checkpoint_cursor_persist_failed: {e}")))
+        if let Err(error) = cp::write_manifest(&path, manifest) {
+            session.state.checkpoint_durability_uncertain = true;
+            return Err(ServiceError::CheckpointDurabilityUncertain(format!(
+                "checkpoint cursor sync failed: {error}"
+            )));
+        }
+        Ok(())
     }
 
     /// Write a frame to the target via the write coordinator.
@@ -466,6 +657,7 @@ impl CsvService {
         };
         let _guard = lock.lock().await;
         let mut session = handle.write().await;
+        self.reconcile_checkpoint_durability(&mut session)?;
 
         let target_id = session
             .history
@@ -498,6 +690,7 @@ impl CsvService {
         };
         let _guard = lock.lock().await;
         let mut session = handle.write().await;
+        self.reconcile_checkpoint_durability(&mut session)?;
 
         let target_id = session
             .history
@@ -535,6 +728,7 @@ impl CsvService {
         };
         let _guard = lock.lock().await;
         let mut session = handle.write().await;
+        self.reconcile_checkpoint_durability(&mut session)?;
 
         if !session.state.autosave.saves_periodically() {
             return Ok(None);
@@ -595,6 +789,7 @@ impl CsvService {
         };
         let _guard = lock.lock().await;
         let mut session = handle.write().await;
+        self.reconcile_checkpoint_durability(&mut session)?;
 
         let frame = session.frame().ok_or(ServiceError::EmptyDataFrame)?;
         let seq = session.state.revision_seq;
@@ -787,6 +982,7 @@ impl CsvService {
         };
         let _guard = lock.lock().await;
         let mut session = handle.write().await;
+        self.reconcile_checkpoint_durability(&mut session)?;
 
         if !session.history.contains_revision(operation_id) {
             return Err(ServiceError::Engine(format!(
@@ -823,11 +1019,13 @@ impl CsvService {
         };
         let _guard = lock.lock().await;
         let mut session = handle.write().await;
+        self.reconcile_checkpoint_durability(&mut session)?;
 
         let frame = session.frame().ok_or(ServiceError::EmptyDataFrame)?;
         let next_seq = session.state.revision_seq + 1;
         let dirty_revision = session.state.dirty_revision;
         let baseline_id = session.history.next_revision_id();
+        let retained_revision_ids = vec![baseline_id.clone()];
         self.persist_checkpoint(
             &mut session,
             CheckpointSnapshot {
@@ -835,9 +1033,11 @@ impl CsvService {
                 operation: "clear_baseline",
                 revision_id: &baseline_id,
                 dirty_revision,
-                retained_revision_ids: &[],
+                retained_revision_ids: &retained_revision_ids,
                 reset_history: false,
                 frame: &frame,
+                parent_revision_id: "",
+                persisted_operation: None,
             },
         )?;
         let anchor = session
@@ -1352,6 +1552,68 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(r.rows, 2);
+    }
+
+    #[tokio::test]
+    async fn uncertain_manifest_is_reconciled_before_another_mutation() {
+        let (svc, sessions) = service();
+        let id = sessions.create().await.unwrap();
+        let loaded = svc.load(&id, frame(&[1]), None).await.unwrap();
+        let original = svc.frame(&id).await.unwrap();
+        let increment = |df: &DataFrame, by: i64| {
+            let values: Vec<i64> = df
+                .column("a")
+                .unwrap()
+                .i64()
+                .unwrap()
+                .into_no_null_iter()
+                .map(|value| value + by)
+                .collect();
+            let mut next = df.clone();
+            next.with_column(Series::new("a".into(), values).into())
+                .unwrap();
+            Ok(next)
+        };
+        svc.commit(&id, "add_ten", |df| increment(df, 10))
+            .await
+            .unwrap();
+
+        // Simulate RAM still holding the prior revision after a manifest
+        // replacement became visible but its directory sync returned an error.
+        let handle = sessions.get(&id).await.unwrap();
+        {
+            let mut session = handle.write().await;
+            let mut old_history =
+                crate::features::csv::history::History::new(&id, session.state.max_history);
+            old_history.push_with_id(loaded.revision_id, "load", original.clone());
+            session.history = old_history;
+            session.state.revision_seq = 0;
+            session.state.current = Some(crate::features::csv::session::state::Revision {
+                seq: 0,
+                operation: "load".into(),
+                frame: original,
+            });
+            session.state.checkpoint_durability_uncertain = true;
+        }
+
+        svc.commit(&id, "add_one", |df| increment(df, 1))
+            .await
+            .unwrap();
+        assert_eq!(
+            svc.frame(&id)
+                .await
+                .unwrap()
+                .column("a")
+                .unwrap()
+                .i64()
+                .unwrap()
+                .get(0),
+            Some(12),
+            "the next mutation must start from the visible committed frame"
+        );
+        let session = handle.read().await;
+        assert!(!session.state.checkpoint_durability_uncertain);
+        assert_eq!(session.history.len(), 3);
     }
 
     #[tokio::test]

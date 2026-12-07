@@ -137,9 +137,7 @@ async fn fetch_url_text(url: &str, max_bytes: u64) -> Result<String, ServiceErro
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|e| ServiceError::Engine(format!("http_body: {e}")))?;
         if body.len() as u64 + chunk.len() as u64 > max_bytes {
-            return Err(ServiceError::Engine(format!(
-                "file_too_large: vượt trần {max_bytes} byte"
-            )));
+            return Err(ServiceError::FileTooLarge(max_bytes));
         }
         body.extend_from_slice(&chunk);
     }
@@ -162,6 +160,38 @@ impl CsvServer {
             service,
             sessions,
             coordinator,
+        }
+    }
+
+    /// Validate a caller-supplied session before doing input I/O. New sessions
+    /// are deliberately allocated only after the input has parsed successfully.
+    async fn existing_load_session(
+        &self,
+        requested: Option<&str>,
+    ) -> Result<Option<String>, ServiceError> {
+        match requested {
+            Some(id) => self
+                .sessions
+                .get(id)
+                .await
+                .map(|_| Some(id.to_string()))
+                .map_err(ServiceError::Session),
+            None => Ok(None),
+        }
+    }
+
+    async fn session_after_parse(
+        &self,
+        existing: Option<String>,
+    ) -> Result<(String, bool), ServiceError> {
+        match existing {
+            Some(id) => Ok((id, false)),
+            None => self
+                .sessions
+                .create()
+                .await
+                .map(|id| (id, true))
+                .map_err(ServiceError::Session),
         }
     }
 
@@ -600,6 +630,285 @@ impl CsvServer {
         }
     }
 
+    #[tool(description = "Compare two UTF-8 text files and return a bounded unified diff.")]
+    fn diff_files(&self, Parameters(p): Parameters<DiffFilesParams>) -> Json<serde_json::Value> {
+        match crate::features::text::diff_files(
+            std::path::Path::new(&p.left_path),
+            std::path::Path::new(&p.right_path),
+            self.info.max_file_size_bytes,
+        ) {
+            Ok(diff) => Json(serde_json::json!({
+                "success": true,
+                "left_path": p.left_path,
+                "right_path": p.right_path,
+                "identical": diff.is_empty(),
+                "diff": diff,
+            })),
+            Err(e) => Json(serde_json::json!({
+                "success": false,
+                "error": e,
+                "code": e.split(':').next().unwrap_or("io_error"),
+            })),
+        }
+    }
+
+    #[tool(
+        description = "Get regular file metadata; optionally include a BLAKE3 hash for bounded files."
+    )]
+    fn get_file_info(&self, Parameters(p): Parameters<FileInfoParams>) -> Json<serde_json::Value> {
+        match crate::features::text::get_file_info(
+            std::path::Path::new(&p.file_path),
+            self.info.max_file_size_bytes,
+            p.include_hash.unwrap_or(false),
+        ) {
+            Ok(info) => Json(serde_json::json!({"success": true, "info": info})),
+            Err(e) => Json(serde_json::json!({
+                "success": false,
+                "error": e,
+                "code": e.split(':').next().unwrap_or("io_error"),
+            })),
+        }
+    }
+
+    #[tool(description = "Create a directory; parent directories are created by default.")]
+    fn create_directory(
+        &self,
+        Parameters(p): Parameters<CreateDirectoryParams>,
+    ) -> Json<serde_json::Value> {
+        match crate::features::text::create_directory(
+            std::path::Path::new(&p.directory),
+            p.recursive.unwrap_or(true),
+        ) {
+            Ok(created) => Json(serde_json::json!({
+                "success": true,
+                "directory": p.directory,
+                "created": created,
+            })),
+            Err(e) => Json(serde_json::json!({
+                "success": false,
+                "error": e,
+                "code": e.split(':').next().unwrap_or("io_error"),
+            })),
+        }
+    }
+
+    #[tool(description = "Copy a regular file atomically; overwrite is disabled by default.")]
+    fn copy_file(&self, Parameters(p): Parameters<CopyFileParams>) -> Json<serde_json::Value> {
+        match crate::features::text::copy_file(
+            &self.coordinator,
+            std::path::Path::new(&p.source_path),
+            std::path::Path::new(&p.destination_path),
+            self.info.max_file_size_bytes,
+            p.overwrite.unwrap_or(false),
+        ) {
+            Ok(bytes) => Json(serde_json::json!({
+                "success": true,
+                "source_path": p.source_path,
+                "destination_path": p.destination_path,
+                "bytes": bytes,
+            })),
+            Err(e) => Json(serde_json::json!({
+                "success": false,
+                "error": e,
+                "code": e.split(':').next().unwrap_or("io_error"),
+            })),
+        }
+    }
+
+    #[tool(description = "Move a regular file without overwriting an existing destination.")]
+    fn move_file(&self, Parameters(p): Parameters<MoveFileParams>) -> Json<serde_json::Value> {
+        match crate::features::text::move_file(
+            &self.coordinator,
+            std::path::Path::new(&p.source_path),
+            std::path::Path::new(&p.destination_path),
+        ) {
+            Ok(()) => Json(serde_json::json!({
+                "success": true,
+                "source_path": p.source_path,
+                "destination_path": p.destination_path,
+            })),
+            Err(e) => Json(serde_json::json!({
+                "success": false,
+                "error": e,
+                "code": e.split(':').next().unwrap_or("io_error"),
+            })),
+        }
+    }
+
+    #[tool(description = "Preview or delete one regular file; dry_run defaults to true.")]
+    fn delete_file(&self, Parameters(p): Parameters<DeleteFileParams>) -> Json<serde_json::Value> {
+        match crate::features::text::delete_file(
+            &self.coordinator,
+            std::path::Path::new(&p.file_path),
+            p.dry_run.unwrap_or(true),
+        ) {
+            Ok((deleted, bytes)) => Json(serde_json::json!({
+                "success": true,
+                "file_path": p.file_path,
+                "deleted": deleted,
+                "bytes": bytes,
+            })),
+            Err(e) => Json(serde_json::json!({
+                "success": false,
+                "error": e,
+                "code": e.split(':').next().unwrap_or("io_error"),
+            })),
+        }
+    }
+
+    #[tool(
+        description = "Read a bounded byte range from any regular file and return hexadecimal data."
+    )]
+    fn read_file_bytes(
+        &self,
+        Parameters(p): Parameters<ReadFileBytesParams>,
+    ) -> Json<serde_json::Value> {
+        match crate::features::text::read_file_bytes(
+            std::path::Path::new(&p.file_path),
+            p.offset.unwrap_or(0),
+            p.byte_count.unwrap_or(4096),
+        ) {
+            Ok(bytes) => {
+                Json(serde_json::json!({"success": true, "file_path": p.file_path, "bytes": bytes}))
+            }
+            Err(e) => Json(serde_json::json!({
+                "success": false,
+                "error": e,
+                "code": e.split(':').next().unwrap_or("io_error"),
+            })),
+        }
+    }
+
+    #[tool(
+        description = "Find files containing a regex match and return one result per matching file."
+    )]
+    fn find_files_by_content(
+        &self,
+        Parameters(p): Parameters<FindFilesByContentParams>,
+    ) -> Json<serde_json::Value> {
+        match crate::features::text::find_files_by_content(
+            std::path::Path::new(&p.path),
+            self.info.max_file_size_bytes,
+            &p.pattern,
+            p.recursive.unwrap_or(true),
+            p.case_sensitive.unwrap_or(false),
+            p.max_results.unwrap_or(200),
+        ) {
+            Ok(result) => Json(serde_json::json!({"success": true, "result": result})),
+            Err(e) => Json(serde_json::json!({
+                "success": false,
+                "error": e,
+                "code": e.split(':').next().unwrap_or("io_error"),
+            })),
+        }
+    }
+
+    #[tool(
+        description = "Read up to 50 UTF-8 files in one call under the server's total byte limit."
+    )]
+    fn batch_read_files(
+        &self,
+        Parameters(p): Parameters<BatchReadFilesParams>,
+    ) -> Json<serde_json::Value> {
+        let paths = p
+            .file_paths
+            .iter()
+            .map(std::path::PathBuf::from)
+            .collect::<Vec<_>>();
+        match crate::features::text::batch_read_files(&paths, self.info.max_file_size_bytes) {
+            Ok(files) => Json(serde_json::json!({"success": true, "files": files})),
+            Err(e) => Json(serde_json::json!({
+                "success": false,
+                "error": e,
+                "code": e.split(':').next().unwrap_or("io_error"),
+            })),
+        }
+    }
+
+    #[tool(
+        description = "Preview or apply up to 50 unique-file exact-match patches; all patches are checked before writes."
+    )]
+    fn batch_apply_patches(
+        &self,
+        Parameters(p): Parameters<BatchApplyPatchesParams>,
+    ) -> Json<serde_json::Value> {
+        let patches = p
+            .patches
+            .into_iter()
+            .map(|patch| crate::features::text::TextPatch {
+                path: patch.file_path.into(),
+                expected_text: patch.expected_text,
+                replacement_text: patch.replacement_text,
+            })
+            .collect::<Vec<_>>();
+        match crate::features::text::batch_apply_patches(
+            &self.coordinator,
+            &patches,
+            self.info.max_file_size_bytes,
+            p.dry_run.unwrap_or(true),
+        ) {
+            Ok(result) => Json(serde_json::json!({"success": true, "patches": result})),
+            Err(e) => Json(serde_json::json!({
+                "success": false,
+                "error": e,
+                "code": e.split(':').next().unwrap_or("io_error"),
+            })),
+        }
+    }
+
+    #[tool(
+        description = "List a directory tree with depth and entry caps; symbolic links are not followed."
+    )]
+    fn get_directory_tree(
+        &self,
+        Parameters(p): Parameters<DirectoryTreeParams>,
+    ) -> Json<serde_json::Value> {
+        match crate::features::text::get_directory_tree(
+            std::path::Path::new(&p.directory),
+            p.max_depth.unwrap_or(5),
+            p.max_entries.unwrap_or(500),
+        ) {
+            Ok(tree) => Json(serde_json::json!({"success": true, "tree": tree})),
+            Err(e) => Json(serde_json::json!({
+                "success": false,
+                "error": e,
+                "code": e.split(':').next().unwrap_or("io_error"),
+            })),
+        }
+    }
+
+    #[tool(
+        description = "Preview or create/extract bounded ZIP archives; extraction rejects unsafe paths and symlinks."
+    )]
+    fn archive_files(
+        &self,
+        Parameters(p): Parameters<ArchiveFilesParams>,
+    ) -> Json<serde_json::Value> {
+        let sources = p
+            .source_paths
+            .iter()
+            .map(std::path::PathBuf::from)
+            .collect::<Vec<_>>();
+        let destination = p.destination_directory.as_deref().map(std::path::Path::new);
+        match crate::features::text::archive_files(
+            &self.coordinator,
+            &p.operation,
+            std::path::Path::new(&p.archive_path),
+            &sources,
+            destination,
+            self.info.max_file_size_bytes,
+            p.dry_run.unwrap_or(true),
+            p.overwrite.unwrap_or(false),
+        ) {
+            Ok(result) => Json(serde_json::json!({"success": true, "result": result})),
+            Err(e) => Json(serde_json::json!({
+                "success": false,
+                "error": e,
+                "code": e.split(':').next().unwrap_or("io_error"),
+            })),
+        }
+    }
+
     #[tool(
         description = "Replace the body under a Markdown heading while preserving the heading and the rest of the file."
     )]
@@ -652,21 +961,19 @@ impl CsvServer {
             }
         }
 
-        // A session ID that is given but does not exist must return an error, not create a new one.
-        let session_id = match p.session_id {
-            Some(id) => match self.sessions.get(&id).await {
-                Ok(_) => id,
-                Err(e) => return Json(err(ServiceError::Session(e))),
-            },
-            None => match self.sessions.create().await {
-                Ok(id) => id,
-                Err(e) => return Json(err(ServiceError::Session(e))),
-            },
+        // A supplied ID must exist, while a new slot is reserved only after parse.
+        let existing_session = match self.existing_load_session(p.session_id.as_deref()).await {
+            Ok(id) => id,
+            Err(e) => return Json(err(e)),
         };
 
         // Parse first; only write into the session after success.
         let frame = match read_csv_file(&p.file_path, &delimiter) {
             Ok(f) => f,
+            Err(e) => return Json(err(e)),
+        };
+        let (session_id, newly_created) = match self.session_after_parse(existing_session).await {
+            Ok(session) => session,
             Err(e) => return Json(err(e)),
         };
         let column_names: Vec<String> = frame
@@ -690,7 +997,12 @@ impl CsvServer {
                 column_names,
                 preview,
             })),
-            Err(e) => Json(err(e)),
+            Err(e) => {
+                if newly_created {
+                    self.sessions.close(&session_id).await;
+                }
+                Json(err(e))
+            }
         }
     }
 
@@ -710,19 +1022,17 @@ impl CsvServer {
             }));
         }
 
-        let session_id = match p.session_id {
-            Some(id) => match self.sessions.get(&id).await {
-                Ok(_) => id,
-                Err(e) => return Json(err(ServiceError::Session(e))),
-            },
-            None => match self.sessions.create().await {
-                Ok(id) => id,
-                Err(e) => return Json(err(ServiceError::Session(e))),
-            },
+        let existing_session = match self.existing_load_session(p.session_id.as_deref()).await {
+            Ok(id) => id,
+            Err(e) => return Json(err(e)),
         };
 
         let frame = match read_csv_content(&p.content, &delimiter, p.has_header) {
             Ok(f) => f,
+            Err(e) => return Json(err(e)),
+        };
+        let (session_id, newly_created) = match self.session_after_parse(existing_session).await {
+            Ok(session) => session,
             Err(e) => return Json(err(e)),
         };
         let column_names: Vec<String> = frame
@@ -742,7 +1052,12 @@ impl CsvServer {
                 column_names,
                 preview,
             })),
-            Err(e) => Json(err(e)),
+            Err(e) => {
+                if newly_created {
+                    self.sessions.close(&session_id).await;
+                }
+                Json(err(e))
+            }
         }
     }
 
@@ -755,15 +1070,9 @@ impl CsvServer {
         let delimiter = p.delimiter.unwrap_or_else(|| ",".to_string());
 
         // A session ID that is given but does not exist must return an error.
-        let session_id = match p.session_id {
-            Some(id) => match self.sessions.get(&id).await {
-                Ok(_) => id,
-                Err(e) => return Json(err(ServiceError::Session(e))),
-            },
-            None => match self.sessions.create().await {
-                Ok(id) => id,
-                Err(e) => return Json(err(ServiceError::Session(e))),
-            },
+        let existing_session = match self.existing_load_session(p.session_id.as_deref()).await {
+            Ok(id) => id,
+            Err(e) => return Json(err(e)),
         };
 
         // Fetch first (bounded by the size ceiling), then parse; only write into
@@ -774,6 +1083,10 @@ impl CsvServer {
         };
         let frame = match read_csv_content(&text, &delimiter, true) {
             Ok(f) => f,
+            Err(e) => return Json(err(e)),
+        };
+        let (session_id, newly_created) = match self.session_after_parse(existing_session).await {
+            Ok(session) => session,
             Err(e) => return Json(err(e)),
         };
         let column_names: Vec<String> = frame
@@ -795,7 +1108,12 @@ impl CsvServer {
                 "source_url": p.url,
                 "preview": preview,
             })),
-            Err(e) => Json(err(e)),
+            Err(e) => {
+                if newly_created {
+                    self.sessions.close(&session_id).await;
+                }
+                Json(err(e))
+            }
         }
     }
 
@@ -882,10 +1200,14 @@ impl CsvServer {
             .map(|c| (c.column.clone(), c.operator.clone(), c.value.clone()))
             .collect();
         let mode = p.mode.clone();
+        let log = crate::features::csv::history::operation::record(
+            "filter",
+            serde_json::json!({"conditions": conditions, "mode": mode}),
+        );
 
         match self
             .service
-            .commit(&p.session_id, "filter", move |df| {
+            .commit_with_log(&p.session_id, "filter", log, move |df| {
                 tf::filter_rows(df, &conditions, &mode)
             })
             .await
@@ -914,9 +1236,15 @@ impl CsvServer {
             .iter()
             .map(|s| (s.column.clone(), s.ascending))
             .collect();
+        let log = crate::features::csv::history::operation::record(
+            "sort",
+            serde_json::json!({"specs": specs}),
+        );
         match self
             .service
-            .commit(&p.session_id, "sort", move |df| tf::sort_data(df, &specs))
+            .commit_with_log(&p.session_id, "sort", log, move |df| {
+                tf::sort_data(df, &specs)
+            })
             .await
         {
             Ok(r) => Json(serde_json::json!(MutationResult {
@@ -938,9 +1266,13 @@ impl CsvServer {
         Parameters(p): Parameters<ColumnsParams>,
     ) -> Json<serde_json::Value> {
         let cols = p.columns.clone();
+        let log = crate::features::csv::history::operation::record(
+            "select",
+            serde_json::json!({"columns": cols}),
+        );
         match self
             .service
-            .commit(&p.session_id, "select", move |df| {
+            .commit_with_log(&p.session_id, "select", log, move |df| {
                 tf::select_columns(df, &cols)
             })
             .await
@@ -964,9 +1296,13 @@ impl CsvServer {
         Parameters(p): Parameters<RenameColumnsParams>,
     ) -> Json<serde_json::Value> {
         let mapping = p.mapping.clone();
+        let log = crate::features::csv::history::operation::record(
+            "rename",
+            serde_json::json!({"mapping": mapping}),
+        );
         match self
             .service
-            .commit(&p.session_id, "rename", move |df| {
+            .commit_with_log(&p.session_id, "rename", log, move |df| {
                 tf::rename_columns(df, &mapping)
             })
             .await
@@ -990,9 +1326,13 @@ impl CsvServer {
         Parameters(p): Parameters<ColumnsParams>,
     ) -> Json<serde_json::Value> {
         let cols = p.columns.clone();
+        let log = crate::features::csv::history::operation::record(
+            "remove_column",
+            serde_json::json!({"columns": cols}),
+        );
         match self
             .service
-            .commit(&p.session_id, "remove_column", move |df| {
+            .commit_with_log(&p.session_id, "remove_column", log, move |df| {
                 tf::remove_columns(df, &cols)
             })
             .await
@@ -1040,9 +1380,13 @@ impl CsvServer {
                     }
                 };
             let name = p.name.clone();
+            let log = crate::features::csv::history::operation::record(
+                "add_column",
+                serde_json::json!({"column": name, "formula": formula}),
+            );
             return match self
                 .service
-                .commit(&p.session_id, "add_column", move |df| {
+                .commit_with_log(&p.session_id, "add_column", log, move |df| {
                     tf::add_formula_column(df, &name, expr)
                 })
                 .await
@@ -1061,9 +1405,13 @@ impl CsvServer {
 
         let name = p.name.clone();
         let value = p.value.clone().unwrap_or(serde_json::Value::Null);
+        let log = crate::features::csv::history::operation::record(
+            "add_column",
+            serde_json::json!({"column": name, "value": value}),
+        );
         match self
             .service
-            .commit(&p.session_id, "add_column", move |df| {
+            .commit_with_log(&p.session_id, "add_column", log, move |df| {
                 tf::add_constant_column(df, &name, &value)
             })
             .await
@@ -1088,9 +1436,13 @@ impl CsvServer {
     ) -> Json<serde_json::Value> {
         let group_by = p.group_by.clone();
         let aggs = p.aggregations.clone();
+        let log = crate::features::csv::history::operation::record(
+            "group_by",
+            serde_json::json!({"group_by": group_by, "aggregations": aggs}),
+        );
         match self
             .service
-            .commit(&p.session_id, "group_by", move |df| {
+            .commit_with_log(&p.session_id, "group_by", log, move |df| {
                 tf::group_by_aggregate(df, &group_by, &aggs)
             })
             .await
@@ -1127,11 +1479,15 @@ impl CsvServer {
         let column = p.column.clone();
         let dtype = p.dtype.clone();
         let errors = p.errors.clone();
+        let log = crate::features::csv::history::operation::record(
+            "change_type",
+            serde_json::json!({"column": column, "dtype": dtype, "errors": errors}),
+        );
         let info = Arc::new(std::sync::Mutex::new(None));
         let info_c = info.clone();
         match self
             .service
-            .commit(&p.session_id, "change_type", move |df| {
+            .commit_with_log(&p.session_id, "change_type", log, move |df| {
                 let (out, change) = tf::change_column_type(df, &column, &dtype, &errors)?;
                 *info_c.lock().unwrap() = Some(change);
                 Ok(out)
@@ -1153,6 +1509,7 @@ impl CsvServer {
                     "new_type": change.new_type,
                     "null_count_before": change.null_count_before,
                     "null_count_after": change.null_count_after,
+                    "conversion_errors": change.conversion_errors,
                     "save": save_info(r.save),
                 }))
             }
@@ -1169,11 +1526,15 @@ impl CsvServer {
         let strategy = p.strategy.clone();
         let value = p.value.clone();
         let columns = p.columns.clone();
+        let log = crate::features::csv::history::operation::record(
+            "fill_missing",
+            serde_json::json!({"strategy": strategy, "value": value, "columns": columns}),
+        );
         let info = Arc::new(std::sync::Mutex::new(None));
         let info_c = info.clone();
         match self
             .service
-            .commit(&p.session_id, "fill_missing", move |df| {
+            .commit_with_log(&p.session_id, "fill_missing", log, move |df| {
                 let (out, fill) =
                     tf::fill_missing_values(df, &strategy, value.as_ref(), columns.as_deref())?;
                 *info_c.lock().unwrap() = Some(fill);
@@ -1211,11 +1572,15 @@ impl CsvServer {
     ) -> Json<serde_json::Value> {
         let subset = p.subset.clone();
         let keep = p.keep.clone();
+        let log = crate::features::csv::history::operation::record(
+            "remove_duplicates",
+            serde_json::json!({"subset": subset, "keep": keep}),
+        );
         let info = Arc::new(std::sync::Mutex::new(None));
         let info_c = info.clone();
         match self
             .service
-            .commit(&p.session_id, "remove_duplicates", move |df| {
+            .commit_with_log(&p.session_id, "remove_duplicates", log, move |df| {
                 let (out, dedup) = tf::remove_duplicates(df, subset.as_deref(), &keep)?;
                 *info_c.lock().unwrap() = Some(dedup);
                 Ok(out)
@@ -1255,11 +1620,15 @@ impl CsvServer {
         let value = p.value.clone();
         let pattern = p.pattern.clone();
         let replacement = p.replacement.clone();
+        let log = crate::features::csv::history::operation::record(
+            "update_column",
+            serde_json::json!({"column": column, "operation": operation, "value": value, "pattern": pattern, "replacement": replacement}),
+        );
         let info = Arc::new(std::sync::Mutex::new(None));
         let info_c = info.clone();
         match self
             .service
-            .commit(&p.session_id, "update_column", move |df| {
+            .commit_with_log(&p.session_id, "update_column", log, move |df| {
                 let (out, update) = tf::update_column(
                     df,
                     &column,
@@ -1713,6 +2082,18 @@ mod tests {
             "read_file_lines",
             "apply_file_patch",
             "search_files",
+            "diff_files",
+            "get_file_info",
+            "create_directory",
+            "copy_file",
+            "move_file",
+            "delete_file",
+            "read_file_bytes",
+            "find_files_by_content",
+            "batch_read_files",
+            "batch_apply_patches",
+            "get_directory_tree",
+            "archive_files",
             "replace_markdown_section",
             "load_csv",
             "load_csv_from_content",

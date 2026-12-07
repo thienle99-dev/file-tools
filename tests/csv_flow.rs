@@ -7,6 +7,7 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
+use polars::prelude::{ParquetReader, SerReader};
 use serde_json::{json, Value};
 
 struct Server {
@@ -31,14 +32,36 @@ impl Server {
     }
 
     fn start_in(directory: Option<&std::path::Path>) -> Self {
-        let mut child = Command::new(bin_path())
+        Self::start_configured(directory, None, None)
+    }
+
+    fn start_with_max_sessions(directory: &std::path::Path, max_sessions: usize) -> Self {
+        Self::start_configured(Some(directory), Some(max_sessions), None)
+    }
+
+    fn start_with_max_file_size(directory: &std::path::Path, max_file_size_mib: u64) -> Self {
+        Self::start_configured(Some(directory), None, Some(max_file_size_mib))
+    }
+
+    fn start_configured(
+        directory: Option<&std::path::Path>,
+        max_sessions: Option<usize>,
+        max_file_size_mib: Option<u64>,
+    ) -> Self {
+        let mut command = Command::new(bin_path());
+        command
             .args(["--transport", "stdio", "--log-level", "error"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .current_dir(directory.unwrap_or_else(|| std::path::Path::new(".")))
-            .spawn()
-            .expect("spawn server");
+            .current_dir(directory.unwrap_or_else(|| std::path::Path::new(".")));
+        if let Some(max_sessions) = max_sessions {
+            command.env("CSV_MAX_SESSIONS", max_sessions.to_string());
+        }
+        if let Some(max_file_size_mib) = max_file_size_mib {
+            command.env("CSV_MAX_FILE_SIZE", max_file_size_mib.to_string());
+        }
+        let mut child = command.spawn().expect("spawn server");
         let stdin = child.stdin.take().expect("stdin");
         let stdout = BufReader::new(child.stdout.take().expect("stdout"));
         let mut s = Self {
@@ -170,6 +193,81 @@ fn restart_recovery_edit_undo_redo() {
 }
 
 #[test]
+fn checkpoint_cycle_replays_operation_logs_and_retains_history_past_100_revisions() {
+    const MAX_HISTORY: usize = 100;
+    const MUTATIONS: usize = 104;
+
+    let dir = tempfile::tempdir().unwrap();
+    let csv = write_csv(dir.path(), "checkpoint-cycle.csv", SAMPLE);
+    let mut server = Server::start_in(Some(dir.path()));
+    let load = server.call("load_csv", json!({"file_path": csv.to_string_lossy()}));
+    assert_eq!(load["success"], true, "load={load}");
+    let session_id = load["session_id"].as_str().unwrap().to_string();
+
+    for index in 0..MUTATIONS {
+        let result = server.call(
+            "update_column",
+            json!({"session_id": session_id, "column": "name", "operation": "upper"}),
+        );
+        assert_eq!(result["success"], true, "mutation {index} failed: {result}");
+    }
+
+    let checkpoint_dir = dir.path().join(".csv_checkpoints");
+    let manifest_path = checkpoint_dir.join(format!("{session_id}.manifest.json"));
+    let manifest: Value = serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
+    let checkpoints = manifest["checkpoints"].as_object().unwrap();
+    let operation_logs = manifest["operation_logs"].as_object().unwrap();
+    assert_eq!(
+        manifest["retained_revision_ids"].as_array().unwrap().len(),
+        MAX_HISTORY
+    );
+    assert_eq!(checkpoints.len(), 20, "checkpoint every fifth revision");
+    assert_eq!(
+        operation_logs.len(),
+        80,
+        "retain all logs from anchor through current"
+    );
+    assert!(checkpoints.contains_key("5"), "seq 5 is the replay anchor");
+    assert!(checkpoints.contains_key("10"));
+    assert!(checkpoints.contains_key("100"));
+    assert!(
+        !checkpoints.contains_key("104"),
+        "current revision uses its operation log"
+    );
+    assert!(
+        !checkpoints.contains_key("0"),
+        "expired root checkpoint is pruned"
+    );
+
+    drop(server);
+    let mut recovered = Server::start_in(Some(dir.path()));
+    let info = recovered.call("get_session_info", json!({"session_id": session_id}));
+    assert_eq!(info["success"], true, "session failed to replay: {info}");
+    assert_eq!(info["rows"], 4);
+    let history = recovered.call("get_history", json!({"session_id": session_id}));
+    assert_eq!(history["revisions"].as_array().unwrap().len(), MAX_HISTORY);
+
+    let undo = recovered.call("undo", json!({"session_id": session_id}));
+    assert_eq!(undo["success"], true, "undo current logged revision={undo}");
+    drop(recovered);
+    let mut recovered = Server::start_in(Some(dir.path()));
+    let redo = recovered.call("redo", json!({"session_id": session_id}));
+    assert_eq!(redo["success"], true, "redo branch after restart={redo}");
+
+    let exported = dir.path().join("recovered.csv");
+    let result = recovered.call(
+        "export_csv",
+        json!({"session_id": session_id, "file_path": exported.to_string_lossy(), "format": "csv"}),
+    );
+    assert_eq!(result["success"], true, "export recovered state={result}");
+    let output = std::fs::read_to_string(exported).unwrap();
+    assert!(
+        output.contains("AN,Eng,100"),
+        "replayed edits should be visible: {output}"
+    );
+}
+
+#[test]
 fn restart_recovery_after_clear_history() {
     let dir = tempfile::tempdir().unwrap();
     let csv = write_csv(dir.path(), "clear-recovery.csv", SAMPLE);
@@ -273,6 +371,16 @@ fn restart_recovery_skips_session_with_corrupt_manifest() {
         .path()
         .join(".csv_checkpoints")
         .join(format!("{session_id}.manifest.json"));
+    let manifest: Value = serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
+    let checkpoint_file = manifest["checkpoints"]
+        .as_object()
+        .unwrap()
+        .values()
+        .next()
+        .unwrap()["file"]
+        .as_str()
+        .unwrap();
+    let checkpoint_path = dir.path().join(".csv_checkpoints").join(checkpoint_file);
     std::fs::write(&manifest_path, b"{corrupt json").unwrap();
 
     let mut restarted = Server::start_in(Some(dir.path()));
@@ -285,12 +393,55 @@ fn restart_recovery_skips_session_with_corrupt_manifest() {
         info["code"], "invalid_session",
         "unexpected recovery result: {info}"
     );
+    assert!(
+        checkpoint_path.is_file(),
+        "artifacts for a corrupt manifest must be preserved"
+    );
 
     let another_load = restarted.call("load_csv", json!({"file_path": csv.to_string_lossy()}));
     assert_eq!(
         another_load["success"], true,
         "server should remain usable after skipping corrupt manifest: {another_load}"
     );
+}
+
+#[test]
+fn restart_recovery_cleans_only_valid_session_orphan_checkpoints() {
+    let dir = tempfile::tempdir().unwrap();
+    let csv = write_csv(dir.path(), "orphan-cleanup.csv", SAMPLE);
+    let mut server = Server::start_in(Some(dir.path()));
+
+    let load = server.call("load_csv", json!({"file_path": csv.to_string_lossy()}));
+    assert_eq!(load["success"], true, "load={load}");
+    let session_id = load["session_id"].as_str().unwrap().to_string();
+    drop(server);
+
+    let checkpoint_dir = dir.path().join(".csv_checkpoints");
+    let manifest_path = checkpoint_dir.join(format!("{session_id}.manifest.json"));
+    let manifest: Value = serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
+    let checkpoint_file = manifest["checkpoints"]
+        .as_object()
+        .unwrap()
+        .values()
+        .next()
+        .unwrap()["file"]
+        .as_str()
+        .unwrap();
+    let referenced = checkpoint_dir.join(checkpoint_file);
+    let orphan = checkpoint_dir.join(format!("checkpoint_{session_id}_999_deadbeef.ipc"));
+    let invalid_name = checkpoint_dir.join(format!("checkpoint_{session_id}_bad.ipc"));
+    let unrelated = checkpoint_dir.join("operator-notes.txt");
+    std::fs::copy(&referenced, &orphan).unwrap();
+    std::fs::write(&invalid_name, b"not a managed checkpoint").unwrap();
+    std::fs::write(&unrelated, b"keep this file").unwrap();
+
+    let mut restarted = Server::start_in(Some(dir.path()));
+    let info = restarted.call("get_session_info", json!({"session_id": session_id}));
+    assert_eq!(info["success"], true, "session should recover: {info}");
+    assert!(referenced.is_file(), "manifest-referenced checkpoint stays");
+    assert!(!orphan.exists(), "valid unreferenced checkpoint is removed");
+    assert!(invalid_name.is_file(), "unrecognized checkpoint name stays");
+    assert!(unrelated.is_file(), "unrelated file stays");
 }
 
 #[test]
@@ -428,6 +579,12 @@ fn errors_have_stable_codes() {
     );
     assert_eq!(e["code"], "duplicate_column_names", "e={e}");
 
+    let e = s.call(
+        "select_columns",
+        json!({"session_id": sid, "columns": ["name", "name"]}),
+    );
+    assert_eq!(e["code"], "duplicate_column_names", "duplicate select={e}");
+
     // Undo when nothing is left.
     let e = s.call("undo", json!({"session_id": sid}));
     assert_eq!(e["code"], "no_operations_to_undo", "e={e}");
@@ -460,6 +617,32 @@ fn load_from_content_works() {
     assert_eq!(r["success"], true, "load content={r}");
     assert_eq!(r["rows"], 2);
     assert_eq!(r["columns"], 2);
+}
+
+#[test]
+fn failed_load_inputs_do_not_consume_session_quota() {
+    let dir = tempfile::tempdir().unwrap();
+    let empty = dir.path().join("empty.csv");
+    std::fs::write(&empty, b"").unwrap();
+
+    // Each failed new-session load must leave the sole quota slot available.
+    for (tool, args) in [
+        ("load_csv", json!({"file_path": empty.to_string_lossy()})),
+        ("load_csv_from_content", json!({"content": ""})),
+        ("load_csv_from_url", json!({"url": "not a valid URL"})),
+    ] {
+        let mut server = Server::start_with_max_sessions(dir.path(), 1);
+        let failed = server.call(tool, args);
+        assert_eq!(failed["success"], false, "{tool} should fail: {failed}");
+
+        let valid = server.call(
+            "load_csv_from_content",
+            json!({"content": "name,value\nAn,1\n"}),
+        );
+        assert_eq!(valid["success"], true, "quota leaked after {tool}: {valid}");
+        let health = server.call("health_check", json!({}));
+        assert_eq!(health["active_sessions"], 1, "health={health}");
+    }
 }
 
 #[test]
@@ -511,6 +694,27 @@ fn remaining_transformations_over_mcp() {
     }
     let info = s.call("get_session_info", json!({"session_id": sid}));
     assert_eq!(info["rows"], 4, "undo hết phải về 4 dòng: {info}");
+}
+
+#[test]
+fn change_column_type_coerce_reports_conversion_errors_over_mcp() {
+    let mut s = Server::start();
+    let loaded = s.call(
+        "load_csv_from_content",
+        json!({"content": "value\n12\nbad\n\n999999999999999999999999999\n"}),
+    );
+    assert_eq!(loaded["success"], true, "load={loaded}");
+    let sid = loaded["session_id"].as_str().unwrap();
+
+    let cast = s.call(
+        "change_column_type",
+        json!({"session_id": sid, "column": "value", "dtype": "int", "errors": "coerce"}),
+    );
+    assert_eq!(cast["success"], true, "cast={cast}");
+    assert_eq!(cast["new_type"], "Int64");
+    assert_eq!(cast["conversion_errors"], 2);
+    assert_eq!(cast["null_count_before"], 1);
+    assert_eq!(cast["null_count_after"], 3);
 }
 
 #[test]
@@ -682,6 +886,27 @@ fn export_csv_formats_over_mcp() {
     assert!(parsed.is_array(), "JSON export phải là mảng: {text}");
     assert_eq!(parsed.as_array().unwrap().len(), 4, "4 dòng");
 
+    // JSON stays UTF-8 and round-trips non-ASCII text without a BOM.
+    let unicode = s.call(
+        "load_csv_from_content",
+        json!({"content": "name,note\nAn,Tiếng Việt 🐈\n"}),
+    );
+    assert_eq!(unicode["success"], true, "unicode load={unicode}");
+    let unicode_sid = unicode["session_id"].as_str().unwrap();
+    let unicode_json = dir.path().join("unicode.json");
+    let exported = s.call(
+        "export_csv",
+        json!({"session_id": unicode_sid, "file_path": unicode_json.to_string_lossy(), "format": "json"}),
+    );
+    assert_eq!(exported["success"], true, "unicode export={exported}");
+    let unicode_bytes = std::fs::read(&unicode_json).unwrap();
+    assert!(
+        !unicode_bytes.starts_with(&[0xef, 0xbb, 0xbf]),
+        "JSON export has no BOM"
+    );
+    let unicode_value: Value = serde_json::from_slice(&unicode_bytes).expect("strict UTF-8 JSON");
+    assert_eq!(unicode_value[0]["note"], "Tiếng Việt 🐈");
+
     // TSV export.
     let out_tsv = dir.path().join("out.tsv");
     let r = s.call(
@@ -777,6 +1002,49 @@ fn load_csv_from_url_over_mcp() {
 }
 
 #[test]
+fn load_csv_from_chunked_url_enforces_actual_byte_limit_without_content_length() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let dir = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let addr = listener.local_addr().unwrap();
+    let body = format!("value\n{}\n", "x".repeat(1024 * 1024));
+    let server = std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut request = [0u8; 1024];
+            let _ = stream.read(&mut request);
+            stream
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n",
+                )
+                .unwrap();
+            for chunk in body.as_bytes().chunks(64 * 1024) {
+                write!(stream, "{:X}\r\n", chunk.len()).unwrap();
+                stream.write_all(chunk).unwrap();
+                stream.write_all(b"\r\n").unwrap();
+            }
+            stream.write_all(b"0\r\n\r\n").unwrap();
+        }
+    });
+
+    let mut s = Server::start_with_max_file_size(dir.path(), 1);
+    let url = format!("http://{addr}/chunked.csv");
+    let result = s.call("load_csv_from_url", json!({"url": url}));
+    server.join().unwrap();
+    assert_eq!(
+        result["success"], false,
+        "oversize body should fail: {result}"
+    );
+    assert_eq!(result["code"], "file_too_large", "result={result}");
+    let health = s.call("health_check", json!({}));
+    assert_eq!(
+        health["active_sessions"], 0,
+        "failed URL load leaked a session"
+    );
+}
+
+#[test]
 fn disable_and_manual_save_over_mcp() {
     let dir = tempfile::tempdir().unwrap();
     let csv = write_csv(dir.path(), "d.csv", SAMPLE);
@@ -857,4 +1125,16 @@ fn export_parquet_over_mcp() {
     assert!(out_parquet.exists(), "parquet file must exist");
     let meta = std::fs::metadata(&out_parquet).unwrap();
     assert!(meta.len() > 0, "parquet file must not be empty");
+    let round_trip = ParquetReader::new(std::fs::File::open(&out_parquet).unwrap())
+        .finish()
+        .expect("exported Parquet should be readable");
+    assert_eq!(round_trip.shape(), (4, 3));
+    assert_eq!(
+        round_trip.column("name").unwrap().str().unwrap().get(0),
+        Some("An")
+    );
+    assert_eq!(
+        round_trip.column("salary").unwrap().i64().unwrap().get(3),
+        Some(300)
+    );
 }

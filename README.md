@@ -17,7 +17,7 @@ CSV tools written in **Rust + Polars**, exposed over **MCP** (stdio/HTTP). Porte
 ## Features
 
 - **24 CSV tools** for loading, transforming, tracking, and saving CSV sessions.
-- **18 text/Markdown and file-agent tools** for text I/O, navigation, search, patching, tables, and document checks.
+- **30 text/Markdown and file-agent tools** for text I/O, navigation, search, patching, file management, archives, tables, and document checks.
 - **History**: snapshot after every operation, undo/redo moves exactly one step.
 - **Auto-save**: off by default; supports after-operation / periodic / hybrid × overwrite / backup / versioned / custom.
 - **Atomic writes**: shared write coordinator — per-target owner, BLAKE3 fingerprint, temp + fsync + replace, external-modification detection.
@@ -47,6 +47,18 @@ Every operation on loaded data uses a `session_id`. `load_csv` and `load_csv_fro
 | `read_file_lines` | Đọc khoảng dòng UTF-8 có giới hạn. | `file_path`; tùy chọn `start_line`, `line_count` |
 | `apply_file_patch` | Preview hoặc áp dụng một thay thế văn bản duy nhất; mặc định chỉ preview. | `file_path`, `expected_text`, `replacement_text`; tùy chọn `dry_run` |
 | `search_files` | Tìm regex trên file hoặc thư mục, đệ quy mặc định; bỏ qua binary và file vượt giới hạn. | `path`, `pattern`; tùy chọn `recursive`, `case_sensitive`, `max_results` |
+| `diff_files` | So sánh hai file UTF-8 bằng unified diff; giới hạn kích thước và số dòng. | `left_path`, `right_path` |
+| `get_file_info` | Xem metadata file thường; tùy chọn tính hash BLAKE3 trong giới hạn kích thước. | `file_path`; tùy chọn `include_hash` |
+| `create_directory` | Tạo thư mục; mặc định tạo cả thư mục cha và an toàn khi thư mục đã tồn tại. | `directory`; tùy chọn `recursive` |
+| `copy_file` | Copy file thường theo cách atomic; mặc định không ghi đè đích. | `source_path`, `destination_path`; tùy chọn `overwrite` |
+| `move_file` | Di chuyển file thường và từ chối ghi đè file đích. | `source_path`, `destination_path` |
+| `delete_file` | Preview hoặc xóa file thường; mặc định chỉ preview. | `file_path`; tùy chọn `dry_run` |
+| `read_file_bytes` | Đọc đoạn byte tối đa 1 MiB từ file thường và trả dữ liệu hex. | `file_path`; tùy chọn `offset`, `byte_count` |
+| `find_files_by_content` | Tìm file có dòng khớp regex; mỗi file xuất hiện một lần. | `path`, `pattern`; tùy chọn `recursive`, `case_sensitive`, `max_results` |
+| `batch_read_files` | Đọc tối đa 50 file UTF-8 trong một lần gọi, theo trần dung lượng tổng. | `file_paths` |
+| `batch_apply_patches` | Preview hoặc áp dụng tối đa 50 patch trên các file khác nhau; mặc định preview. | `patches`; tùy chọn `dry_run` |
+| `get_directory_tree` | Liệt kê cây thư mục có giới hạn độ sâu và số mục; không theo symlink. | `directory`; tùy chọn `max_depth`, `max_entries` |
+| `archive_files` | Preview hoặc tạo/giải nén ZIP có giới hạn dung lượng; từ chối path traversal và symlink. | `operation`, `archive_path`; tùy `source_paths` khi tạo, `destination_directory` khi giải nén; tùy chọn `dry_run`, `overwrite` |
 | `replace_markdown_section` | Thay phần thân dưới heading, giữ nguyên heading và nội dung khác. | `file_path`, `heading`, `content`; tùy chọn `occurrence` nếu trùng tiêu đề |
 | `load_csv` | Đọc CSV từ file vào session. | `file_path`; tùy chọn `delimiter`, `encoding`, `session_id` |
 | `load_csv_from_content` | Đọc CSV từ chuỗi nội dung. | `content`; tùy chọn `delimiter`, `has_header`, `session_id` |

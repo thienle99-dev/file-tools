@@ -4,13 +4,30 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 
 ## Unreleased
 
+### 2026-12-07 — Phase 2: checkpoint theo chu kỳ và cast `ignore`
+
+#### Added
+
+- Checkpoint IPC đầy đủ theo chu kỳ 5 revision; các mutation giữa chu kỳ lưu operation log JSON có version, tham số chuẩn hóa và revision cha. Log được ghi và fsync trước khi manifest atomic replace commit revision.
+- Recovery dựng lại revision từ checkpoint gần nhất và replay log, khôi phục cursor cùng nhánh redo. Retention giới hạn 100 revision hiển thị và giữ parent chain tới checkpoint làm anchor; checkpoint/log bị bỏ tham chiếu chỉ dọn sau khi manifest mới commit.
+- Nếu manifest không hợp lệ hoặc session thiếu/hỏng artifact được tham chiếu, startup phát cảnh báo và giữ artifacts để chẩn đoán. Nếu manifest replace đã hiển thị nhưng fsync thư mục lỗi, session đánh dấu durability không xác định; mutation/save tiếp theo phải đọc lại, xác thực và đồng bộ manifest trước khi tiếp tục.
+- `change_column_type(errors="ignore")` giờ giữ nguyên toàn bộ cột và dtype ban đầu nếu cast strict thất bại, theo `astype(errors="ignore")` của pandas. `coerce` và `raise` giữ semantics riêng.
+- Đóng session abort và đợi periodic autosave task trước khi nhả quyền file; regression test xác nhận timer không ghi sau close.
+- Thêm test replay cho 12 operation variants, crash point của operation log trước/sau manifest replace, và MCP flow 104 mutation → retention 100 → restart → undo → restart → redo.
+
+#### Trạng thái kiểm tra
+
+- `cargo check --offline --locked --all-targets`: đạt.
+- Unit suite: 126/126; `autosave_flow`: 13/13; `csv_flow`: 25/25; `mcp_transports`: 5/5. Tổng 169/169 đạt khi chạy serial với quyền bind loopback cho URL fixtures.
+- `cargo fmt --all -- --check` và `git diff --check`: đạt.
+
 ### 2026-12-06 — Phase 2: ghi nhận hành vi recovery hiện tại
 
 #### Documentation
 
 - Ghi rõ quy tắc startup recovery hiện hành trong checklist Phase 2: chỉ khôi phục session khi manifest và tất cả checkpoint được tham chiếu hợp lệ; metadata/checkpoint lỗi làm bỏ qua session đó. Cursor hiện tại khôi phục từ `current_seq`; file path, autosave config và timer không được phục hồi.
 - Giữ checkpoint IPC mới nếu ghi manifest trả lỗi sau bước replace có thể đã xảy ra; nếu manifest chưa replace, artifact chỉ còn là orphan để dọn sau.
-- Liệt kê các việc còn mở: kiểm thử restart/commit, xử lý metadata hỏng có chẩn đoán, và dọn artifact mồ côi an toàn.
+- Liệt kê các việc còn mở: xử lý metadata hỏng có chẩn đoán và chốt chu kỳ checkpoint bền vững theo contract.
 
 ### 2026-12-06 — Phase 2: thêm ca restart undo/redo qua MCP
 
@@ -25,6 +42,90 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 - Thêm unit test retention qua 106 revision với giới hạn 100: manifest giữ 100 checkpoint mới nhất, nội dung từng file còn tham chiếu không bị ghi đè, current revision đọc được và sáu file đã bỏ tham chiếu được dọn.
 - Sửa `write_checkpoint` để giữ IPC artifact nếu manifest write trả lỗi sau khi replacement có thể đã xảy ra; lỗi trước replacement có thể để lại artifact mồ côi để cleanup sau.
 - Checkpoint unit tests: 7/7 đạt; bốn restart recovery MCP integration: 4/4 đạt. `rustfmt --check` cho các file Rust trong slice và `git diff --check` đạt.
+
+### 2026-12-06 — Phase 2: dọn checkpoint mồ côi khi recovery
+
+#### Added
+
+- Startup recovery xóa checkpoint IPC có tên hợp lệ nhưng không được manifest của session phục hồi thành công tham chiếu. Manifest hỏng, checkpoint thiếu/hỏng và tên artifact không thuộc định dạng quản lý sẽ không bị cleanup.
+- Thêm integration coverage xác nhận checkpoint đang tham chiếu được giữ, orphan được dọn, file tên lạ và file ghi chú được giữ, và checkpoint của session có manifest hỏng được bảo toàn.
+- Kiểm tra: checkpoint unit 7/7, session manager unit 7/7, restart recovery MCP 5/5; scoped rustfmt và `git diff --check` đạt.
+
+### 2026-12-06 — Phase 2: kiểm tra Parquet round-trip
+
+#### Tests
+
+- Mở lại Parquet vừa export qua Polars và xác nhận shape, tên cột, giá trị chuỗi và số đại diện.
+- `cargo +1.99.1 test --offline --locked --test csv_flow export_parquet_over_mcp`: đạt.
+
+### 2026-12-06 — Phase 2: cô lập retention backup theo session
+
+#### Fixed
+
+- Retention backup/versioned khớp chính xác session ID và sequence, không nhận file của session có ID bắt đầu bằng cùng prefix.
+- Regression test cho cả hai strategy xác nhận file của session khác và file không đúng pattern vẫn còn.
+
+#### Kiểm tra
+
+- Autosave integration: 11/11 đạt; test retention theo prefix: 1/1 đạt.
+
+### 2026-12-06 — Phase 2: xác minh periodic autosave
+
+#### Tests
+
+- Thêm MCP integration test cấu hình periodic/overwrite, xác nhận mutation chưa ghi file ngay, rồi xác nhận tick timer lưu đúng revision đã commit.
+- Autosave integration suite: 12/12 đạt; full test suite sau bổ sung load-failure coverage: 148/148 đạt (109 unit, 12 autosave, 22 CSV flow, 5 MCP transport; binary có 0 test).
+
+### 2026-12-06 — Phase 2: JSON export Unicode round-trip
+
+#### Tests
+
+- MCP export test verifies JSON bytes have no UTF-8 BOM, parse with the strict JSON parser, and preserve Vietnamese text plus emoji. Focused export integration: 1/1 đạt.
+
+### 2026-12-06 — Phase 2: không rò session khi load lỗi
+
+#### Fixed
+
+- File/content/URL loaders xác thực session ID truyền vào trước, nhưng chỉ cấp slot mới sau khi input được đọc/tải và parse thành công. Nếu `service.load` lỗi với session vừa cấp, slot được đóng lại.
+- Test quota=1 xác nhận file rỗng, content rỗng và URL sai đều thất bại mà lượt load hợp lệ tiếp theo vẫn tạo được session.
+- Kiểm tra mục tiêu: `failed_load_inputs_do_not_consume_session_quota` đạt; full suite 148/148 đạt.
+
+### 2026-12-06 — Phase 2: cast số theo coerce/raise
+
+#### Fixed
+
+- Numeric `coerce` dùng Polars non-strict cast để token sai và overflow thành null; `raise` vẫn báo lỗi; policy không nhận diện bị từ chối.
+- MCP `change_column_type` trả `conversion_errors`, đếm các giá trị non-null chuyển thành null và loại trừ null có sẵn.
+- Unit tests 6/6 cho cast policy; MCP test kiểm tra Int64, null counts và conversion errors đạt 1/1.
+- `errors=ignore` tạm giữ cùng hành vi dữ liệu với `coerce`; semantics riêng còn chờ chốt.
+
+### 2026-12-06 — Phase 2: hoàn tất fixture transform nullable/duplicate
+
+#### Fixed
+
+- `select_columns` từ chối tên cột lặp trước khi mutation commit, đồng bộ quy tắc với `rename_columns`.
+
+#### Tests
+
+- Mean/median nullable integer với kết quả fractional nâng sang Float64; cột số toàn null không lỗi.
+- Backward fill vượt qua nhiều gap; dedup `keep=last` giữ giá trị cuối; MCP kiểm tra select duplicate trả lỗi ổn định.
+- Các test mục tiêu cho nullable fill, dedup last và select duplicate đều đạt.
+
+### 2026-12-06 — Phase 2: kiểm tra retry save không lặp mutation
+
+#### Tests
+
+- Mở rộng autosave failure test: sau khi revision commit nhưng ghi backup lỗi, đổi sang custom target và gọi `trigger_manual_save`; file nhận frame đã lọc, dirty được xóa, history giữ nguyên 2 revision và cùng revision ID.
+- `autosave_failure_reports_dirty_revision`: đạt.
+
+### 2026-12-07 — Phase 2: giới hạn URL theo bytes nhận thực tế
+
+#### Fixed
+
+- URL quá trần giờ trả mã `file_too_large` ổn định thay vì mã tổng quát `engine_error`.
+- MCP integration gửi HTTP chunked body không có `Content-Length`, vượt trần 1 MiB và xác nhận không cấp session.
+- `load_csv_from_chunked_url_enforces_actual_byte_limit_without_content_length`: đạt.
+- Full suite hiện đạt 161/161: 120 unit, 12 autosave, 24 CSV flow, 5 MCP transport.
 
 ### 2026-12-06 — Phase 2: Excel và UTF-16 CSV/TSV export
 

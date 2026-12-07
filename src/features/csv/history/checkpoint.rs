@@ -17,6 +17,12 @@ pub struct Manifest {
     pub dirty_revision: Option<u64>,
     #[serde(default)]
     pub checkpoints: BTreeMap<u64, CheckpointEntry>,
+    #[serde(default)]
+    pub operation_logs: BTreeMap<u64, OperationLogEntry>,
+    /// Revision IDs exposed as undo/redo history. A checkpoint preceding this
+    /// set may be retained only as a replay anchor.
+    #[serde(default)]
+    pub retained_revision_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -27,6 +33,26 @@ pub struct CheckpointEntry {
     #[serde(default)]
     pub revision_id: String,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OperationLogEntry {
+    pub seq: u64,
+    pub operation: String,
+    pub file: String,
+    pub revision_id: String,
+    #[serde(default)]
+    pub parent_revision_id: String,
+}
+
+/// Versioned normalized arguments required to replay one deterministic edit.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PersistedOperation {
+    pub version: u32,
+    pub name: String,
+    pub arguments: serde_json::Value,
+}
+
+pub const CHECKPOINT_INTERVAL: u64 = 5;
 
 pub fn is_safe_session_id(session_id: &str) -> bool {
     !session_id.is_empty()
@@ -69,6 +95,77 @@ fn checkpoint_path(
     Some(manifest_dir.join(relative))
 }
 
+fn operation_log_path(
+    manifest_dir: &Path,
+    session_id: &str,
+    entry: &OperationLogEntry,
+) -> Option<PathBuf> {
+    let prefix = format!("operation_{session_id}_{}_", entry.seq);
+    let valid_suffix = entry
+        .file
+        .strip_prefix(&prefix)
+        .and_then(|s| s.strip_suffix(".json"))
+        .is_some_and(|id| {
+            !id.is_empty()
+                && id
+                    .bytes()
+                    .all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
+        });
+    if !is_safe_session_id(session_id) || !valid_suffix {
+        return None;
+    }
+    let relative = Path::new(&entry.file);
+    if relative.components().count() != 1
+        || !matches!(relative.components().next(), Some(Component::Normal(_)))
+    {
+        return None;
+    }
+    Some(manifest_dir.join(relative))
+}
+
+pub fn read_operation_log(
+    manifest_dir: &Path,
+    session_id: &str,
+    entry: &OperationLogEntry,
+) -> Option<PersistedOperation> {
+    let path = operation_log_path(manifest_dir, session_id, entry)?;
+    let file = std::fs::File::open(path).ok()?;
+    serde_json::from_reader(file).ok()
+}
+
+/// Persist one immutable normalized-operation record before replacing the manifest.
+pub fn write_operation_log_artifact(
+    manifest_dir: &Path,
+    session_id: &str,
+    seq: u64,
+    operation: &str,
+    revision_id: &str,
+    parent_revision_id: &str,
+    payload: &PersistedOperation,
+) -> std::io::Result<OperationLogEntry> {
+    if !is_safe_session_id(session_id) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "unsafe checkpoint session id",
+        ));
+    }
+    std::fs::create_dir_all(manifest_dir)?;
+    let filename = format!("operation_{session_id}_{seq}_{}.json", uuid::Uuid::new_v4());
+    let path = manifest_dir.join(&filename);
+    let tmp = tempfile::NamedTempFile::new_in(manifest_dir)?;
+    serde_json::to_writer(tmp.as_file(), payload)?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(&path).map_err(|e| e.error)?;
+    std::fs::File::open(manifest_dir)?.sync_all()?;
+    Ok(OperationLogEntry {
+        seq,
+        operation: operation.to_string(),
+        file: filename,
+        revision_id: revision_id.to_string(),
+        parent_revision_id: parent_revision_id.to_string(),
+    })
+}
+
 pub fn remove_checkpoint_file(
     manifest_dir: &Path,
     session_id: &str,
@@ -84,10 +181,129 @@ pub fn remove_checkpoint_file(
     }
 }
 
+pub fn remove_operation_log_file(
+    manifest_dir: &Path,
+    session_id: &str,
+    entry: &OperationLogEntry,
+) -> std::io::Result<()> {
+    let path = operation_log_path(manifest_dir, session_id, entry).ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "unsafe operation log path",
+        )
+    })?;
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
 pub fn read_manifest(path: &Path) -> Option<Manifest> {
     std::fs::read_to_string(path)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
+}
+
+/// Remove managed checkpoint files that a validated manifest no longer references.
+///
+/// Call only after the manifest and every referenced checkpoint have been read
+/// successfully. Invalid or incomplete sessions must keep their artifacts for
+/// diagnosis and possible recovery.
+pub fn cleanup_unreferenced_checkpoint_files(
+    manifest_dir: &Path,
+    manifest: &Manifest,
+) -> std::io::Result<usize> {
+    if !is_safe_session_id(&manifest.session_id) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "unsafe checkpoint session id",
+        ));
+    }
+    let referenced: std::collections::HashSet<&str> = manifest
+        .checkpoints
+        .values()
+        .map(|entry| entry.file.as_str())
+        .collect();
+    let referenced_logs: std::collections::HashSet<&str> = manifest
+        .operation_logs
+        .values()
+        .map(|entry| entry.file.as_str())
+        .collect();
+    let entries = match std::fs::read_dir(manifest_dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(error),
+    };
+
+    let prefix = format!("checkpoint_{}_", manifest.session_id);
+    let mut removed = 0;
+    for entry in entries {
+        let entry = entry?;
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if referenced.contains(name.as_str()) || referenced_logs.contains(name.as_str()) {
+            continue;
+        }
+        let log_remainder = name
+            .strip_prefix(&format!("operation_{}_", manifest.session_id))
+            .and_then(|s| s.strip_suffix(".json"));
+        if let Some(remainder) = log_remainder {
+            let (seq_text, suffix) = remainder.split_once('_').unwrap_or(("", ""));
+            if let Ok(seq) = seq_text.parse::<u64>() {
+                let candidate = OperationLogEntry {
+                    seq,
+                    operation: String::new(),
+                    file: name.clone(),
+                    revision_id: String::new(),
+                    parent_revision_id: String::new(),
+                };
+                if !suffix.is_empty()
+                    && operation_log_path(manifest_dir, &manifest.session_id, &candidate).is_some()
+                    && entry.file_type()?.is_file()
+                {
+                    match std::fs::remove_file(entry.path()) {
+                        Ok(()) => removed += 1,
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(error) => return Err(error),
+                    }
+                }
+            }
+            continue;
+        }
+        let Some(remainder) = name
+            .strip_prefix(&prefix)
+            .and_then(|s| s.strip_suffix(".ipc"))
+        else {
+            continue;
+        };
+        let seq_text = remainder.split('_').next().unwrap_or_default();
+        let Ok(seq) = seq_text.parse::<u64>() else {
+            continue;
+        };
+        let candidate = CheckpointEntry {
+            seq,
+            operation: String::new(),
+            file: name,
+            revision_id: String::new(),
+        };
+        let Some(path) = checkpoint_path(manifest_dir, &manifest.session_id, &candidate) else {
+            continue;
+        };
+        if !entry.file_type()?.is_file() {
+            continue;
+        }
+        match std::fs::remove_file(path) {
+            Ok(()) => removed += 1,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    if removed > 0 {
+        std::fs::File::open(manifest_dir)?.sync_all()?;
+    }
+    Ok(removed)
 }
 
 /// Atomic replacement with a unique same-directory temporary file.
@@ -131,6 +347,42 @@ pub fn write_checkpoint(
         frame,
         write_manifest,
     )
+}
+
+/// Write a checkpoint artifact without committing the manifest. The caller
+/// includes this reference in a manifest and replaces the manifest as the
+/// durable revision commit point.
+pub fn write_checkpoint_artifact(
+    manifest_dir: &Path,
+    session_id: &str,
+    seq: u64,
+    operation: &str,
+    revision_id: &str,
+    frame: &DataFrame,
+) -> std::io::Result<CheckpointEntry> {
+    if !is_safe_session_id(session_id) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "unsafe checkpoint session id",
+        ));
+    }
+    std::fs::create_dir_all(manifest_dir)?;
+    let filename = format!("checkpoint_{session_id}_{seq}_{}.ipc", uuid::Uuid::new_v4());
+    let path = manifest_dir.join(&filename);
+    let tmp = tempfile::NamedTempFile::new_in(manifest_dir)?;
+    let mut clone = frame.clone();
+    polars_io::ipc::IpcWriter::new(tmp.reopen()?)
+        .finish(&mut clone)
+        .map_err(std::io::Error::other)?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(&path).map_err(|e| e.error)?;
+    std::fs::File::open(manifest_dir)?.sync_all()?;
+    Ok(CheckpointEntry {
+        seq,
+        operation: operation.to_string(),
+        file: filename,
+        revision_id: revision_id.to_string(),
+    })
 }
 
 fn write_checkpoint_with_manifest_writer<F>(
@@ -205,6 +457,13 @@ pub fn apply_retention(
     mut manifest: Manifest,
     max_history: usize,
 ) -> Manifest {
+    // Versioned manifests retain a bounded visible revision list and the
+    // replay chain to its nearest checkpoint in the service commit path.
+    // Preserve that chain; checkpoint-count retention only applies to legacy
+    // manifests that contain full snapshots for every revision.
+    if !manifest.operation_logs.is_empty() || !manifest.retained_revision_ids.is_empty() {
+        return manifest;
+    }
     let Some(manifest_file) = manifest_path(manifest_dir, &manifest.session_id) else {
         return manifest;
     };
@@ -252,42 +511,119 @@ pub fn build_history_from_manifest(
     if !is_safe_session_id(session_id) || session_id != manifest.session_id {
         return None;
     }
-    let mut history = History::new(session_id, max_history);
+    let mut records = BTreeMap::<u64, (String, String, Option<DataFrame>)>::new();
     for (seq, entry) in &manifest.checkpoints {
-        if *seq != entry.seq {
+        if *seq != entry.seq || records.contains_key(seq) {
             return None;
         }
         let file = std::fs::File::open(checkpoint_path(manifest_dir, session_id, entry)?).ok()?;
         let frame = IpcReader::new(file).finish().ok()?;
-        if entry.revision_id.is_empty() {
-            history.push(&entry.operation, std::sync::Arc::new(frame));
-        } else {
-            history.push_with_id(
+        records.insert(
+            *seq,
+            (
                 entry.revision_id.clone(),
-                &entry.operation,
-                std::sync::Arc::new(frame),
-            );
-        }
+                entry.operation.clone(),
+                Some(frame),
+            ),
+        );
     }
-    let current = manifest.checkpoints.get(&manifest.current_seq)?;
-    let frame = IpcReader::new(
-        std::fs::File::open(checkpoint_path(manifest_dir, session_id, current)?).ok()?,
-    )
-    .finish()
-    .ok()?;
-    let current_id = if current.revision_id.is_empty() {
-        history.current_id()?.to_string()
+
+    let mut log_payloads = BTreeMap::new();
+    for (seq, entry) in &manifest.operation_logs {
+        if *seq != entry.seq || records.contains_key(seq) {
+            return None;
+        }
+        let payload = read_operation_log(manifest_dir, session_id, entry)?;
+        if payload.name != entry.operation {
+            return None;
+        }
+        records.insert(
+            *seq,
+            (entry.revision_id.clone(), entry.operation.clone(), None),
+        );
+        log_payloads.insert(*seq, (entry.parent_revision_id.clone(), payload));
+    }
+
+    let legacy_manifest =
+        manifest.operation_logs.is_empty() && manifest.retained_revision_ids.is_empty();
+    if records.is_empty() || !records.contains_key(&manifest.current_seq) {
+        return None;
+    }
+
+    let mut frames_by_id = std::collections::HashMap::<String, DataFrame>::new();
+    let mut generated_ids = std::collections::HashMap::<u64, String>::new();
+    for (seq, (revision_id, operation, checkpoint)) in &records {
+        let frame = if let Some(frame) = checkpoint {
+            frame.clone()
+        } else {
+            let (parent_id, payload) = log_payloads.get(seq)?;
+            let parent = frames_by_id.get(parent_id)?;
+            crate::features::csv::history::operation::replay(parent, payload).ok()?
+        };
+        let id = if revision_id.is_empty() {
+            format!("{session_id}_{seq:06}")
+        } else {
+            revision_id.clone()
+        };
+        if frames_by_id.insert(id.clone(), frame).is_some() {
+            return None;
+        }
+        if revision_id.is_empty() {
+            generated_ids.insert(*seq, id);
+        }
+        let _ = operation;
+    }
+
+    let visible_ids: Vec<String> = if legacy_manifest {
+        records
+            .iter()
+            .map(|(seq, (id, _, _))| {
+                if id.is_empty() {
+                    generated_ids.get(seq).cloned()
+                } else {
+                    Some(id.clone())
+                }
+            })
+            .collect::<Option<Vec<_>>>()?
     } else {
-        current.revision_id.clone()
+        manifest.retained_revision_ids.clone()
     };
-    history.restore(&current_id)?;
-    Some((history, frame, current.operation.clone()))
+    if visible_ids.is_empty() || visible_ids.iter().any(|id| !frames_by_id.contains_key(id)) {
+        return None;
+    }
+
+    let mut history = History::new(session_id, max_history);
+    for id in &visible_ids {
+        let seq = records
+            .iter()
+            .find_map(|(seq, (record_id, _, _))| (record_id == id).then_some(*seq))
+            .or_else(|| {
+                generated_ids
+                    .iter()
+                    .find_map(|(seq, generated)| (generated == id).then_some(*seq))
+            })?;
+        let operation = records.get(&seq)?.1.clone();
+        history.push_with_id(
+            id.clone(),
+            operation,
+            std::sync::Arc::new(frames_by_id.get(id)?.clone()),
+        );
+    }
+
+    let current_record = records.get(&manifest.current_seq)?;
+    let current_id = if current_record.0.is_empty() {
+        generated_ids.get(&manifest.current_seq)?.clone()
+    } else {
+        current_record.0.clone()
+    };
+    let step = history.restore(&current_id)?;
+    Some((history, (*step.frame).clone(), current_record.1.clone()))
 }
 
 pub fn load_or_create_manifest(
     manifest_dir: &Path,
     session_id: &str,
-    max_history: usize,
+    _max_history: usize,
 ) -> Manifest {
     let Some(path) = manifest_path(manifest_dir, session_id) else {
         return Manifest {
@@ -296,12 +632,14 @@ pub fn load_or_create_manifest(
             current_seq: 0,
             dirty_revision: None,
             checkpoints: BTreeMap::new(),
+            operation_logs: BTreeMap::new(),
+            retained_revision_ids: Vec::new(),
         };
     };
     if let Some(manifest) = read_manifest(&path)
         .filter(|m| m.session_id == session_id && is_safe_session_id(&m.session_id))
     {
-        apply_retention(manifest_dir, manifest, max_history)
+        manifest
     } else {
         Manifest {
             session_id: session_id.to_string(),
@@ -309,6 +647,8 @@ pub fn load_or_create_manifest(
             current_seq: 0,
             dirty_revision: None,
             checkpoints: BTreeMap::new(),
+            operation_logs: BTreeMap::new(),
+            retained_revision_ids: Vec::new(),
         }
     }
 }
@@ -331,6 +671,8 @@ mod tests {
             current_seq: 1,
             dirty_revision: None,
             checkpoints: BTreeMap::new(),
+            operation_logs: BTreeMap::new(),
+            retained_revision_ids: Vec::new(),
         };
         write_manifest(&path, &manifest).unwrap();
         assert_eq!(read_manifest(&path).unwrap().session_id, "s1");
@@ -345,6 +687,8 @@ mod tests {
             current_seq: 0,
             dirty_revision: None,
             checkpoints: BTreeMap::new(),
+            operation_logs: BTreeMap::new(),
+            retained_revision_ids: Vec::new(),
         };
         let updated = write_checkpoint(
             dir.path(),
@@ -374,6 +718,8 @@ mod tests {
                 current_seq: 0,
                 dirty_revision: None,
                 checkpoints: BTreeMap::new(),
+                operation_logs: BTreeMap::new(),
+                retained_revision_ids: Vec::new(),
             },
             0,
             "load",
@@ -419,6 +765,8 @@ mod tests {
                 current_seq: 0,
                 dirty_revision: None,
                 checkpoints: BTreeMap::new(),
+                operation_logs: BTreeMap::new(),
+                retained_revision_ids: Vec::new(),
             },
             0,
             "load",
@@ -468,6 +816,8 @@ mod tests {
                 current_seq: 0,
                 dirty_revision: None,
                 checkpoints: BTreeMap::new(),
+                operation_logs: BTreeMap::new(),
+                retained_revision_ids: Vec::new(),
             },
             0,
             "load",
@@ -506,6 +856,105 @@ mod tests {
     }
 
     #[test]
+    fn operation_log_manifest_commit_recovers_across_both_crash_points() {
+        fn prepare(dir: &Path) -> Manifest {
+            write_checkpoint(
+                dir,
+                Manifest {
+                    session_id: "s1".into(),
+                    revision_seq: 0,
+                    current_seq: 0,
+                    dirty_revision: None,
+                    checkpoints: BTreeMap::new(),
+                    operation_logs: BTreeMap::new(),
+                    retained_revision_ids: Vec::new(),
+                },
+                0,
+                "load",
+                "s1_000001",
+                &df!("name" => ["one"]).unwrap(),
+            )
+            .unwrap()
+        }
+
+        let payload = PersistedOperation {
+            version: 1,
+            name: "update_column".into(),
+            arguments: serde_json::json!({
+                "column": "name", "operation": "upper", "value": null,
+                "pattern": null, "replacement": null
+            }),
+        };
+
+        let before_dir = tempfile::tempdir().unwrap();
+        let committed = prepare(before_dir.path());
+        let log = write_operation_log_artifact(
+            before_dir.path(),
+            "s1",
+            1,
+            "update_column",
+            "s1_000002",
+            "s1_000001",
+            &payload,
+        )
+        .unwrap();
+        let mut candidate = committed.clone();
+        candidate.operation_logs.insert(1, log);
+        candidate.current_seq = 1;
+        candidate.revision_seq = 1;
+        candidate.dirty_revision = Some(1);
+        candidate.retained_revision_ids = vec!["s1_000001".into(), "s1_000002".into()];
+        let manifest_path = before_dir.path().join("s1.manifest.json");
+        let old_manifest = before_dir.path().join("old.manifest.json");
+        std::fs::rename(&manifest_path, &old_manifest).unwrap();
+        std::fs::create_dir(&manifest_path).unwrap();
+        assert!(write_manifest(&manifest_path, &candidate).is_err());
+        let old = read_manifest(&old_manifest).unwrap();
+        let (_, old_frame, _) =
+            build_history_from_manifest(before_dir.path(), "s1", 100, old).unwrap();
+        assert_eq!(
+            old_frame.column("name").unwrap().str().unwrap().get(0),
+            Some("one"),
+            "failure before manifest replacement leaves the old revision authoritative"
+        );
+
+        let after_dir = tempfile::tempdir().unwrap();
+        let committed = prepare(after_dir.path());
+        let log = write_operation_log_artifact(
+            after_dir.path(),
+            "s1",
+            1,
+            "update_column",
+            "s1_000002",
+            "s1_000001",
+            &payload,
+        )
+        .unwrap();
+        let mut candidate = committed;
+        candidate.operation_logs.insert(1, log);
+        candidate.current_seq = 1;
+        candidate.revision_seq = 1;
+        candidate.dirty_revision = Some(1);
+        candidate.retained_revision_ids = vec!["s1_000001".into(), "s1_000002".into()];
+        let manifest_path = after_dir.path().join("s1.manifest.json");
+        assert!(
+            write_manifest_with_directory_sync(&manifest_path, &candidate, |_| {
+                Err(std::io::Error::other("injected directory fsync failure"))
+            })
+            .is_err()
+        );
+        let visible = read_manifest(&manifest_path).unwrap();
+        let (history, frame, _) =
+            build_history_from_manifest(after_dir.path(), "s1", 100, visible).unwrap();
+        assert!(history.can_undo());
+        assert_eq!(
+            frame.column("name").unwrap().str().unwrap().get(0),
+            Some("ONE"),
+            "a replaced manifest and its operation log recover the committed revision"
+        );
+    }
+
+    #[test]
     fn retention_keeps_current_checkpoint() {
         let dir = tempfile::tempdir().unwrap();
         let mut manifest = Manifest {
@@ -514,6 +963,8 @@ mod tests {
             current_seq: 0,
             dirty_revision: None,
             checkpoints: BTreeMap::new(),
+            operation_logs: BTreeMap::new(),
+            retained_revision_ids: Vec::new(),
         };
         for seq in 1..=3 {
             manifest = write_checkpoint(
@@ -542,6 +993,8 @@ mod tests {
             current_seq: 0,
             dirty_revision: None,
             checkpoints: BTreeMap::new(),
+            operation_logs: BTreeMap::new(),
+            retained_revision_ids: Vec::new(),
         };
         let mut all_entries = BTreeMap::new();
 

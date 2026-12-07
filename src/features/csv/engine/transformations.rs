@@ -3,6 +3,7 @@
 //! Each function takes `&DataFrame` and returns a new `DataFrame`, without
 //! modifying the original frame.
 
+use polars::chunked_array::cast::CastOptions;
 use polars::prelude::*;
 
 use crate::features::csv::service::ServiceError;
@@ -192,6 +193,18 @@ pub fn sort_data(df: &DataFrame, specs: &[(String, bool)]) -> Result<DataFrame, 
 pub fn select_columns(df: &DataFrame, names: &[String]) -> Result<DataFrame, ServiceError> {
     for n in names {
         column(df, n)?;
+    }
+    let unique: std::collections::HashSet<&String> = names.iter().collect();
+    if unique.len() != names.len() {
+        let mut duplicates = Vec::new();
+        for name in names {
+            if names.iter().filter(|candidate| *candidate == name).count() > 1
+                && !duplicates.contains(name)
+            {
+                duplicates.push(name.clone());
+            }
+        }
+        return Err(ServiceError::DuplicateColumnNames(duplicates));
     }
     df.select(names.iter().map(|s| s.as_str()))
         .map_err(engine_err)
@@ -399,6 +412,7 @@ pub struct TypeChange {
     pub new_type: String,
     pub null_count_before: usize,
     pub null_count_after: usize,
+    pub conversion_errors: usize,
 }
 
 /// Change a column's dtype. Supports `int`, `float`, `str`, `bool`, `datetime`,
@@ -413,22 +427,44 @@ pub fn change_column_type(
     dtype: &str,
     errors: &str,
 ) -> Result<(DataFrame, TypeChange), ServiceError> {
+    if !matches!(errors, "coerce" | "raise" | "ignore") {
+        return Err(ServiceError::Engine(format!(
+            "unsupported_errors_mode: {errors}"
+        )));
+    }
     let col = column(df, column_name)?;
     let original_type = format!("{:?}", col.dtype());
     let null_count_before = col.null_count();
 
-    let new_col = match dtype {
-        "int" => cast_numeric(col, DataType::Int64, errors)?,
-        "float" => cast_numeric(col, DataType::Float64, errors)?,
-        "str" => col.cast(&DataType::String).map_err(engine_err)?,
-        "bool" => cast_bool(col, errors)?,
+    let strict_errors = if errors == "ignore" { "raise" } else { errors };
+    let converted = match dtype {
+        "int" => cast_numeric(col, DataType::Int64, strict_errors),
+        "float" => cast_numeric(col, DataType::Float64, strict_errors),
+        "str" => col.cast(&DataType::String).map_err(engine_err),
+        "bool" => cast_bool(col, strict_errors),
         "datetime" => col
             .cast(&DataType::Datetime(TimeUnit::Microseconds, None))
-            .map_err(engine_err)?,
-        "category" => col.cast(&DataType::String).map_err(engine_err)?,
+            .map_err(engine_err),
+        "category" => col.cast(&DataType::String).map_err(engine_err),
         other => {
             return Err(ServiceError::Engine(format!("unsupported_dtype: {other}")));
         }
+    };
+    let new_col = match converted {
+        Ok(column) => column,
+        Err(_) if errors == "ignore" => {
+            return Ok((
+                df.clone(),
+                TypeChange {
+                    original_type: original_type.clone(),
+                    new_type: original_type,
+                    null_count_before,
+                    null_count_after: null_count_before,
+                    conversion_errors: 0,
+                },
+            ));
+        }
+        Err(error) => return Err(error),
     };
 
     let null_count_after = new_col.null_count();
@@ -444,22 +480,21 @@ pub fn change_column_type(
             new_type,
             null_count_before,
             null_count_after,
+            conversion_errors: null_count_after.saturating_sub(null_count_before),
         },
     ))
 }
 
 /// Cast to a numeric dtype, honouring the `errors` policy.
 fn cast_numeric(col: &Column, target: DataType, errors: &str) -> Result<Column, ServiceError> {
-    match col.cast(&target) {
+    let options = if errors == "raise" {
+        CastOptions::Strict
+    } else {
+        CastOptions::NonStrict
+    };
+    match col.cast_with_options(&target, options) {
         Ok(c) => Ok(c),
-        Err(e) => match errors {
-            "raise" => Err(engine_err(e)),
-            // coerce / ignore: fall back to a string cast then strict parse, nulling bad values.
-            _ => {
-                let s = col.cast(&DataType::String).map_err(engine_err)?;
-                s.cast(&target).map_err(engine_err)
-            }
-        },
+        Err(e) => Err(engine_err(e)),
     }
 }
 
@@ -475,7 +510,7 @@ fn cast_bool(col: &Column, errors: &str) -> Result<Column, ServiceError> {
             Some("false" | "f" | "no" | "n" | "0") => out.push(Some(false)),
             Some("") | None => out.push(None),
             Some(other) => match errors {
-                "raise" => {
+                "raise" | "ignore" => {
                     return Err(ServiceError::Engine(format!(
                         "cast_error: cannot convert {other:?} to bool"
                     )));
@@ -824,6 +859,14 @@ mod tests {
     }
 
     #[test]
+    fn select_rejects_duplicate_column_names() {
+        let err = select_columns(&frame(), &["a".into(), "a".into()]).unwrap_err();
+        assert!(
+            matches!(err, ServiceError::DuplicateColumnNames(names) if names == vec!["a".to_string()])
+        );
+    }
+
+    #[test]
     fn group_by_count_sum_mean() {
         let mut aggs = std::collections::BTreeMap::new();
         aggs.insert("v".to_string(), "sum".to_string());
@@ -856,6 +899,65 @@ mod tests {
         let (out, info) = change_column_type(&df, "s", "int", "coerce").unwrap();
         assert_eq!(out.column("s").unwrap().dtype(), &DataType::Int64);
         assert_eq!(info.null_count_after, 0);
+        assert_eq!(info.conversion_errors, 0);
+    }
+
+    #[test]
+    fn change_type_coerce_counts_bad_tokens_and_overflow_beside_existing_nulls() {
+        let df = df!("s" => [
+            Some("12"),
+            Some("bad"),
+            None,
+            Some("999999999999999999999999999999")
+        ])
+        .unwrap();
+        let (out, info) = change_column_type(&df, "s", "int", "coerce").unwrap();
+        assert_eq!(out.column("s").unwrap().dtype(), &DataType::Int64);
+        assert_eq!(out.column("s").unwrap().null_count(), 3);
+        assert_eq!(info.null_count_before, 1);
+        assert_eq!(info.null_count_after, 3);
+        assert_eq!(info.conversion_errors, 2);
+    }
+
+    #[test]
+    fn change_type_raise_preserves_error_on_invalid_numeric_value() {
+        let df = df!("s" => ["12", "bad"]).unwrap();
+        let err = change_column_type(&df, "s", "int", "raise").unwrap_err();
+        assert!(matches!(err, ServiceError::Engine(_)));
+        assert_eq!(df.column("s").unwrap().str().unwrap().get(0), Some("12"));
+    }
+
+    #[test]
+    fn change_type_ignore_keeps_the_entire_original_column_on_numeric_failure() {
+        let df = df!("s" => [Some("12"), Some("bad"), None]).unwrap();
+        let (out, info) = change_column_type(&df, "s", "int", "ignore").unwrap();
+        assert_eq!(out.column("s").unwrap().dtype(), &DataType::String);
+        assert_eq!(out.column("s").unwrap().str().unwrap().get(0), Some("12"));
+        assert_eq!(out.column("s").unwrap().str().unwrap().get(1), Some("bad"));
+        assert_eq!(out.column("s").unwrap().null_count(), 1);
+        assert_eq!(info.original_type, info.new_type);
+        assert_eq!(info.null_count_before, info.null_count_after);
+        assert_eq!(info.conversion_errors, 0);
+    }
+
+    #[test]
+    fn change_type_ignore_keeps_the_entire_original_column_on_bool_failure() {
+        let df = df!("s" => ["true", "not-a-bool"]).unwrap();
+        let (out, info) = change_column_type(&df, "s", "bool", "ignore").unwrap();
+        assert_eq!(out.column("s").unwrap().dtype(), &DataType::String);
+        assert_eq!(out.column("s").unwrap().str().unwrap().get(0), Some("true"));
+        assert_eq!(
+            out.column("s").unwrap().str().unwrap().get(1),
+            Some("not-a-bool")
+        );
+        assert_eq!(info.conversion_errors, 0);
+    }
+
+    #[test]
+    fn change_type_rejects_unknown_error_policy() {
+        let df = df!("s" => ["12"]).unwrap();
+        let err = change_column_type(&df, "s", "int", "maybe").unwrap_err();
+        assert!(err.to_string().contains("unsupported_errors_mode"));
     }
 
     #[test]
@@ -900,11 +1002,60 @@ mod tests {
     }
 
     #[test]
+    fn fill_missing_mean_promotes_nullable_integer_with_fractional_mean() {
+        let df = df!("a" => [Some(1i64), None, Some(2)]).unwrap();
+        let (out, _) = fill_missing_values(&df, "mean", None, None).unwrap();
+        let a = out.column("a").unwrap();
+        assert_eq!(a.dtype(), &DataType::Float64);
+        assert_eq!(a.f64().unwrap().get(1), Some(1.5));
+    }
+
+    #[test]
+    fn fill_missing_median_promotes_nullable_integer_with_fractional_median() {
+        let df = df!("a" => [Some(1i64), None, Some(2)]).unwrap();
+        let (out, _) = fill_missing_values(&df, "median", None, None).unwrap();
+        let a = out.column("a").unwrap();
+        assert_eq!(a.dtype(), &DataType::Float64);
+        assert_eq!(a.f64().unwrap().get(1), Some(1.5));
+    }
+
+    #[test]
+    fn fill_missing_statistics_keep_all_null_numeric_column_valid() {
+        let df = df!("a" => [None::<i64>, None]).unwrap();
+        for strategy in ["mean", "median"] {
+            let (out, _) = fill_missing_values(&df, strategy, None, None).unwrap();
+            assert_eq!(out.height(), 2);
+            assert_eq!(out.column("a").unwrap().null_count(), 2);
+        }
+    }
+
+    #[test]
+    fn fill_missing_backward_spans_multiple_gaps() {
+        let df = df!("a" => [None::<i64>, None, Some(2), None, None, Some(5), None]).unwrap();
+        let (out, _) = fill_missing_values(&df, "backward", None, None).unwrap();
+        let a = out.column("a").unwrap().i64().unwrap();
+        assert_eq!(
+            (0..a.len()).map(|i| a.get(i)).collect::<Vec<_>>(),
+            [Some(2), Some(2), Some(2), Some(5), Some(5), Some(5), None]
+        );
+    }
+
+    #[test]
     fn remove_duplicates_keep_first() {
         let df = df!("a" => [1i64, 1, 2, 2, 3]).unwrap();
         let (out, info) = remove_duplicates(&df, None, "first").unwrap();
         assert_eq!(info.rows_before, 5);
         assert_eq!(out.height(), 3);
+    }
+
+    #[test]
+    fn remove_duplicates_keep_last_preserves_last_values() {
+        let df = df!("key" => ["a", "b", "a", "b"], "value" => [1i64, 2, 3, 4]).unwrap();
+        let (out, _) = remove_duplicates(&df, Some(&["key".to_string()]), "last").unwrap();
+        let keys = out.column("key").unwrap().str().unwrap();
+        let values = out.column("value").unwrap().i64().unwrap();
+        assert_eq!((keys.get(0), values.get(0)), (Some("a"), Some(3)));
+        assert_eq!((keys.get(1), values.get(1)), (Some("b"), Some(4)));
     }
 
     #[test]

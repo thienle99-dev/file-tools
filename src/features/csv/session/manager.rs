@@ -80,61 +80,83 @@ impl SessionManager {
     ) -> Self {
         let checkpoint_dir = std::path::Path::new(".csv_checkpoints");
         let mut recovered = HashMap::new();
-        if let Ok(entries) = std::fs::read_dir(checkpoint_dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.extension().is_none_or(|ext| ext != "json")
-                    || !path
-                        .file_name()
-                        .is_some_and(|name| name.to_string_lossy().ends_with(".manifest.json"))
-                {
-                    continue;
-                }
-                let Some(manifest) =
-                    crate::features::csv::history::checkpoint::read_manifest(&path)
-                else {
-                    continue;
-                };
-                if !crate::features::csv::history::checkpoint::is_safe_session_id(
-                    &manifest.session_id,
-                ) || path.file_name().is_none_or(|name| {
-                    name != format!("{}.manifest.json", manifest.session_id).as_str()
-                }) {
-                    continue;
-                }
-                let Some((history, frame, operation)) =
-                    crate::features::csv::history::checkpoint::build_history_from_manifest(
-                        checkpoint_dir,
+        match std::fs::read_dir(checkpoint_dir) {
+            Ok(entries) => {
+                for entry in entries {
+                    let entry = match entry {
+                        Ok(entry) => entry,
+                        Err(error) => {
+                            tracing::warn!(%error, "could not enumerate checkpoint artifact; leaving it for recovery retry");
+                            continue;
+                        }
+                    };
+                    let path = entry.path();
+                    if path.extension().is_none_or(|ext| ext != "json")
+                        || !path
+                            .file_name()
+                            .is_some_and(|name| name.to_string_lossy().ends_with(".manifest.json"))
+                    {
+                        continue;
+                    }
+                    let Some(manifest) =
+                        crate::features::csv::history::checkpoint::read_manifest(&path)
+                    else {
+                        tracing::warn!(path = %path.display(), "skipping invalid CSV recovery manifest; artifacts are preserved");
+                        continue;
+                    };
+                    if !crate::features::csv::history::checkpoint::is_safe_session_id(
                         &manifest.session_id,
-                        max_history.max(1),
-                        manifest.clone(),
-                    )
-                else {
-                    continue;
-                };
-                let id = manifest.session_id.clone();
-                let mut session = Session::new(id.clone(), max_history.max(1));
-                let frame = Arc::new(frame);
-                session.history = history;
-                session.state.revision_seq = manifest.revision_seq.max(
-                    manifest
-                        .checkpoints
-                        .keys()
-                        .next_back()
-                        .copied()
-                        .unwrap_or(0),
+                    ) || path.file_name().is_none_or(|name| {
+                        name != format!("{}.manifest.json", manifest.session_id).as_str()
+                    }) {
+                        tracing::warn!(path = %path.display(), session_id = %manifest.session_id, "skipping CSV recovery manifest with unsafe or mismatched session ID; artifacts are preserved");
+                        continue;
+                    }
+                    let Some((history, frame, operation)) =
+                        crate::features::csv::history::checkpoint::build_history_from_manifest(
+                            checkpoint_dir,
+                            &manifest.session_id,
+                            max_history.max(1),
+                            manifest.clone(),
+                        )
+                    else {
+                        tracing::warn!(path = %path.display(), session_id = %manifest.session_id, "skipping CSV session because a referenced checkpoint or operation log is missing or invalid; artifacts are preserved");
+                        continue;
+                    };
+                    // Only clean artifacts after the complete manifest was proven
+                    // recoverable. Invalid sessions retain their files for diagnosis.
+                    let _ = crate::features::csv::history::checkpoint::cleanup_unreferenced_checkpoint_files(
+                    checkpoint_dir,
+                    &manifest,
                 );
-                session.state.dirty_revision = manifest.dirty_revision;
-                session.state.current = Some(crate::features::csv::session::state::Revision {
-                    seq: manifest.current_seq,
-                    operation,
-                    frame,
-                });
-                session.state.manifest = Some(manifest);
-                recovered.insert(id, Arc::new(RwLock::new(session)));
-                if recovered.len() >= max_sessions.max(1) {
-                    break;
+                    let id = manifest.session_id.clone();
+                    let mut session = Session::new(id.clone(), max_history.max(1));
+                    let frame = Arc::new(frame);
+                    session.history = history;
+                    session.state.revision_seq = manifest.revision_seq.max(
+                        manifest
+                            .checkpoints
+                            .keys()
+                            .next_back()
+                            .copied()
+                            .unwrap_or(0),
+                    );
+                    session.state.dirty_revision = manifest.dirty_revision;
+                    session.state.current = Some(crate::features::csv::session::state::Revision {
+                        seq: manifest.current_seq,
+                        operation,
+                        frame,
+                    });
+                    session.state.manifest = Some(manifest);
+                    recovered.insert(id, Arc::new(RwLock::new(session)));
+                    if recovered.len() >= max_sessions.max(1) {
+                        break;
+                    }
                 }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                tracing::warn!(%error, path = %checkpoint_dir.display(), "could not scan CSV recovery directory")
             }
         }
         Self {
@@ -217,10 +239,17 @@ impl SessionManager {
 
     /// Shared close path: wait for the running mutation, then release write ownership.
     async fn close_handle(&self, handle: &Arc<RwLock<Session>>) {
-        let (session_id, target) = {
+        let (session_id, target, scheduler) = {
             let s = handle.read().await;
-            (s.state.session_id.clone(), s.state.file_path.clone())
+            (
+                s.state.session_id.clone(),
+                s.state.file_path.clone(),
+                s.state.scheduler.clone(),
+            )
         };
+        // Stop periodic work before releasing the session's file ownership.
+        // Aborting and joining the task ensures no stale tick can write later.
+        scheduler.stop().await;
         // Wait for the running mutation to finish before releasing ownership.
         {
             let lock = {

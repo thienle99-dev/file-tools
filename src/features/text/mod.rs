@@ -246,6 +246,1002 @@ pub struct FilePatchResult {
     pub diff: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct FileInfo {
+    pub path: String,
+    pub size_bytes: u64,
+    pub extension: Option<String>,
+    pub modified_unix_seconds: Option<u64>,
+    pub readonly: bool,
+    pub blake3: Option<String>,
+}
+
+pub fn get_file_info(path: &Path, max_bytes: u64, include_hash: bool) -> Result<FileInfo, String> {
+    let metadata = std::fs::symlink_metadata(path).map_err(|e| format!("io_error: {e}"))?;
+    if !metadata.file_type().is_file() {
+        return Err("not_a_regular_file: expected a regular file".into());
+    }
+    let size_bytes = metadata.len();
+    let blake3 = if include_hash {
+        if size_bytes > max_bytes {
+            return Err(format!("file_too_large: vượt trần {max_bytes} byte"));
+        }
+        let bytes = std::fs::read(path).map_err(|e| format!("io_error: {e}"))?;
+        if bytes.len() as u64 > max_bytes {
+            return Err(format!("file_too_large: vượt trần {max_bytes} byte"));
+        }
+        Some(blake3::hash(&bytes).to_hex().to_string())
+    } else {
+        None
+    };
+    Ok(FileInfo {
+        path: path.to_string_lossy().into_owned(),
+        size_bytes,
+        extension: path
+            .extension()
+            .map(|ext| ext.to_string_lossy().into_owned()),
+        modified_unix_seconds: metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| duration.as_secs()),
+        readonly: metadata.permissions().readonly(),
+        blake3,
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum DiffOp {
+    Equal(String),
+    Remove(String),
+    Add(String),
+}
+
+pub fn diff_files(left: &Path, right: &Path, max_bytes: u64) -> Result<String, String> {
+    let left_text = read(left, max_bytes)?;
+    let right_text = read(right, max_bytes)?;
+    let left_lines: Vec<_> = left_text.lines().collect();
+    let right_lines: Vec<_> = right_text.lines().collect();
+    let rows = left_lines
+        .len()
+        .checked_add(1)
+        .and_then(|n| n.checked_mul(right_lines.len().saturating_add(1)))
+        .ok_or_else(|| "diff_too_large: line matrix size overflow".to_string())?;
+    if rows > 1_000_000 {
+        return Err("diff_too_large: comparison exceeds the line limit".into());
+    }
+    let width = right_lines.len() + 1;
+    let mut lcs = vec![0u32; rows];
+    for i in (0..left_lines.len()).rev() {
+        for j in (0..right_lines.len()).rev() {
+            let index = i * width + j;
+            lcs[index] = if left_lines[i] == right_lines[j] {
+                lcs[(i + 1) * width + j + 1] + 1
+            } else {
+                lcs[(i + 1) * width + j].max(lcs[i * width + j + 1])
+            };
+        }
+    }
+    let (mut i, mut j) = (0, 0);
+    let mut ops = Vec::with_capacity(left_lines.len() + right_lines.len());
+    while i < left_lines.len() || j < right_lines.len() {
+        if i < left_lines.len() && j < right_lines.len() && left_lines[i] == right_lines[j] {
+            ops.push(DiffOp::Equal(left_lines[i].to_string()));
+            i += 1;
+            j += 1;
+        } else if i < left_lines.len()
+            && (j == right_lines.len() || lcs[(i + 1) * width + j] >= lcs[i * width + j + 1])
+        {
+            ops.push(DiffOp::Remove(left_lines[i].to_string()));
+            i += 1;
+        } else {
+            ops.push(DiffOp::Add(right_lines[j].to_string()));
+            j += 1;
+        }
+    }
+    if ops.iter().all(|op| matches!(op, DiffOp::Equal(_))) {
+        return Ok(String::new());
+    }
+    let mut output = format!("--- a/{}\n+++ b/{}\n", left.display(), right.display());
+    let mut old_line = 1usize;
+    let mut new_line = 1usize;
+    let mut hunk: Option<(usize, usize, usize, usize, Vec<DiffOp>)> = None;
+    let flush = |output: &mut String,
+                 hunk: &mut Option<(usize, usize, usize, usize, Vec<DiffOp>)>| {
+        if let Some((old_start, old_count, new_start, new_count, lines)) = hunk.take() {
+            let old_start = if old_count == 0 {
+                old_start.saturating_sub(1)
+            } else {
+                old_start
+            };
+            let new_start = if new_count == 0 {
+                new_start.saturating_sub(1)
+            } else {
+                new_start
+            };
+            output.push_str(&format!(
+                "@@ -{old_start},{old_count} +{new_start},{new_count} @@\n"
+            ));
+            for op in lines {
+                match op {
+                    DiffOp::Equal(line) => output.push_str(&format!(" {line}\n")),
+                    DiffOp::Remove(line) => output.push_str(&format!("-{line}\n")),
+                    DiffOp::Add(line) => output.push_str(&format!("+{line}\n")),
+                }
+            }
+        }
+    };
+    for op in ops {
+        match op {
+            DiffOp::Equal(line) => {
+                flush(&mut output, &mut hunk);
+                old_line += 1;
+                new_line += 1;
+                let _ = line;
+            }
+            DiffOp::Remove(line) => {
+                let current = hunk.get_or_insert((old_line, 0, new_line, 0, Vec::new()));
+                current.1 += 1;
+                current.4.push(DiffOp::Remove(line));
+                old_line += 1;
+            }
+            DiffOp::Add(line) => {
+                let current = hunk.get_or_insert((old_line, 0, new_line, 0, Vec::new()));
+                current.3 += 1;
+                current.4.push(DiffOp::Add(line));
+                new_line += 1;
+            }
+        }
+    }
+    flush(&mut output, &mut hunk);
+    Ok(output)
+}
+
+pub fn create_directory(path: &Path, recursive: bool) -> Result<bool, String> {
+    if path.is_dir() {
+        return Ok(false);
+    }
+    if path.exists() {
+        return Err("path_exists_not_directory: target exists and is not a directory".into());
+    }
+    if recursive {
+        std::fs::create_dir_all(path)
+    } else {
+        std::fs::create_dir(path)
+    }
+    .map_err(|e| format!("io_error: {e}"))?;
+    Ok(true)
+}
+
+fn regular_file_metadata(path: &Path) -> Result<std::fs::Metadata, String> {
+    let metadata = std::fs::symlink_metadata(path).map_err(|e| format!("io_error: {e}"))?;
+    if !metadata.file_type().is_file() {
+        return Err("not_a_regular_file: expected a regular file".into());
+    }
+    Ok(metadata)
+}
+
+pub fn copy_file(
+    coordinator: &WriteCoordinator,
+    source: &Path,
+    destination: &Path,
+    max_bytes: u64,
+    overwrite: bool,
+) -> Result<u64, String> {
+    use std::io::Read;
+    let metadata = regular_file_metadata(source)?;
+    if metadata.len() > max_bytes {
+        return Err(format!("file_too_large: vượt trần {max_bytes} byte"));
+    }
+    if destination.exists() && !overwrite {
+        return Err("destination_exists: overwrite must be enabled".into());
+    }
+    if std::fs::canonicalize(source).ok() == std::fs::canonicalize(destination).ok() {
+        return Err("same_file: source and destination identify the same file".into());
+    }
+    let owner = OwnerId(format!("file-copy:{}", uuid::Uuid::new_v4()));
+    let source_key = coordinator
+        .acquire(source, &owner)
+        .map_err(|e| e.to_string())?;
+    let destination_key = match coordinator.acquire(destination, &owner) {
+        Ok(key) => key,
+        Err(error) => {
+            coordinator.release(&source_key, &owner);
+            return Err(error.to_string());
+        }
+    };
+    let result = (|| {
+        if destination_key.exists() && !overwrite {
+            return Err("destination_exists: overwrite must be enabled".into());
+        }
+        let mut input = std::fs::File::open(&source_key).map_err(|e| format!("io_error: {e}"))?;
+        let written = coordinator
+            .write(&destination_key, &owner, false, |output| {
+                let copied = std::io::copy(
+                    &mut input.by_ref().take(max_bytes.saturating_add(1)),
+                    output,
+                )?;
+                if copied > max_bytes {
+                    return Err(std::io::Error::other("file_too_large"));
+                }
+                Ok(())
+            })
+            .map_err(|e| e.to_string())?;
+        coordinator.release(&written, &owner);
+        Ok(std::fs::metadata(&written)
+            .map_err(|e| format!("io_error: {e}"))?
+            .len())
+    })();
+    coordinator.release(&source_key, &owner);
+    coordinator.release(&destination_key, &owner);
+    result
+}
+
+pub fn move_file(
+    coordinator: &WriteCoordinator,
+    source: &Path,
+    destination: &Path,
+) -> Result<(), String> {
+    regular_file_metadata(source)?;
+    if destination.exists() {
+        return Err("destination_exists: refusing to overwrite".into());
+    }
+    if std::fs::canonicalize(source).ok() == std::fs::canonicalize(destination).ok() {
+        return Err("same_file: source and destination identify the same file".into());
+    }
+    let owner = OwnerId(format!("file-move:{}", uuid::Uuid::new_v4()));
+    let source_key = coordinator
+        .acquire(source, &owner)
+        .map_err(|e| e.to_string())?;
+    let destination_key = match coordinator.acquire(destination, &owner) {
+        Ok(key) => key,
+        Err(error) => {
+            coordinator.release(&source_key, &owner);
+            return Err(error.to_string());
+        }
+    };
+    let result = if destination_key.exists() {
+        Err("destination_exists: refusing to overwrite".into())
+    } else {
+        std::fs::rename(&source_key, &destination_key).map_err(|e| format!("io_error: {e}"))
+    };
+    coordinator.release(&source_key, &owner);
+    coordinator.release(&destination_key, &owner);
+    result
+}
+
+pub fn delete_file(
+    coordinator: &WriteCoordinator,
+    path: &Path,
+    dry_run: bool,
+) -> Result<(bool, u64), String> {
+    let metadata = regular_file_metadata(path)?;
+    let size = metadata.len();
+    let owner = OwnerId(format!("file-delete:{}", uuid::Uuid::new_v4()));
+    let key = coordinator
+        .acquire(path, &owner)
+        .map_err(|e| e.to_string())?;
+    let result = if dry_run {
+        Ok((false, size))
+    } else {
+        std::fs::remove_file(&key)
+            .map(|()| (true, size))
+            .map_err(|e| format!("io_error: {e}"))
+    };
+    coordinator.release(&key, &owner);
+    result
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct FileBytesResult {
+    pub offset: u64,
+    pub total_bytes: u64,
+    pub next_offset: Option<u64>,
+    pub hex: String,
+}
+
+pub fn read_file_bytes(
+    path: &Path,
+    offset: u64,
+    byte_count: usize,
+) -> Result<FileBytesResult, String> {
+    use std::io::{Read, Seek, SeekFrom};
+    if byte_count == 0 || byte_count > 1_048_576 {
+        return Err("invalid_byte_count: must be between 1 and 1048576".into());
+    }
+    let metadata = regular_file_metadata(path)?;
+    if offset > metadata.len() {
+        return Err("invalid_offset: offset is beyond end of file".into());
+    }
+    let mut file = std::fs::File::open(path).map_err(|e| format!("io_error: {e}"))?;
+    file.seek(SeekFrom::Start(offset))
+        .map_err(|e| format!("io_error: {e}"))?;
+    let mut bytes = vec![0; byte_count.min((metadata.len() - offset) as usize)];
+    let read = file
+        .read(&mut bytes)
+        .map_err(|e| format!("io_error: {e}"))?;
+    bytes.truncate(read);
+    let next_offset = offset + read as u64;
+    let hex = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    Ok(FileBytesResult {
+        offset,
+        total_bytes: metadata.len(),
+        next_offset: (next_offset < metadata.len()).then_some(next_offset),
+        hex,
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ContentFileMatch {
+    pub path: String,
+    pub matching_lines: usize,
+    pub first_line: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct FindFilesByContentResult {
+    pub files: Vec<ContentFileMatch>,
+    pub truncated: bool,
+    pub skipped_files: usize,
+}
+
+pub fn find_files_by_content(
+    path: &Path,
+    max_file_bytes: u64,
+    pattern: &str,
+    recursive: bool,
+    case_sensitive: bool,
+    max_results: usize,
+) -> Result<FindFilesByContentResult, String> {
+    if max_results == 0 {
+        return Err("invalid_max_results: must be at least 1".into());
+    }
+    let regex = regex::RegexBuilder::new(pattern)
+        .case_insensitive(!case_sensitive)
+        .build()
+        .map_err(|e| format!("invalid_regex: {e}"))?;
+    let mut paths = Vec::new();
+    collect_files(path, recursive, &mut paths).map_err(|e| format!("io_error: {e}"))?;
+    paths.sort();
+    let limit = max_results.min(1000);
+    let mut files = Vec::new();
+    let mut skipped_files = 0;
+    let mut truncated = false;
+    for source in paths {
+        let metadata = std::fs::metadata(&source).map_err(|e| format!("io_error: {e}"))?;
+        if metadata.len() > max_file_bytes {
+            skipped_files += 1;
+            continue;
+        }
+        let bytes = std::fs::read(&source).map_err(|e| format!("io_error: {e}"))?;
+        let Ok(content) = String::from_utf8(bytes) else {
+            skipped_files += 1;
+            continue;
+        };
+        let mut matching_lines = 0;
+        let mut first_line = None;
+        for (line_no, line) in content.lines().enumerate() {
+            if regex.is_match(line) {
+                matching_lines += 1;
+                first_line.get_or_insert(line_no + 1);
+            }
+        }
+        if let Some(first_line) = first_line {
+            if files.len() == limit {
+                truncated = true;
+                break;
+            }
+            files.push(ContentFileMatch {
+                path: source.to_string_lossy().into_owned(),
+                matching_lines,
+                first_line,
+            });
+        }
+    }
+    Ok(FindFilesByContentResult {
+        files,
+        truncated,
+        skipped_files,
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct BatchReadEntry {
+    pub file_path: String,
+    pub content: String,
+    pub bytes: usize,
+}
+
+pub fn batch_read_files(
+    paths: &[std::path::PathBuf],
+    max_total_bytes: u64,
+) -> Result<Vec<BatchReadEntry>, String> {
+    if paths.is_empty() || paths.len() > 50 {
+        return Err("invalid_file_count: provide between 1 and 50 files".into());
+    }
+    let mut remaining = max_total_bytes;
+    let mut entries = Vec::with_capacity(paths.len());
+    for path in paths {
+        let content = read(path, remaining)?;
+        let bytes = content.len();
+        remaining = remaining.saturating_sub(bytes as u64);
+        entries.push(BatchReadEntry {
+            file_path: path.to_string_lossy().into_owned(),
+            content,
+            bytes,
+        });
+    }
+    Ok(entries)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct BatchPatchEntry {
+    pub file_path: String,
+    pub diff: String,
+    pub applied: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct TextPatch {
+    pub path: std::path::PathBuf,
+    pub expected_text: String,
+    pub replacement_text: String,
+}
+
+pub fn batch_apply_patches(
+    coordinator: &WriteCoordinator,
+    patches: &[TextPatch],
+    max_bytes: u64,
+    dry_run: bool,
+) -> Result<Vec<BatchPatchEntry>, String> {
+    use std::io::Write;
+    if patches.is_empty() || patches.len() > 50 {
+        return Err("invalid_patch_count: provide between 1 and 50 patches".into());
+    }
+    let mut ordered: Vec<_> = patches.iter().collect();
+    ordered.sort_by_key(|patch| patch.path.clone());
+    let owner = OwnerId(format!("text-batch:{}", uuid::Uuid::new_v4()));
+    let mut locked: Vec<std::path::PathBuf> = Vec::new();
+    for patch in &ordered {
+        let key = match coordinator.acquire(&patch.path, &owner) {
+            Ok(key) => key,
+            Err(error) => {
+                for path in &locked {
+                    coordinator.release(path, &owner);
+                }
+                return Err(error.to_string());
+            }
+        };
+        if locked.contains(&key) {
+            coordinator.release(&key, &owner);
+            for path in &locked {
+                coordinator.release(path, &owner);
+            }
+            return Err("duplicate_patch_path: each file may appear only once".into());
+        }
+        locked.push(key);
+    }
+    let planned = (|| {
+        let mut result = Vec::with_capacity(ordered.len());
+        for patch in &ordered {
+            if patch.expected_text.is_empty() {
+                return Err("empty_expected_text: refusing an unanchored insertion".into());
+            }
+            let key = std::fs::canonicalize(&patch.path).map_err(|e| format!("io_error: {e}"))?;
+            let original = read(&key, max_bytes)?;
+            let mut found = original.match_indices(&patch.expected_text);
+            let Some((start, _)) = found.next() else {
+                return Err(format!("expected_text_not_found: {}", patch.path.display()));
+            };
+            if found.next().is_some() {
+                return Err(format!("ambiguous_match: {}", patch.path.display()));
+            }
+            let updated = format!(
+                "{}{}{}",
+                &original[..start],
+                patch.replacement_text,
+                &original[start + patch.expected_text.len()..]
+            );
+            if updated.len() as u64 > max_bytes {
+                return Err(format!("file_too_large: vượt trần {max_bytes} byte"));
+            }
+            let diff = format!(
+                "--- a/{}\n+++ b/{}\n-{}\n+{}",
+                patch.path.display(),
+                patch.path.display(),
+                patch.expected_text,
+                patch.replacement_text
+            );
+            result.push((key, original, updated, diff));
+        }
+        Ok(result)
+    })();
+    let result = match planned {
+        Err(error) => Err(error),
+        Ok(planned) if dry_run => Ok(planned
+            .into_iter()
+            .map(|(path, _, _, diff)| BatchPatchEntry {
+                file_path: path.to_string_lossy().into_owned(),
+                diff,
+                applied: false,
+            })
+            .collect()),
+        Ok(planned) => {
+            let mut written = Vec::new();
+            let mut failure = None;
+            for (path, original, updated, _) in &planned {
+                if let Err(error) = coordinator.write(&path, &owner, false, |file| {
+                    file.write_all(updated.as_bytes())
+                }) {
+                    failure = Some(error.to_string());
+                    break;
+                }
+                written.push((path.clone(), original.clone()));
+            }
+            if let Some(error) = failure {
+                let mut rollback_errors = Vec::new();
+                for (path, original) in written.iter().rev() {
+                    if let Err(rollback) = coordinator.write(path, &owner, false, |file| {
+                        file.write_all(original.as_bytes())
+                    }) {
+                        rollback_errors.push(rollback.to_string());
+                    }
+                }
+                if rollback_errors.is_empty() {
+                    Err(format!("batch_write_failed_rolled_back: {error}"))
+                } else {
+                    Err(format!(
+                        "partial_apply: {error}; rollback failures: {}",
+                        rollback_errors.join("; ")
+                    ))
+                }
+            } else {
+                Ok(planned
+                    .into_iter()
+                    .map(|(path, _, _, diff)| BatchPatchEntry {
+                        file_path: path.to_string_lossy().into_owned(),
+                        diff,
+                        applied: true,
+                    })
+                    .collect())
+            }
+        }
+    };
+    for path in &locked {
+        coordinator.release(path, &owner);
+    }
+    result
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct DirectoryTreeEntry {
+    pub path: String,
+    pub kind: String,
+    pub depth: usize,
+    pub size_bytes: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct DirectoryTreeResult {
+    pub entries: Vec<DirectoryTreeEntry>,
+    pub truncated: bool,
+}
+
+pub fn get_directory_tree(
+    directory: &Path,
+    max_depth: usize,
+    max_entries: usize,
+) -> Result<DirectoryTreeResult, String> {
+    if !directory.is_dir() {
+        return Err("not_a_directory: expected a directory path".into());
+    }
+    if max_entries == 0 {
+        return Err("invalid_max_entries: must be at least 1".into());
+    }
+    let max_depth = max_depth.clamp(1, 50);
+    let max_entries = max_entries.min(1000);
+    let mut entries = Vec::new();
+    let mut pending = vec![(directory.to_path_buf(), 0usize)];
+    let mut truncated = false;
+    while let Some((current, depth)) = pending.pop() {
+        let mut children = std::fs::read_dir(&current)
+            .map_err(|e| format!("io_error: {e}"))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("io_error: {e}"))?;
+        children.sort_by_key(|entry| entry.path());
+        for child in children.into_iter().rev() {
+            if entries.len() == max_entries {
+                truncated = true;
+                break;
+            }
+            let kind = child.file_type().map_err(|e| format!("io_error: {e}"))?;
+            let path = child.path();
+            let child_depth = depth + 1;
+            let entry = if kind.is_dir() {
+                DirectoryTreeEntry {
+                    path: path.to_string_lossy().into_owned(),
+                    kind: "directory".into(),
+                    depth: child_depth,
+                    size_bytes: None,
+                }
+            } else if kind.is_file() {
+                DirectoryTreeEntry {
+                    path: path.to_string_lossy().into_owned(),
+                    kind: "file".into(),
+                    depth: child_depth,
+                    size_bytes: Some(
+                        child
+                            .metadata()
+                            .map_err(|e| format!("io_error: {e}"))?
+                            .len(),
+                    ),
+                }
+            } else {
+                continue;
+            };
+            if kind.is_dir() && child_depth < max_depth {
+                pending.push((path, child_depth));
+            }
+            entries.push(entry);
+        }
+        if truncated {
+            break;
+        }
+    }
+    entries.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(DirectoryTreeResult { entries, truncated })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ArchiveEntryInfo {
+    pub path: String,
+    pub size_bytes: u64,
+    pub directory: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ArchiveFilesResult {
+    pub operation: String,
+    pub archive_path: String,
+    pub entries: Vec<ArchiveEntryInfo>,
+    pub bytes: u64,
+    pub applied: bool,
+}
+
+const MAX_ARCHIVE_ENTRIES: usize = 1000;
+const MAX_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
+
+pub fn archive_files(
+    coordinator: &WriteCoordinator,
+    operation: &str,
+    archive_path: &Path,
+    source_paths: &[std::path::PathBuf],
+    destination_directory: Option<&Path>,
+    max_file_bytes: u64,
+    dry_run: bool,
+    overwrite: bool,
+) -> Result<ArchiveFilesResult, String> {
+    match operation {
+        "create" => create_zip_archive(
+            coordinator,
+            archive_path,
+            source_paths,
+            max_file_bytes.min(MAX_ARCHIVE_BYTES),
+            dry_run,
+            overwrite,
+        ),
+        "extract" => extract_zip_archive(
+            coordinator,
+            archive_path,
+            destination_directory
+                .ok_or_else(|| "missing_destination_directory: required for extract".to_string())?,
+            max_file_bytes.min(MAX_ARCHIVE_BYTES),
+            dry_run,
+        ),
+        _ => Err("invalid_operation: expected create or extract".into()),
+    }
+}
+
+fn create_zip_archive(
+    coordinator: &WriteCoordinator,
+    archive_path: &Path,
+    source_paths: &[std::path::PathBuf],
+    max_bytes: u64,
+    dry_run: bool,
+    overwrite: bool,
+) -> Result<ArchiveFilesResult, String> {
+    use std::io::{Read, Write};
+    if source_paths.is_empty() || source_paths.len() > MAX_ARCHIVE_ENTRIES {
+        return Err("invalid_file_count: provide between 1 and 1000 source files".into());
+    }
+    if archive_path.exists() && !overwrite {
+        return Err("destination_exists: overwrite must be enabled".into());
+    }
+    let mut names = std::collections::HashSet::new();
+    let mut entries = Vec::with_capacity(source_paths.len());
+    let mut total = 0u64;
+    for path in source_paths {
+        let metadata = regular_file_metadata(path)?;
+        total = total
+            .checked_add(metadata.len())
+            .ok_or_else(|| "archive_too_large: size overflow".to_string())?;
+        if total > max_bytes {
+            return Err(format!("archive_too_large: exceeds {max_bytes} bytes"));
+        }
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| !name.is_empty())
+            .ok_or_else(|| "invalid_archive_name: source filename is not UTF-8".to_string())?
+            .to_string();
+        if !names.insert(name.clone()) {
+            return Err("duplicate_archive_name: source basenames must be unique".into());
+        }
+        entries.push(ArchiveEntryInfo {
+            path: name,
+            size_bytes: metadata.len(),
+            directory: false,
+        });
+    }
+    if dry_run {
+        return Ok(ArchiveFilesResult {
+            operation: "create".into(),
+            archive_path: archive_path.to_string_lossy().into_owned(),
+            entries,
+            bytes: total,
+            applied: false,
+        });
+    }
+    let owner = OwnerId(format!("file-archive:{}", uuid::Uuid::new_v4()));
+    let write_result = coordinator.write(archive_path, &owner, true, |output| {
+        if archive_path.exists() && !overwrite {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                "destination_exists",
+            ));
+        }
+        let cursor = std::io::Cursor::new(Vec::new());
+        let mut writer = zip::ZipWriter::new(cursor);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        let mut written = 0u64;
+        for (path, entry) in source_paths.iter().zip(&entries) {
+            writer
+                .start_file(&entry.path, options)
+                .map_err(|error| std::io::Error::other(error.to_string()))?;
+            let mut source = std::fs::File::open(path)?;
+            let remaining = max_bytes.saturating_sub(written);
+            let copied = std::io::copy(
+                &mut std::io::Read::by_ref(&mut source).take(remaining.saturating_add(1)),
+                &mut writer,
+            )?;
+            written = written.saturating_add(copied);
+            if written > max_bytes {
+                return Err(std::io::Error::other("archive_too_large"));
+            }
+        }
+        let cursor = writer
+            .finish()
+            .map_err(|error| std::io::Error::other(error.to_string()))?;
+        if cursor.get_ref().len() as u64 > max_bytes {
+            return Err(std::io::Error::other("archive_too_large"));
+        }
+        output.write_all(cursor.get_ref())
+    });
+    write_result.map_err(|error| format!("archive_write_error: {error}"))?;
+    Ok(ArchiveFilesResult {
+        operation: "create".into(),
+        archive_path: archive_path.to_string_lossy().into_owned(),
+        entries,
+        bytes: total,
+        applied: true,
+    })
+}
+
+fn extract_zip_archive(
+    coordinator: &WriteCoordinator,
+    archive_path: &Path,
+    destination_directory: &Path,
+    max_bytes: u64,
+    dry_run: bool,
+) -> Result<ArchiveFilesResult, String> {
+    use std::io::Read;
+    let archive_metadata = regular_file_metadata(archive_path)?;
+    if archive_metadata.len() > max_bytes {
+        return Err(format!("file_too_large: exceeds {max_bytes} bytes"));
+    }
+    validate_extraction_root(destination_directory)?;
+    let file = std::fs::File::open(archive_path).map_err(|e| format!("io_error: {e}"))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("invalid_archive: {e}"))?;
+    if archive.len() > MAX_ARCHIVE_ENTRIES {
+        return Err("archive_too_many_entries: exceeds 1000 entries".into());
+    }
+    let mut entries = Vec::with_capacity(archive.len());
+    let mut seen = std::collections::HashSet::new();
+    let mut total = 0u64;
+    for index in 0..archive.len() {
+        let entry = archive
+            .by_index(index)
+            .map_err(|e| format!("invalid_archive: {e}"))?;
+        let relative = entry
+            .enclosed_name()
+            .ok_or_else(|| "unsafe_archive_path: entry escapes destination".to_string())?;
+        if entry
+            .unix_mode()
+            .is_some_and(|mode| mode & 0o170000 == 0o120000)
+        {
+            return Err("unsupported_archive_entry: symlinks are not extracted".into());
+        }
+        let normalized = relative.to_string_lossy().replace('\\', "/");
+        if !seen.insert(normalized.clone()) {
+            return Err("duplicate_archive_path: archive entries collide".into());
+        }
+        total = total
+            .checked_add(entry.size())
+            .ok_or_else(|| "archive_too_large: size overflow".to_string())?;
+        if total > max_bytes {
+            return Err(format!("archive_too_large: exceeds {max_bytes} bytes"));
+        }
+        let target = destination_directory.join(&relative);
+        validate_existing_extraction_path(destination_directory, &relative, entry.is_dir())?;
+        entries.push(ArchiveEntryInfo {
+            path: normalized,
+            size_bytes: entry.size(),
+            directory: entry.is_dir(),
+        });
+        if target.starts_with(destination_directory) == false {
+            return Err("unsafe_archive_path: entry escapes destination".into());
+        }
+    }
+    if dry_run {
+        return Ok(ArchiveFilesResult {
+            operation: "extract".into(),
+            archive_path: archive_path.to_string_lossy().into_owned(),
+            entries,
+            bytes: total,
+            applied: false,
+        });
+    }
+    let mut created_files = Vec::new();
+    let mut created_directories = Vec::new();
+    let root_missing: Vec<_> = destination_directory
+        .ancestors()
+        .take_while(|path| !path.exists())
+        .map(Path::to_path_buf)
+        .collect();
+    std::fs::create_dir_all(destination_directory).map_err(|e| format!("io_error: {e}"))?;
+    created_directories.extend(root_missing);
+    let extraction = (|| {
+        let file = std::fs::File::open(archive_path).map_err(|e| format!("io_error: {e}"))?;
+        let mut archive =
+            zip::ZipArchive::new(file).map_err(|e| format!("invalid_archive: {e}"))?;
+        for index in 0..archive.len() {
+            let mut entry = archive
+                .by_index(index)
+                .map_err(|e| format!("invalid_archive: {e}"))?;
+            let relative = entry
+                .enclosed_name()
+                .ok_or_else(|| "unsafe_archive_path: entry escapes destination".to_string())?;
+            let target = destination_directory.join(relative);
+            if entry.is_dir() {
+                create_archive_directories(
+                    destination_directory,
+                    &target,
+                    &mut created_directories,
+                )?;
+                continue;
+            }
+            let parent = target
+                .parent()
+                .ok_or_else(|| "invalid_archive_path".to_string())?;
+            create_archive_directories(destination_directory, parent, &mut created_directories)?;
+            let owner = OwnerId(format!("file-extract:{}", uuid::Uuid::new_v4()));
+            let key = coordinator
+                .acquire(&target, &owner)
+                .map_err(|e| e.to_string())?;
+            let output = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&key)
+                .map_err(|e| {
+                    coordinator.release(&key, &owner);
+                    format!("extract_write_error: {e}")
+                })?;
+            let mut output = output;
+            created_files.push(key.clone());
+            let entry_size = entry.size();
+            let copy_result = std::io::copy(
+                &mut entry.by_ref().take(entry_size.saturating_add(1)),
+                &mut output,
+            );
+            coordinator.release(&key, &owner);
+            let copied = copy_result.map_err(|e| format!("extract_write_error: {e}"))?;
+            if copied != entry_size {
+                let _ = std::fs::remove_file(&key);
+                created_files.pop();
+                return Err("invalid_archive: entry size mismatch".into());
+            }
+        }
+        Ok(())
+    })();
+    if let Err(error) = extraction {
+        for path in created_files.iter().rev() {
+            let _ = std::fs::remove_file(path);
+        }
+        created_directories.sort_by_key(|path| std::cmp::Reverse(path.components().count()));
+        created_directories.dedup();
+        for path in &created_directories {
+            let _ = std::fs::remove_dir(path);
+        }
+        return Err(error);
+    }
+    Ok(ArchiveFilesResult {
+        operation: "extract".into(),
+        archive_path: archive_path.to_string_lossy().into_owned(),
+        entries,
+        bytes: total,
+        applied: true,
+    })
+}
+
+fn validate_extraction_root(root: &Path) -> Result<(), String> {
+    let mut current = std::path::PathBuf::new();
+    for component in root.components() {
+        current.push(component);
+        if let Ok(metadata) = std::fs::symlink_metadata(&current) {
+            if metadata.file_type().is_symlink() || !metadata.is_dir() {
+                return Err("unsafe_destination: path contains a symlink or non-directory".into());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_existing_extraction_path(
+    root: &Path,
+    relative: &Path,
+    is_directory: bool,
+) -> Result<(), String> {
+    let mut current = root.to_path_buf();
+    let components: Vec<_> = relative.components().collect();
+    for (index, component) in components.iter().enumerate() {
+        current.push(component.as_os_str());
+        if let Ok(metadata) = std::fs::symlink_metadata(&current) {
+            let is_last = index + 1 == components.len();
+            if metadata.file_type().is_symlink() {
+                return Err("unsafe_destination: path contains a symlink".into());
+            }
+            if is_last && is_directory && metadata.is_dir() {
+                continue;
+            }
+            if is_last || !metadata.is_dir() {
+                return Err("destination_exists: refusing to overwrite".into());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn create_archive_directories(
+    root: &Path,
+    target: &Path,
+    created: &mut Vec<std::path::PathBuf>,
+) -> Result<(), String> {
+    if !target.starts_with(root) {
+        return Err("unsafe_archive_path: entry escapes destination".into());
+    }
+    validate_extraction_root(target)?;
+    let missing: Vec<std::path::PathBuf> = target
+        .ancestors()
+        .take_while(|path| *path != root)
+        .filter(|path| !path.exists())
+        .map(Path::to_path_buf)
+        .collect();
+    std::fs::create_dir_all(target).map_err(|e| format!("io_error: {e}"))?;
+    created.extend(missing);
+    Ok(())
+}
+
 pub fn apply_file_patch(
     coordinator: &WriteCoordinator,
     path: &Path,

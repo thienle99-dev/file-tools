@@ -212,6 +212,30 @@ fn autosave_failure_reports_dirty_revision() {
         st["dirty_revision"].is_number(),
         "status phải có dirty_revision: {st}"
     );
+
+    let committed_revision = r["revision_id"].as_str().unwrap();
+    let history_before = s.call("get_history", json!({"session_id": sid}));
+    assert_eq!(history_before["revisions"].as_array().unwrap().len(), 2);
+
+    let retry_path = dir.path().join("retry.csv");
+    let configured = s.call(
+        "configure_auto_save",
+        json!({"session_id": sid, "enabled": false, "mode": "disabled",
+               "strategy": "custom", "custom_path": retry_path.to_string_lossy()}),
+    );
+    assert_eq!(configured["success"], true, "reconfigure={configured}");
+    let retried = s.call("trigger_manual_save", json!({"session_id": sid}));
+    assert_eq!(retried["success"], true, "retry should save: {retried}");
+    assert_eq!(
+        retried["dirty"], false,
+        "successful retry clears dirty: {retried}"
+    );
+    let saved = std::fs::read_to_string(&retry_path).unwrap();
+    assert!(!saved.contains("An") && saved.contains("Binh") && saved.contains("Dung"));
+
+    let history_after = s.call("get_history", json!({"session_id": sid}));
+    assert_eq!(history_after["revisions"].as_array().unwrap().len(), 2);
+    assert_eq!(history_after["revisions"][1]["id"], committed_revision);
 }
 
 #[test]
@@ -234,6 +258,76 @@ fn periodic_timer_starts_and_stops() {
     assert_eq!(
         off["timer_running"], false,
         "disable phải dừng timer: {off}"
+    );
+}
+
+#[test]
+fn periodic_timer_writes_the_latest_committed_revision() {
+    let dir = tempfile::tempdir().unwrap();
+    let (csv, mut s, sid) = setup(dir.path());
+
+    let configured = s.call(
+        "configure_auto_save",
+        json!({"session_id": sid, "enabled": true, "mode": "periodic",
+               "strategy": "overwrite", "interval_seconds": 1}),
+    );
+    assert_eq!(configured["success"], true, "configure={configured}");
+
+    let mutation = s.call(
+        "filter_rows",
+        json!({"session_id": sid, "conditions": [{"column": "salary", "operator": ">", "value": 150}]}),
+    );
+    assert_eq!(mutation["success"], true, "mutation={mutation}");
+    assert!(
+        std::fs::read_to_string(&csv).unwrap().contains("An"),
+        "periodic mode should wait for its timer"
+    );
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    loop {
+        let saved = std::fs::read_to_string(&csv).unwrap();
+        if !saved.contains("An") {
+            assert!(
+                saved.contains("Binh") && saved.contains("Dung"),
+                "saved={saved}"
+            );
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "periodic timer did not save the committed filtered revision"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    let disabled = s.call("disable_auto_save", json!({"session_id": sid}));
+    assert_eq!(disabled["success"], true, "disable={disabled}");
+}
+
+#[test]
+fn closing_session_stops_periodic_timer_before_later_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let (csv, mut s, sid) = setup(dir.path());
+
+    let configured = s.call(
+        "configure_auto_save",
+        json!({"session_id": sid, "enabled": true, "mode": "periodic",
+               "strategy": "overwrite", "interval_seconds": 1}),
+    );
+    assert_eq!(configured["success"], true, "configure={configured}");
+    let mutation = s.call(
+        "filter_rows",
+        json!({"session_id": sid, "conditions": [{"column": "salary", "operator": ">", "value": 150}]}),
+    );
+    assert_eq!(mutation["success"], true, "mutation={mutation}");
+
+    let closed = s.call("close_session", json!({"session_id": sid}));
+    assert_eq!(closed["success"], true, "close={closed}");
+    std::thread::sleep(std::time::Duration::from_millis(1200));
+    assert_eq!(
+        std::fs::read_to_string(&csv).unwrap(),
+        SAMPLE,
+        "a periodic tick must not write after session close"
     );
 }
 
@@ -282,8 +376,10 @@ fn autosave_versioned_creates_sequential_versions() {
             "filter_rows",
             json!({"session_id": &sid, "conditions": [*filter]}),
         );
-        assert!(result.get("success").is_some() || result.get("error").is_none(),
-            "filter_rows must succeed: {result}");
+        assert!(
+            result.get("success").is_some() || result.get("error").is_none(),
+            "filter_rows must succeed: {result}"
+        );
     }
 
     // Source file should be untouched (backup strategy, not overwrite).
