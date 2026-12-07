@@ -5,14 +5,13 @@ Fixes the 7 methodology bugs confirmed in `docs/reviews/phase-1-benchmark-review
 1. True peak RSS via `os.wait4` (not a one-shot `ps`).
 2. Provenance: write a manifest with binary/fixture/commit hashes; versioned artifacts.
 3. Validation: check MCP errors, success, row counts after each step, file bytes after save.
-4. Same-layer comparison: `rust_engine` vs `python_polars` is the main table; Rust MCP
-   is reported separately to show transport cost.
+4. Measure the Rust engine and MCP server as separate configurations.
 5. Throughput: pass real row counts.
 6. RSS for `rust_engine`: taken from `getrusage` in the bench process.
 7. Raw samples: store each run, compute statistics from them.
 
 Chạy:
-    PYTHONPATH=benchmarks/.deps <python> benchmarks/run.py --sizes 10 --runs 10
+    python3 benchmarks/run.py --sizes 10 --runs 10
 """
 
 from __future__ import annotations
@@ -34,9 +33,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BIN = ROOT / "target" / "release" / "file-tools"
-PYTHON = sys.executable
 sys.path.insert(0, str(Path(__file__).parent))
-sys.path.insert(0, str(Path(__file__).parent / "python"))
 
 CASES = ("load", "filter", "add_column", "undo", "redo", "save", "sort", "group_by")
 
@@ -82,10 +79,6 @@ def git_commit() -> str:
 def source_manifest() -> dict:
     tracked = [
         ROOT / "benchmarks" / "run.py",
-        ROOT / "benchmarks" / "python" / "bench_worker.py",
-        ROOT / "benchmarks" / "python" / "bench_worker_pandas.py",
-        ROOT / "benchmarks" / "python" / "baseline_patch.py",
-        ROOT / "benchmarks" / "python" / "polars_proto.py",
         ROOT / "src" / "bench.rs",
         ROOT / "src" / "main.rs",
         ROOT / "Cargo.toml",
@@ -422,118 +415,11 @@ def bench_rust_engine(csv: Path, size_mb: float, runs: int, warmup: int, autosav
 
 
 # ---------------------------------------------------------------------------
-# Measure Python + Polars in a separate process
-# ---------------------------------------------------------------------------
-
-
-def bench_python(csv: Path, size_mb: float, runs: int, warmup: int, autosave: bool) -> dict:
-    cmd = [
-        PYTHON,
-        str(Path(__file__).parent / "python" / "bench_worker.py"),
-        "--csv",
-        str(csv),
-        "--runs",
-        str(runs),
-        "--warmup",
-        str(warmup),
-    ]
-    if autosave:
-        cmd.append("--autosave")
-
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    stdout, stderr = proc.communicate(timeout=7200)
-    if proc.returncode != 0:
-        raise RuntimeError(f"bench python lỗi: {stderr[:400]}")
-
-    # `communicate()` already reaped the process, so `wait4` can no longer get rusage.
-    # The worker reports its own peak RSS via `resource.getrusage`.
-    payload = json.loads(stdout.strip().splitlines()[-1])
-    return {
-        "samples_ms": payload["samples_ms"],
-        "peak_rss_kb": payload.get("peak_rss_kb", 0),
-        "rows": payload["rows"],
-        "rows_by_case": payload.get("rows_by_case", {}),
-        "invalid_runs": payload["invalid_runs"],
-    }
-
-
-def bench_python_pandas(
-    csv: Path,
-    size_mb: float,
-    runs: int,
-    warmup: int,
-    autosave: bool,
-    source: Path,
-    interpreter: str,
-) -> dict:
-    """Measure the correctness-patched pandas baseline in a separate process."""
-    worker = Path(__file__).parent / "python" / "bench_worker_pandas.py"
-    env = os.environ.copy()
-    python_paths = [
-        str(ROOT / "benchmarks" / "python"),
-        str(ROOT / "benchmarks" / ".deps"),
-        str(source),
-    ]
-    if env.get("PYTHONPATH"):
-        python_paths.append(env["PYTHONPATH"])
-    env["PYTHONPATH"] = os.pathsep.join(python_paths)
-    env["CSV_EDITOR_CSV_HISTORY_DIR"] = str(Path(tempfile.gettempdir()) / "csv_pandas_bench_history")
-
-    def invoke(*extra: str) -> dict:
-        cmd = [
-            interpreter,
-            str(worker),
-            "--csv",
-            str(csv),
-            "--source",
-            str(source),
-            *extra,
-        ]
-        proc = subprocess.Popen(
-            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env
-        )
-        stdout, stderr = proc.communicate(timeout=7200)
-        if proc.returncode != 0:
-            raise RuntimeError(f"bench pandas lỗi: {stderr[-2000:]}")
-        try:
-            return json.loads(stdout.strip().splitlines()[-1])
-        except (IndexError, json.JSONDecodeError) as exc:
-            raise RuntimeError(f"bench pandas output không hợp lệ: {stdout[-2000:]}") from exc
-
-    # Correctness runs in a separate process so verification memory does not inflate RSS.
-    verify_args = ["--verify-only"]
-    if autosave:
-        verify_args.append("--autosave")
-    verification = invoke(*verify_args)
-    if not verification.get("valid"):
-        raise RuntimeError(f"pandas baseline exact validation fail: {verification}")
-
-    args = ["--runs", str(runs), "--warmup", str(warmup)]
-    if autosave:
-        args.append("--autosave")
-    payload = invoke(*args)
-    return {
-        "samples_ms": payload["samples_ms"],
-        "peak_rss_kb": payload.get("peak_rss_kb", 0),
-        "rows": payload["rows"],
-        "rows_by_case": payload.get("rows_by_case", {}),
-        "invalid_runs": payload["invalid_runs"],
-        "verification": verification,
-    }
-
-
-# ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 
 
 def env_info() -> dict:
-    try:
-        import polars as pl
-        polars_version = pl.__version__
-    except ImportError:
-        polars_version = None
-
     return {
         "os": f"{platform.system()} {platform.release()}",
         "machine": platform.machine(),
@@ -551,7 +437,6 @@ def env_info() -> dict:
             1,
         ),
         "python": platform.python_version(),
-        "polars_py": polars_version,
         "git_commit": git_commit(),
         "rust_binary_sha256": sha256_file(BIN) if BIN.exists() else "",
         "rust_binary_mb": round(BIN.stat().st_size / 1024**2, 1) if BIN.exists() else 0,
@@ -563,26 +448,6 @@ def preflight(args) -> str | None:
     rust_configs = {"rust_engine", "rust"}
     if rust_configs.intersection(args.configs) and not BIN.exists():
         return f"Thiếu release binary: {BIN}\nChạy `cargo build --release` trước."
-
-    if "python_pandas" in args.configs:
-        if not args.pandas_source.is_dir():
-            return f"Thiếu checkout pandas source: {args.pandas_source}"
-        if not Path(args.pandas_python).is_file():
-            return f"Thiếu Python pandas: {args.pandas_python}"
-        env = os.environ.copy()
-        env["PYTHONPATH"] = os.pathsep.join(
-            [str(ROOT / "benchmarks" / ".deps"), env.get("PYTHONPATH", "")]
-        )
-        probe = subprocess.run(
-            [args.pandas_python, "-c", "import pandas, blake3; print(pandas.__version__)"],
-            capture_output=True,
-            text=True,
-            env=env,
-            timeout=30,
-        )
-        if probe.returncode != 0:
-            return f"Python pandas baseline thiếu dependency pandas/blake3: {probe.stderr[-1000:]}"
-        args.pandas_version = probe.stdout.strip()
 
     if rust_configs.intersection(args.configs):
         bin_mtime = BIN.stat().st_mtime
@@ -618,23 +483,10 @@ def main() -> int:
     ap.add_argument(
         "--configs",
         nargs="+",
-        default=["rust_engine", "python_pandas", "python_polars", "rust"],
-    )
-    ap.add_argument(
-        "--pandas-source",
-        type=Path,
-        default=Path(os.environ.get("CSV_EDITOR_SOURCE", ROOT.parent / "csv-editor")),
-    )
-    ap.add_argument(
-        "--pandas-python",
-        default=os.environ.get("CSV_EDITOR_PYTHON", ""),
-        help="Python interpreter của checkout csv-editor (mặc định .venv/bin/python)",
+        default=["rust_engine", "rust"],
+        choices=["rust_engine", "rust"],
     )
     args = ap.parse_args()
-
-    args.pandas_source = args.pandas_source.resolve()
-    if not args.pandas_python:
-        args.pandas_python = str(args.pandas_source / ".venv" / "bin" / "python")
 
     if args.runs < 10:
         ap.error("--runs phải >= 10 để báo median")
@@ -669,17 +521,6 @@ def main() -> int:
             runners = []
             if "rust_engine" in args.configs:
                 runners.append(("rust_engine", bench_rust_engine))
-            if "python_polars" in args.configs:
-                runners.append(("python_polars", bench_python))
-            if "python_pandas" in args.configs:
-                runners.append(
-                    (
-                        "python_pandas",
-                        lambda c, s, r, w, a: bench_python_pandas(
-                            c, s, r, w, a, args.pandas_source, args.pandas_python
-                        ),
-                    )
-                )
             if "rust" in args.configs:
                 runners.append(("rust", bench_rust_mcp))
 
@@ -742,24 +583,6 @@ def main() -> int:
                 ["cargo", "--version"], capture_output=True, text=True
             ).stdout.strip(),
             "configs": args.configs,
-            "pandas_baseline": (
-                {
-                    "source_path": str(args.pandas_source),
-                    "source_commit": subprocess.run(
-                        ["git", "-C", str(args.pandas_source), "rev-parse", "HEAD"],
-                        capture_output=True, text=True,
-                    ).stdout.strip(),
-                    "source_dirty": bool(subprocess.run(
-                        ["git", "-C", str(args.pandas_source), "status", "--porcelain"],
-                        capture_output=True, text=True,
-                    ).stdout.strip()),
-                    "python": args.pandas_python,
-                    "pandas_version": getattr(args, "pandas_version", ""),
-                    "patch_sha256": sha256_file(ROOT / "benchmarks" / "python" / "baseline_patch.py"),
-                    "worker_sha256": sha256_file(ROOT / "benchmarks" / "python" / "bench_worker_pandas.py"),
-                }
-                if "python_pandas" in args.configs else None
-            ),
         },
         "env": env,
         "runs": args.runs,

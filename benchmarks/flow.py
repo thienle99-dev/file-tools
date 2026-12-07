@@ -1,25 +1,4 @@
-"""Measure the continuous edit/undo/redo/save flow over stdio (Phase 1, plan §4 workload 2).
-
-Unlike `run.py` (which measures each operation separately), this script measures
-**one continuous flow** over MCP stdio:
-
-    load → filter → add_column → undo → redo → save
-
-and reports the total flow time (wall-clock, including every transport
-round-trip), to apply the "edit/undo/redo/save flow over stdio" gate vs the
-pandas baseline.
-
-Measures the two configurations that have an MCP server:
-- `rust`: the Rust binary `file-tools --transport stdio`.
-- `python_pandas`: the correctness-patched pandas server via `benchmarks/python/pandas_server.py`.
-
-Python + Polars has no MCP adapter in Phase 1, so it is not measured.
-
-Chạy:
-    PYTHONPATH=benchmarks/.deps <python> benchmarks/flow.py \
-        --sizes 100 500 --runs 10 --warmup 3 [--pandas-source <checkout>] [--pandas-python <interp>]
-"""
-
+"""Measure the continuous edit/undo/redo/save flow over the Rust MCP server."""
 from __future__ import annotations
 
 import argparse
@@ -132,18 +111,13 @@ def count_csv_rows(path: Path) -> int:
         return sum(1 for _ in csv.reader(fh)) - 1
 
 
-def one_flow(client: Client, work: Path, out: Path, autosave: bool, config: str) -> tuple[float, dict]:
-    """Run one continuous flow, returning (total ms, validation data).
-
-    The two configurations return different schemas: Rust has `save_csv`/`rows`/`columns`;
-    pandas has `export_csv`/`data.rows_exported` and does not return the column count from
-    `add_column`/`undo`/`redo`, so the column count is read via `get_session_info`.
-    """
+def one_flow(client: Client, work: Path, out: Path, autosave: bool) -> tuple[float, dict]:
+    """Run one continuous Rust flow and return its duration and validation data."""
     t0 = time.perf_counter()
 
     load = client.call("load_csv", {"file_path": str(work)})
     sid = load["session_id"]
-    rows = load["rows"] if config == "rust" else load["rows_affected"]
+    rows = load["rows"]
 
     if autosave:
         client.call(
@@ -159,22 +133,13 @@ def one_flow(client: Client, work: Path, out: Path, autosave: bool, config: str)
     f = client.call("filter_rows", {"session_id": sid, "conditions": FILTER})
     rows_filtered = f["rows_after"]
 
-    if config == "rust":
-        a = client.call("add_column", {"session_id": sid, "name": "flag", "value": 1})
-        cols_after_add = a["columns"]
-        u = client.call("undo", {"session_id": sid})
-        cols_after_undo = u["columns"]
-        r = client.call("redo", {"session_id": sid})
-        cols_after_redo = r["columns"]
-        client.call("save_csv", {"session_id": sid, "file_path": str(out)})
-    else:
-        client.call("add_column", {"session_id": sid, "name": "flag", "value": 1})
-        cols_after_add = client.call("get_session_info", {"session_id": sid})["data"]["column_count"]
-        client.call("undo", {"session_id": sid})
-        cols_after_undo = client.call("get_session_info", {"session_id": sid})["data"]["column_count"]
-        client.call("redo", {"session_id": sid})
-        cols_after_redo = client.call("get_session_info", {"session_id": sid})["data"]["column_count"]
-        client.call("export_csv", {"session_id": sid, "file_path": str(out), "format": "csv"})
+    a = client.call("add_column", {"session_id": sid, "name": "flag", "value": 1})
+    cols_after_add = a["columns"]
+    u = client.call("undo", {"session_id": sid})
+    cols_after_undo = u["columns"]
+    r = client.call("redo", {"session_id": sid})
+    cols_after_redo = r["columns"]
+    client.call("save_csv", {"session_id": sid, "file_path": str(out)})
 
     total_ms = (time.perf_counter() - t0) * 1000
 
@@ -195,7 +160,6 @@ def bench_flow(
     warmup: int,
     autosave: bool,
     make_client,
-    config: str,
 ) -> dict:
     times: list[float] = []
     invalid = 0
@@ -205,7 +169,7 @@ def bench_flow(
         shutil.copyfile(csv, work)
         client = make_client()
         try:
-            total_ms, checks = one_flow(client, work, out, autosave, config)
+            total_ms, checks = one_flow(client, work, out, autosave)
             valid = all(checks.values())
         except (McpError, KeyError, OSError):
             valid = False
@@ -244,50 +208,16 @@ def main() -> int:
     ap.add_argument("--warmup", type=int, default=3)
     ap.add_argument("--fixtures", default="benchmarks/data")
     ap.add_argument("--out", default="benchmarks/results")
-    ap.add_argument(
-        "--pandas-source",
-        type=Path,
-        default=Path(os.environ.get("CSV_EDITOR_SOURCE", ROOT.parent / "csv-editor")),
-    )
-    ap.add_argument("--pandas-python", default="")
     args = ap.parse_args()
 
     if args.runs < 5:
         ap.error("--runs phải >= 5 để báo median")
 
-    pandas_source = args.pandas_source.resolve()
-    pandas_python = args.pandas_python or str(pandas_source / ".venv" / "bin" / "python")
-
     def rust_client() -> Client:
         return Client([str(BIN), "--transport", "stdio", "--log-level", "error"])
 
-    pandas_env = os.environ.copy()
-    pandas_env["PYTHONPATH"] = os.pathsep.join(
-        [str(pandas_source), str(ROOT / "benchmarks" / "python"),
-         str(ROOT / "benchmarks" / ".deps"), pandas_env.get("PYTHONPATH", "")]
-    )
-    pandas_env["CSV_EDITOR_CSV_HISTORY_DIR"] = str(
-        Path(tempfile.gettempdir()) / "csv_pandas_stdio_history"
-    )
-
-    def pandas_client() -> Client:
-        return Client(
-            [pandas_python, str(ROOT / "benchmarks" / "python" / "pandas_server.py")],
-            env=pandas_env,
-        )
-
-    configs = []
-    if BIN.exists():
-        configs.append(("rust", rust_client))
-    else:
-        print(f"Bỏ qua rust: thiếu binary {BIN}")
-    if pandas_source.is_dir() and Path(pandas_python).is_file():
-        configs.append(("python_pandas", pandas_client))
-    else:
-        print(f"Bỏ qua python_pandas: thiếu source {pandas_source} hoặc python {pandas_python}")
-
-    if not configs:
-        print("Không có cấu hình nào để đo.")
+    if not BIN.exists():
+        print(f"Thiếu binary {BIN}; chạy `cargo build --release` trước.")
         return 1
 
     fixtures = Path(args.fixtures)
@@ -300,15 +230,14 @@ def main() -> int:
         for autosave in (False, True):
             label = "autosave_on" if autosave else "autosave_off"
             print(f"\n=== {size} MB, {label} (luồng liên tục qua stdio) ===")
-            for name, make in configs:
-                data = bench_flow(csv, args.runs, args.warmup, autosave, make, name)
-                r = summarize(name, size, autosave, data)
-                results.append(r)
-                med = f"{r['median_ms']:.2f}" if r["median_ms"] is not None else "n/a"
-                print(
-                    f"  {name:14s} median={med:>10s} ms"
-                    f"  min={r['min_ms']}  max={r['max_ms']}  invalid={r['invalid_runs']}"
-                )
+            data = bench_flow(csv, args.runs, args.warmup, autosave, rust_client)
+            r = summarize("rust", size, autosave, data)
+            results.append(r)
+            med = f"{r['median_ms']:.2f}" if r["median_ms"] is not None else "n/a"
+            print(
+                f"  rust           median={med:>10s} ms"
+                f"  min={r['min_ms']}  max={r['max_ms']}  invalid={r['invalid_runs']}"
+            )
 
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)

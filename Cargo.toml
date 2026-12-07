@@ -3,7 +3,7 @@ name = "file-tools"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.88"
-description = "MCP server cho thao tác CSV, port từ csv-editor Python sang Rust + Polars"
+description = "MCP server cho thao tác CSV bằng Rust + Polars"
 license = "MIT"
 publish = false
 

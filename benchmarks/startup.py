@@ -1,25 +1,9 @@
-"""Measure startup to a successful MCP `initialize` (Phase 1, plan §4 workload 1).
-
-Separate from the workload benchmark because startup is measured with a **new
-process** per run, no warm-up, and does not run load/filter/save. Measures the
-two configurations that have an MCP server:
-
-- `rust`: the Rust binary `file-tools --transport stdio`.
-- `python_pandas`: the correctness-patched Python + pandas server (functionally
-  equivalent baseline), run via `csv_editor.server:main`.
-
-Python + Polars has no MCP adapter in Phase 1, so startup is not measured for it.
-
-Chạy:
-    PYTHONPATH=benchmarks/.deps <python> benchmarks/startup.py \
-        --runs 10 [--pandas-source <checkout csv-editor>] [--pandas-python <interp>]
-"""
+"""Measure time from process start to a successful MCP `initialize` response."""
 
 from __future__ import annotations
 
 import argparse
 import json
-import os
 import statistics
 import subprocess
 import sys
@@ -95,68 +79,26 @@ def summarize(name: str, times: list[float]) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--runs", type=int, default=10)
-    ap.add_argument(
-        "--pandas-source",
-        type=Path,
-        default=Path(os.environ.get("CSV_EDITOR_SOURCE", ROOT.parent / "csv-editor")),
-    )
-    ap.add_argument("--pandas-python", default="")
     ap.add_argument("--out", default="benchmarks/results")
     args = ap.parse_args()
 
     if args.runs < 5:
         ap.error("--runs phải >= 5 để báo median")
 
-    pandas_source = args.pandas_source.resolve()
-    pandas_python = args.pandas_python or str(pandas_source / ".venv" / "bin" / "python")
-
-    configs: list[tuple[str, list[str], dict | None]] = []
-
-    if BIN.exists():
-        configs.append(
-            ("rust", [str(BIN), "--transport", "stdio", "--log-level", "error"], None)
-        )
-    else:
-        print(f"Bỏ qua rust: thiếu binary {BIN}")
-
-    if pandas_source.is_dir() and Path(pandas_python).is_file():
-        env = os.environ.copy()
-        # Same PYTHONPATH as flow.py: patched pandas server needs the checkout,
-        # the benchmark python dir (baseline_patch) and .deps (blake3).
-        env["PYTHONPATH"] = os.pathsep.join(
-            [str(pandas_source), str(ROOT / "benchmarks" / "python"),
-             str(ROOT / "benchmarks" / ".deps"), env.get("PYTHONPATH", "")]
-        )
-        env["CSV_EDITOR_CSV_HISTORY_DIR"] = str(
-            Path(os.environ.get("TMPDIR", "/tmp")) / "csv_startup_history"
-        )
-        # Measure the same functionally-equivalent (patched) baseline as flow.py,
-        # not the unpatched csv_editor.server.
-        configs.append(
-            (
-                "python_pandas",
-                [pandas_python, str(ROOT / "benchmarks" / "python" / "pandas_server.py")],
-                env,
-            )
-        )
-    else:
-        print(f"Bỏ qua python_pandas: thiếu source {pandas_source} hoặc python {pandas_python}")
-
-    if not configs:
-        print("Không có cấu hình nào để đo startup.")
+    if not BIN.exists():
+        print(f"Thiếu binary {BIN}; chạy `cargo build --release` trước.")
         return 1
 
-    results = []
-    for name, cmd, env in configs:
-        # One run to warm the interpreter/binary page cache, not counted in the samples.
-        measure_once(cmd, env)
-        times = [measure_once(cmd, env) for _ in range(args.runs)]
-        r = summarize(name, times)
-        results.append(r)
-        print(
-            f"  {name:14s} startup median={r['median_ms']:8.2f} ms"
-            f"  min={r['min_ms']:8.2f}  max={r['max_ms']:8.2f}  runs={r['runs']}"
-        )
+    cmd = [str(BIN), "--transport", "stdio", "--log-level", "error"]
+    # One run warms the binary page cache and is not included in the samples.
+    measure_once(cmd)
+    times = [measure_once(cmd) for _ in range(args.runs)]
+    r = summarize("rust", times)
+    results = [r]
+    print(
+        f"  rust           startup median={r['median_ms']:8.2f} ms"
+        f"  min={r['min_ms']:8.2f}  max={r['max_ms']:8.2f}  runs={r['runs']}"
+    )
 
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)

@@ -1,6 +1,6 @@
 # Tài liệu File Tools
 
-Prototype CSV Editor bằng Rust + Polars đã chạy end-to-end qua MCP; benchmark Phase 1 đã đo workload load/filter/edit/history/save cho Rust MCP, Rust engine, Python + Polars và baseline pandas tương đương. Lần đo 7 (2026-12-03) thay lần đo 6 sau review độc lập: cổng vs pandas đạt qua latency (86–93%); cổng vs Python + Polars đạt qua RSS ở 100 MB (34–37%) nhưng không đạt ở 500 MB (16%). Còn mở: review độc lập lần đo 7 và quyết định cổng 2 ở 500 MB.
+File Tools chạy các thao tác CSV, workbook và định dạng dữ liệu qua MCP. Benchmark hiện hành báo cáo kết quả riêng cho Rust MCP và Rust engine; artifacts cũ được giữ làm hồ sơ lịch sử.
 
 ## Tài liệu chính
 
@@ -18,16 +18,16 @@ Prototype CSV Editor bằng Rust + Polars đã chạy end-to-end qua MCP; benchm
 - [Behavior contract](contracts/behavior-contract.md): auto-save, undo/redo, file conflict, công thức, HTTP, JSON, preview, tên cột, retention, timer, và 58 fixture bắt buộc.
 - [Grammar công thức](contracts/formula-grammar.md): kiểm kê cú pháp đang dùng, grammar đóng, hàm hỗ trợ, quy tắc null/dtype, mã lỗi và fixture F-19…F-21.
 - [Báo cáo baseline](benchmarks/phase-0-baseline-report.md): baseline nguyên trạng, baseline tương đương chức năng, provenance, ngưỡng cổng quyết định.
-- [Báo cáo performance Phase 1](benchmarks/phase-1-performance.md): đo bốn cấu hình (Rust qua MCP, Rust engine trực tiếp, Python + Polars, baseline pandas) trên 10 MB, 100 MB và 500 MB, phân tích và giới hạn.
+- [Hồ sơ performance Phase 1](benchmarks/phase-1-performance.md): lưu kết quả và giới hạn của đợt đo cũ; benchmark hiện hành chỉ chạy cấu hình Rust.
 - [Quyết định Phase 0](decisions/phase-0-decisions.md): 10 quyết định kỹ thuật kèm tradeoff và việc còn mở.
-- [Quyết định Phase 1](decisions/phase-1-decisions.md): D-14 chốt cổng Phase 1 đạt một phần (vs pandas đạt qua latency; vs Python + Polars đạt ở 100 MB, không đạt ở 500 MB), kèm tradeoff và việc còn mở.
+- [Quyết định Phase 1](decisions/phase-1-decisions.md): hồ sơ quyết định và tradeoff trong giai đoạn prototype.
 - [Review độc lập baseline patch](reviews/phase-0-baseline-patch-review.md): 8 finding Major + 2 Minor, kết luận chưa chấp nhận patch.
 - [Audit đối kháng baseline patch lần hai](reviews/phase-0-patch-second-audit.md): 3 lỗi thêm (TTL không dọn, double-wrap load content, eviction lock); review độc lập lần hai đã xác nhận 2026-12-01, còn B-01/B-02 mở.
 - [Audit đối kháng harness Phase 1](reviews/phase-1-harness-audit.md): 1 lỗi nghiêm trọng trong harness nhiều session (lock tuần tự hoá), đã sửa; không thay thế review độc lập.
 - [Xử lý review](reviews/phase-0-patch-fixes.md): cách sửa từng finding và fixture hồi quy R-01…R-10.
 - [Self-review](reviews/phase-0-self-review.md): 6 lỗi trong đợt sửa trước, fixture hồi quy S-01…S-06. Không thay thế review độc lập.
 - [Review patch baseline](reviews/phase-0-baseline-patch-review.md): kết luận review tĩnh, findings và điều kiện nghiệm thu lại.
-- Patch, verify, baseline worker và generator: `benchmarks/python/baseline_patch.py`, `benchmarks/python/verify_patch.py`, `benchmarks/python/bench_worker_pandas.py`, `benchmarks/generate_fixtures.py`.
+- Scripts benchmark và tạo fixture hiện hành nằm trong `benchmarks/`.
 
 ## Các phase
 

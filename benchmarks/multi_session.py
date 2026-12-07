@@ -15,7 +15,7 @@ on the same connection without serializing (unlike the threading + lock version,
 which measured sequentially).
 
 Chạy:
-    PYTHONPATH=benchmarks/.deps <python> benchmarks/multi_session.py \
+    python3 benchmarks/multi_session.py \
         --size 100 --sessions 1 2 4 8 --runs 5
 """
 

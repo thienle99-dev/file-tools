@@ -1,7 +1,6 @@
 //! File Tools — MCP server for CSV operations.
 //!
-//! Ported from the Python `csv-editor` to Rust + Polars. Phase 1 is a
-//! complete single-flow prototype; see `docs/phases/phase-1-prototype.md`.
+//! CSV operations over MCP, implemented in Rust with Polars.
 
 pub mod bench;
 pub mod config;

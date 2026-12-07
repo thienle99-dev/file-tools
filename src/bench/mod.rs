@@ -1,7 +1,6 @@
 //! Measure the CSV engine directly, without the MCP transport.
 //!
-//! Purpose: separate serialization/transport overhead from engine cost, to
-//! compare fairly with the Python + Polars prototype (also measured directly).
+//! Purpose: measure engine performance separately from MCP transport overhead.
 //!
 //! Run:
 //!     file-tools bench --csv <path> --runs 10 --warmup 3 [--autosave]
