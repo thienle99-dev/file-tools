@@ -741,6 +741,48 @@ pub struct SetPrintAreaParams {
     pub range: Option<String>,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SetFormulaParams {
+    pub workbook_id: String,
+    pub sheet_name: String,
+    /// One cell or rectangular A1 range. Relative references fill from the first cell.
+    pub range: String,
+    pub formula: String,
+}
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct GetFormulasParams {
+    pub workbook_id: String,
+    #[serde(default)]
+    pub sheet_name: Option<String>,
+    #[serde(default)]
+    pub range: Option<String>,
+}
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ValidateFormulasParams {
+    pub workbook_id: String,
+    #[serde(default)]
+    pub sheet_name: Option<String>,
+}
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CalculateWorkbookParams {
+    pub workbook_id: String,
+    #[serde(default)]
+    pub sheet_name: Option<String>,
+}
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct FormulaDependenciesParams {
+    pub workbook_id: String,
+    pub sheet_name: String,
+    pub cell: String,
+}
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct FillFormulaParams {
+    pub workbook_id: String,
+    pub sheet_name: String,
+    pub source_cell: String,
+    pub destination_range: String,
+}
+
 /// One filter condition.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct FilterCondition {

@@ -4,6 +4,7 @@ use crate::server::ToolRegistration;
 
 mod cells;
 mod compare;
+mod formulas;
 mod io;
 mod manager;
 mod types;
@@ -65,6 +66,12 @@ pub fn registrations() -> Vec<ToolRegistration> {
         "set_freeze_panes",
         "set_page_layout",
         "set_print_area",
+        "set_formula",
+        "get_formulas",
+        "validate_formulas",
+        "calculate_workbook",
+        "get_formula_dependencies",
+        "fill_formula",
     ]
     .into_iter()
     .map(|name| ToolRegistration {

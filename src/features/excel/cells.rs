@@ -1205,7 +1205,7 @@ fn apply_format_patch(format: &mut CellFormat, patch: &CellFormatPatch) {
         format.wrap_text = v;
     }
 }
-fn find_sheet_mut<'a>(
+pub(super) fn find_sheet_mut<'a>(
     sheets: &'a mut [WorkbookSheet],
     name: &str,
 ) -> Result<&'a mut WorkbookSheet, String> {
@@ -1234,7 +1234,7 @@ fn cell_json(sheet: &WorkbookSheet, row: usize, column: usize) -> Value {
     let meta = sheet.cell_metadata.get(&(row, column));
     json!({"cell":format!("{}{}",column_name(column),row),"value":value,"formula":meta.and_then(|m|m.formula.clone()),"format":meta.and_then(|m|m.format.as_ref()).map(format_json)})
 }
-fn frame_grid(frame: &DataFrame) -> Vec<Vec<Value>> {
+pub(super) fn frame_grid(frame: &DataFrame) -> Vec<Vec<Value>> {
     let mut rows = Vec::new();
     if frame.width() == 0 {
         return rows;
@@ -1257,7 +1257,7 @@ fn frame_grid(frame: &DataFrame) -> Vec<Vec<Value>> {
     }
     rows
 }
-fn grow_grid(grid: &mut Vec<Vec<Value>>, row: usize, column: usize) {
+pub(super) fn grow_grid(grid: &mut Vec<Vec<Value>>, row: usize, column: usize) {
     while grid.len() < row {
         grid.push(Vec::new());
     }
@@ -1267,7 +1267,7 @@ fn grow_grid(grid: &mut Vec<Vec<Value>>, row: usize, column: usize) {
         }
     }
 }
-fn grid_frame(mut grid: Vec<Vec<Value>>) -> Result<DataFrame, String> {
+pub(super) fn grid_frame(mut grid: Vec<Vec<Value>>) -> Result<DataFrame, String> {
     if grid.is_empty() {
         return Ok(DataFrame::empty());
     }
@@ -1330,8 +1330,9 @@ fn grid_frame(mut grid: Vec<Vec<Value>>) -> Result<DataFrame, String> {
     }
     DataFrame::new(grid.len() - 1, columns).map_err(|e| format!("excel_sheet_error: {e}"))
 }
-fn parse_cell(s: &str) -> Result<(usize, usize), String> {
-    let s = s.trim().trim_start_matches('$');
+pub(super) fn parse_cell(s: &str) -> Result<(usize, usize), String> {
+    let normalized = s.trim().replace('$', "");
+    let s = normalized.as_str();
     let split = s
         .find(|c: char| c.is_ascii_digit())
         .ok_or_else(|| format!("invalid_cell: {s}"))?;
@@ -1358,7 +1359,7 @@ fn parse_cell(s: &str) -> Result<(usize, usize), String> {
     check_area(row, column, 1, 1)?;
     Ok((row, column))
 }
-fn parse_range(s: &str) -> Result<CellRange, String> {
+pub(super) fn parse_range(s: &str) -> Result<CellRange, String> {
     let mut p = s.split(':');
     let (a, b) = parse_cell(p.next().unwrap_or(""))?;
     let (c, d) = if let Some(v) = p.next() {
@@ -1393,7 +1394,7 @@ fn check_area(row: usize, col: usize, height: usize, width: usize) -> Result<(),
     }
     Ok(())
 }
-fn column_name(mut n: usize) -> String {
+pub(super) fn column_name(mut n: usize) -> String {
     let mut s = String::new();
     while n > 0 {
         n -= 1;

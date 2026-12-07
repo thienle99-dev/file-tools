@@ -77,6 +77,12 @@ CSV operations use a `session_id`; Excel workbook operations use a `workbook_id`
 | `set_freeze_panes` | Cố định số hàng/cột đầu trang. | `workbook_id`, `sheet_name`, `rows`, `columns` |
 | `set_page_layout` | Đặt khổ giấy, hướng trang và lề (inch). | `workbook_id`, `sheet_name`, `paper_size`, `orientation`; tùy chọn margins |
 | `set_print_area` | Đặt vùng in, hoặc xóa vùng in khi `range` là null. | `workbook_id`, `sheet_name`; tùy chọn `range` |
+| `set_formula` | Ghi công thức vào ô hoặc vùng; tự dịch tham chiếu tương đối. | `workbook_id`, `sheet_name`, `range`, `formula` |
+| `get_formulas` | Liệt kê công thức, có thể lọc theo sheet và vùng. | `workbook_id`; tùy chọn `sheet_name`, `range` |
+| `validate_formulas` | Kiểm tra cú pháp và vòng phụ thuộc công thức. | `workbook_id`; tùy chọn `sheet_name` |
+| `calculate_workbook` | Tính công thức số học và `SUM`, `AVERAGE`, `MIN`, `MAX`, `COUNT`, `ABS`, `ROUND`. | `workbook_id`; tùy chọn `sheet_name` |
+| `get_formula_dependencies` | Liệt kê ô được tham chiếu và công thức phụ thuộc vào ô. | `workbook_id`, `sheet_name`, `cell` |
+| `fill_formula` | Sao chép công thức tới vùng và điều chỉnh tham chiếu tương đối. | `workbook_id`, `sheet_name`, `source_cell`, `destination_range` |
 | `preview_data` | Xem head, tail và trang dữ liệu; có thể chọn cột. | `session_id`; tùy chọn `columns`, `offset`, `limit`, `head_rows`, `tail_rows` |
 | `get_schema` | Xem tên cột, dtype và null quan sát được. | `session_id` |
 | `describe_data` | Thống kê count, null, unique, min/max/mean/median/std và giá trị phổ biến trên tối đa 100.000 dòng đầu. | `session_id`; tùy chọn `max_rows` |

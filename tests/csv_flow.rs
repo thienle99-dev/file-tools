@@ -1886,3 +1886,118 @@ fn formatting_and_layout_tools_work_over_mcp() {
         true
     );
 }
+
+#[test]
+fn formula_tools_work_over_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Server::start();
+    let created = s.call("create_excel", json!({"sheet_names":["Calc"]}));
+    let workbook_id = created["workbook"]["workbook_id"].as_str().unwrap();
+    assert_eq!(s.call("write_range",json!({"workbook_id":workbook_id,"sheet_name":"Calc","range":"A1:B3","values":[["x","y"],[2,3],[4,5]]}))["success"],true);
+    assert_eq!(s.call("set_formula",json!({"workbook_id":workbook_id,"sheet_name":"Calc","range":"C2:C3","formula":"=A2+B2"}))["success"],true);
+    assert_eq!(s.call("set_formula",json!({"workbook_id":workbook_id,"sheet_name":"Calc","range":"D2","formula":"SUM(A2:B3)"}))["success"],true);
+    assert_eq!(s.call("write_range",json!({"workbook_id":workbook_id,"sheet_name":"Calc","range":"A4:B5","values":[[6,7],[8,9]]}))["success"],true);
+    assert_eq!(s.call("fill_formula",json!({"workbook_id":workbook_id,"sheet_name":"Calc","source_cell":"C2","destination_range":"C4:C5"}))["success"],true);
+    let formulas = s.call(
+        "get_formulas",
+        json!({"workbook_id":workbook_id,"sheet_name":"Calc","range":"C2:C5"}),
+    );
+    assert_eq!(formulas["result"]["count"], 4);
+    assert_eq!(formulas["result"]["formulas"][1]["formula"], "=A3+B3");
+    assert_eq!(
+        s.call("validate_formulas", json!({"workbook_id":workbook_id}))["result"]["valid"],
+        true
+    );
+    let dependencies = s.call(
+        "get_formula_dependencies",
+        json!({"workbook_id":workbook_id,"sheet_name":"Calc","cell":"C2"}),
+    );
+    assert_eq!(dependencies["result"]["dependencies"][0]["cell"], "A2");
+    assert_eq!(
+        dependencies["result"]["dependents"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    let dependent = s.call(
+        "get_formula_dependencies",
+        json!({"workbook_id":workbook_id,"sheet_name":"Calc","cell":"A2"}),
+    );
+    assert_eq!(
+        dependent["result"]["dependents"][0]["cell"], "C2",
+        "dependent response={dependent}"
+    );
+    let calculated = s.call("calculate_workbook", json!({"workbook_id":workbook_id}));
+    assert_eq!(
+        calculated["success"], true,
+        "calculate response={calculated}"
+    );
+    assert_eq!(
+        s.call(
+            "read_cell",
+            json!({"workbook_id":workbook_id,"sheet_name":"Calc","cell":"C2"})
+        )["result"]["value"],
+        5.0
+    );
+    assert_eq!(
+        s.call(
+            "read_cell",
+            json!({"workbook_id":workbook_id,"sheet_name":"Calc","cell":"D2"})
+        )["result"]["value"],
+        14.0
+    );
+    assert_eq!(s.call("set_formula",json!({"workbook_id":workbook_id,"sheet_name":"Calc","range":"E2","formula":"=UNKNOWN(1)"}))["success"],false);
+
+    let path = dir.path().join("formulas.xlsx");
+    assert_eq!(
+        s.call(
+            "save_excel",
+            json!({"workbook_id":workbook_id,"file_path":path.to_string_lossy()})
+        )["success"],
+        true
+    );
+    assert_eq!(
+        s.call("close_excel", json!({"workbook_id":workbook_id}))["closed"],
+        true
+    );
+    let loaded = s.call("load_excel", json!({"file_path":path.to_string_lossy()}));
+    let loaded_id = loaded["workbook"]["workbook_id"].as_str().unwrap();
+    assert_eq!(
+        s.call(
+            "get_formulas",
+            json!({"workbook_id":loaded_id,"sheet_name":"Calc"})
+        )["result"]["count"],
+        5
+    );
+    assert_eq!(
+        s.call(
+            "set_formula",
+            json!({"workbook_id":loaded_id,"sheet_name":"Calc","range":"F2","formula":"=G2"})
+        )["success"],
+        true
+    );
+    assert_eq!(
+        s.call(
+            "set_formula",
+            json!({"workbook_id":loaded_id,"sheet_name":"Calc","range":"G2","formula":"=F2"})
+        )["success"],
+        true
+    );
+    assert_eq!(
+        s.call(
+            "validate_formulas",
+            json!({"workbook_id":loaded_id,"sheet_name":"Calc"})
+        )["result"]["valid"],
+        false
+    );
+    let cycle = s.call(
+        "calculate_workbook",
+        json!({"workbook_id":loaded_id,"sheet_name":"Calc"}),
+    );
+    assert_eq!(cycle["success"], false);
+    assert_eq!(
+        s.call("close_excel", json!({"workbook_id":loaded_id}))["closed"],
+        true
+    );
+}
