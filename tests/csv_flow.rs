@@ -8,7 +8,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use polars::prelude::{ParquetReader, SerReader};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 struct Server {
     child: Child,
@@ -1370,12 +1370,16 @@ fn schema_quality_and_anomaly_validation_work_over_mcp() {
     assert_eq!(schema["success"], true, "schema response={schema}");
     assert_eq!(schema["is_valid"], false);
     let schema_errors = schema["validation_errors"].as_array().unwrap();
-    assert!(schema_errors
-        .iter()
-        .any(|e| e["column"] == "label" && e["rule"] == "pattern"));
-    assert!(schema_errors
-        .iter()
-        .any(|e| e["column"] == "absent" && e["rule"] == "column"));
+    assert!(
+        schema_errors
+            .iter()
+            .any(|e| e["column"] == "label" && e["rule"] == "pattern")
+    );
+    assert!(
+        schema_errors
+            .iter()
+            .any(|e| e["column"] == "absent" && e["rule"] == "column")
+    );
 
     let quality = s.call(
         "check_data_quality",
@@ -1408,10 +1412,12 @@ fn schema_quality_and_anomaly_validation_work_over_mcp() {
     );
     assert_eq!(anomalies["success"], true, "anomalies={anomalies}");
     assert_eq!(anomalies["sensitivity"], 0.95);
-    assert!(anomalies["anomalies"]["summary"]["anomaly_score"]
-        .as_f64()
-        .unwrap()
-        .is_finite());
+    assert!(
+        anomalies["anomalies"]["summary"]["anomaly_score"]
+            .as_f64()
+            .unwrap()
+            .is_finite()
+    );
 }
 
 #[test]
@@ -1427,10 +1433,12 @@ fn analytics_tools_work_over_mcp() {
     assert_eq!(stats["success"], true, "stats={stats}");
     assert_eq!(stats["statistics"]["x"]["count"], 5);
     assert_eq!(stats["statistics"]["x"]["percentiles"]["50"], 3.0);
-    assert!(!stats["columns_analyzed"]
-        .as_array()
-        .unwrap()
-        .contains(&json!("tag")));
+    assert!(
+        !stats["columns_analyzed"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("tag"))
+    );
 
     let column_stats = s.call(
         "get_column_statistics",
@@ -1457,16 +1465,20 @@ fn analytics_tools_work_over_mcp() {
     );
     assert_eq!(counts["success"], true, "counts={counts}");
     assert_eq!(counts["null_count"], 1);
-    assert!(counts["value_counts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|entry| entry["value"] == "NaN" && entry["is_null"] == false));
-    assert!(counts["value_counts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|entry| entry["value"].is_null() && entry["is_null"] == true));
+    assert!(
+        counts["value_counts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["value"] == "NaN" && entry["is_null"] == false)
+    );
+    assert!(
+        counts["value_counts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["value"].is_null() && entry["is_null"] == true)
+    );
 
     let outliers = s.call(
         "detect_outliers",
@@ -1583,6 +1595,102 @@ fn worksheet_management_tools_work_over_mcp() {
     );
     assert_eq!(
         s.call("close_excel", json!({"workbook_id": reloaded_id}))["closed"],
+        true
+    );
+}
+
+#[test]
+fn cell_and_range_tools_work_over_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Server::start();
+    let created = s.call("create_excel", json!({"sheet_names": ["Data"]}));
+    let workbook_id = created["workbook"]["workbook_id"].as_str().unwrap();
+    assert_eq!(
+        s.call(
+            "write_range",
+            json!({"workbook_id": workbook_id, "sheet_name": "Data", "range": "A1:B3", "values": [["name", "amount"], ["alpha", 10], ["beta", 20]]})
+        )["success"],
+        true
+    );
+    let read = s.call(
+        "read_cell",
+        json!({"workbook_id": workbook_id, "sheet_name": "Data", "cell": "B3"}),
+    );
+    assert_eq!(read["result"]["value"].as_f64(), Some(20.0));
+    assert_eq!(s.call("write_cell", json!({"workbook_id": workbook_id, "sheet_name": "Data", "cell": "B4", "value": 30, "formula": "=SUM(B2:B3)"}))["success"], true);
+    let range = s.call(
+        "read_range",
+        json!({"workbook_id": workbook_id, "sheet_name": "Data", "range": "A1:B4"}),
+    );
+    assert_eq!(range["result"]["row_count"], 4);
+    assert_eq!(range["result"]["rows"][3][1]["formula"], "=SUM(B2:B3)");
+
+    let found = s.call(
+        "find_cells",
+        json!({"workbook_id": workbook_id, "sheet_name": "Data", "search": "^alp", "regex": true}),
+    );
+    assert_eq!(found["result"]["matches"][0]["cell"], "A2");
+    assert_eq!(s.call("replace_cells", json!({"workbook_id": workbook_id, "sheet_name": "Data", "search": "beta", "replacement": "gamma"}))["result"]["replacements"], 1);
+    assert_eq!(s.call("copy_range", json!({"workbook_id": workbook_id, "sheet_name": "Data", "range": "A2:B3", "destination_cell": "D2"}))["success"], true);
+    assert_eq!(s.call("move_range", json!({"workbook_id": workbook_id, "sheet_name": "Data", "range": "D2:E3", "destination_cell": "G2"}))["success"], true);
+    assert_eq!(
+        s.call(
+            "merge_cells",
+            json!({"workbook_id": workbook_id, "sheet_name": "Data", "range": "A6:B6"})
+        )["success"],
+        true
+    );
+    assert_eq!(
+        s.call(
+            "unmerge_cells",
+            json!({"workbook_id": workbook_id, "sheet_name": "Data", "range": "A6:B6"})
+        )["success"],
+        true
+    );
+    assert_eq!(
+        s.call(
+            "get_used_range",
+            json!({"workbook_id": workbook_id, "sheet_name": "Data"})
+        )["result"]["used_range"],
+        "A1:H4"
+    );
+    assert_eq!(s.call("clear_range", json!({"workbook_id": workbook_id, "sheet_name": "Data", "range": "A2:B2", "clear_formatting": true}))["success"], true);
+    assert_eq!(
+        s.call(
+            "merge_cells",
+            json!({"workbook_id": workbook_id, "sheet_name": "Data", "range": "A6:B6"})
+        )["success"],
+        true
+    );
+
+    let path = dir.path().join("cells.xlsx");
+    assert_eq!(
+        s.call(
+            "save_excel",
+            json!({"workbook_id": workbook_id, "file_path": path.to_string_lossy()})
+        )["success"],
+        true
+    );
+    assert_eq!(
+        s.call("close_excel", json!({"workbook_id": workbook_id}))["closed"],
+        true
+    );
+    let loaded = s.call("load_excel", json!({"file_path": path.to_string_lossy()}));
+    let loaded_id = loaded["workbook"]["workbook_id"].as_str().unwrap();
+    let formula = s.call(
+        "read_cell",
+        json!({"workbook_id": loaded_id, "sheet_name": "Data", "cell": "B4"}),
+    );
+    assert_eq!(formula["result"]["formula"], "=SUM(B2:B3)");
+    assert_eq!(
+        s.call(
+            "unmerge_cells",
+            json!({"workbook_id": loaded_id, "sheet_name": "Data", "range": "A6:B6"})
+        )["success"],
+        true
+    );
+    assert_eq!(
+        s.call("close_excel", json!({"workbook_id": loaded_id}))["closed"],
         true
     );
 }

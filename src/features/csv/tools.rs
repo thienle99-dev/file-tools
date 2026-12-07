@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use rmcp::handler::server::wrapper::{Json, Parameters};
 use rmcp::model::{Implementation, ServerCapabilities, ServerConfig};
-use rmcp::{tool, tool_handler, tool_router, ServerHandler};
+use rmcp::{ServerHandler, tool, tool_handler, tool_router};
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -1332,7 +1332,7 @@ impl CsvServer {
                     success: false,
                     error: format!("file vượt trần {} byte", self.info.max_file_size_bytes),
                     code: "file_too_large".to_string(),
-                }))
+                }));
             }
             Ok(_) => {}
             Err(e) => {
@@ -1340,7 +1340,7 @@ impl CsvServer {
                     success: false,
                     error: e.to_string(),
                     code: "io_error".to_string(),
-                }))
+                }));
             }
         }
 
@@ -1518,7 +1518,7 @@ impl CsvServer {
                     success: false,
                     error: "no data loaded".to_string(),
                     code: "empty_dataframe".to_string(),
-                }))
+                }));
             }
         };
         let (rows, columns) = frame.shape();
@@ -2471,7 +2471,7 @@ impl CsvServer {
                             success: false,
                             error: "session không có file nguồn; cần file_path".to_string(),
                             code: "no_target".to_string(),
-                        }))
+                        }));
                     }
                 }
             }
@@ -2549,7 +2549,7 @@ impl CsvServer {
                     success: false,
                     error: format!("unsupported_mode: {other}"),
                     code: "unsupported_mode".to_string(),
-                }))
+                }));
             }
         };
         let strategy = match p.strategy.as_deref() {
@@ -2563,7 +2563,7 @@ impl CsvServer {
                     success: false,
                     error: format!("unsupported_strategy: {other}"),
                     code: "unsupported_strategy".to_string(),
-                }))
+                }));
             }
         };
 
@@ -2703,6 +2703,177 @@ impl CsvServer {
             Err(e) => Json(err(e)),
         }
     }
+    #[tool(description = "Read a cell value and its formula and format metadata.")]
+    async fn read_cell(
+        &self,
+        Parameters(p): Parameters<ReadCellParams>,
+    ) -> Json<serde_json::Value> {
+        cell_tool_response(
+            self.workbooks
+                .read_cell(&p.workbook_id, &p.sheet_name, &p.cell)
+                .await,
+        )
+    }
+    #[tool(description = "Write a value or formula to a worksheet cell.")]
+    async fn write_cell(
+        &self,
+        Parameters(p): Parameters<WriteCellParams>,
+    ) -> Json<serde_json::Value> {
+        cell_tool_response(
+            self.workbooks
+                .write_cell(&p.workbook_id, &p.sheet_name, &p.cell, p.value, p.formula)
+                .await,
+        )
+    }
+    #[tool(description = "Read a bounded A1-style worksheet range.")]
+    async fn read_range(
+        &self,
+        Parameters(p): Parameters<ReadRangeParams>,
+    ) -> Json<serde_json::Value> {
+        cell_tool_response(
+            self.workbooks
+                .read_range(&p.workbook_id, &p.sheet_name, &p.range)
+                .await,
+        )
+    }
+    #[tool(
+        description = "Write a rectangular matrix beginning at the supplied A1-style range start."
+    )]
+    async fn write_range(
+        &self,
+        Parameters(p): Parameters<WriteRangeParams>,
+    ) -> Json<serde_json::Value> {
+        cell_tool_response(
+            self.workbooks
+                .write_range(&p.workbook_id, &p.sheet_name, &p.range, p.values)
+                .await,
+        )
+    }
+    #[tool(
+        description = "Clear cell values and formulas in a bounded worksheet range; optionally clear format metadata."
+    )]
+    async fn clear_range(
+        &self,
+        Parameters(p): Parameters<ClearRangeParams>,
+    ) -> Json<serde_json::Value> {
+        cell_tool_response(
+            self.workbooks
+                .clear_range(
+                    &p.workbook_id,
+                    &p.sheet_name,
+                    &p.range,
+                    p.clear_values.unwrap_or(true),
+                    p.clear_formulas.unwrap_or(true),
+                    p.clear_formatting.unwrap_or(false),
+                )
+                .await,
+        )
+    }
+    #[tool(description = "Copy a worksheet range to another A1-style cell.")]
+    async fn copy_range(
+        &self,
+        Parameters(p): Parameters<CopyRangeParams>,
+    ) -> Json<serde_json::Value> {
+        cell_tool_response(
+            self.workbooks
+                .copy_range(&p.workbook_id, &p.sheet_name, &p.range, &p.destination_cell)
+                .await,
+        )
+    }
+    #[tool(description = "Move a worksheet range to another A1-style cell.")]
+    async fn move_range(
+        &self,
+        Parameters(p): Parameters<MoveRangeParams>,
+    ) -> Json<serde_json::Value> {
+        cell_tool_response(
+            self.workbooks
+                .move_range(&p.workbook_id, &p.sheet_name, &p.range, &p.destination_cell)
+                .await,
+        )
+    }
+    #[tool(
+        description = "Find values or formulas in a worksheet; regex search is optional and results are capped."
+    )]
+    async fn find_cells(
+        &self,
+        Parameters(p): Parameters<FindCellsParams>,
+    ) -> Json<serde_json::Value> {
+        cell_tool_response(
+            self.workbooks
+                .find_cells(
+                    &p.workbook_id,
+                    &p.sheet_name,
+                    p.range.as_deref(),
+                    &p.search,
+                    p.regex.unwrap_or(false),
+                    p.case_sensitive.unwrap_or(false),
+                    p.include_formulas.unwrap_or(false),
+                )
+                .await,
+        )
+    }
+    #[tool(description = "Replace matching values in a worksheet, optionally using regex.")]
+    async fn replace_cells(
+        &self,
+        Parameters(p): Parameters<ReplaceCellsParams>,
+    ) -> Json<serde_json::Value> {
+        cell_tool_response(
+            self.workbooks
+                .replace_cells(
+                    &p.workbook_id,
+                    &p.sheet_name,
+                    p.range.as_deref(),
+                    &p.search,
+                    &p.replacement,
+                    p.regex.unwrap_or(false),
+                    p.case_sensitive.unwrap_or(false),
+                    p.include_formulas.unwrap_or(false),
+                )
+                .await,
+        )
+    }
+    #[tool(description = "Merge a worksheet range.")]
+    async fn merge_cells(
+        &self,
+        Parameters(p): Parameters<MergeCellsParams>,
+    ) -> Json<serde_json::Value> {
+        cell_tool_response(
+            self.workbooks
+                .merge_cells(&p.workbook_id, &p.sheet_name, &p.range)
+                .await,
+        )
+    }
+    #[tool(description = "Unmerge a worksheet range.")]
+    async fn unmerge_cells(
+        &self,
+        Parameters(p): Parameters<UnmergeCellsParams>,
+    ) -> Json<serde_json::Value> {
+        cell_tool_response(
+            self.workbooks
+                .unmerge_cells(&p.workbook_id, &p.sheet_name, &p.range)
+                .await,
+        )
+    }
+    #[tool(description = "Get the worksheet's used cell range.")]
+    async fn get_used_range(
+        &self,
+        Parameters(p): Parameters<GetUsedRangeParams>,
+    ) -> Json<serde_json::Value> {
+        cell_tool_response(
+            self.workbooks
+                .get_used_range(&p.workbook_id, &p.sheet_name)
+                .await,
+        )
+    }
+}
+
+fn cell_tool_response(result: Result<serde_json::Value, String>) -> Json<serde_json::Value> {
+    match result {
+        Ok(value) => Json(serde_json::json!({"success": true, "result": value})),
+        Err(error) => Json(
+            serde_json::json!({"success": false, "error": error, "code": error.split(':').next().unwrap_or("excel_cell_error")}),
+        ),
+    }
 }
 
 #[tool_handler]
@@ -2759,6 +2930,18 @@ mod tests {
             "set_sheet_visibility",
             "protect_sheet",
             "unprotect_sheet",
+            "read_cell",
+            "write_cell",
+            "read_range",
+            "write_range",
+            "clear_range",
+            "copy_range",
+            "move_range",
+            "find_cells",
+            "replace_cells",
+            "merge_cells",
+            "unmerge_cells",
+            "get_used_range",
             "preview_data",
             "get_schema",
             "describe_data",

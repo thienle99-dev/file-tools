@@ -483,6 +483,124 @@ pub struct SheetProtectionParams {
     pub password: Option<String>,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ReadCellParams {
+    pub workbook_id: String,
+    pub sheet_name: String,
+    /// A1-style cell address.
+    pub cell: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct WriteCellParams {
+    pub workbook_id: String,
+    pub sheet_name: String,
+    pub cell: String,
+    pub value: serde_json::Value,
+    #[serde(default)]
+    pub formula: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ReadRangeParams {
+    pub workbook_id: String,
+    pub sheet_name: String,
+    /// A1-style range, for example `A1:F100`.
+    pub range: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct WriteRangeParams {
+    pub workbook_id: String,
+    pub sheet_name: String,
+    pub range: String,
+    pub values: Vec<Vec<serde_json::Value>>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ClearRangeParams {
+    pub workbook_id: String,
+    pub sheet_name: String,
+    pub range: String,
+    #[serde(default)]
+    pub clear_values: Option<bool>,
+    #[serde(default)]
+    pub clear_formulas: Option<bool>,
+    #[serde(default)]
+    pub clear_formatting: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CopyRangeParams {
+    pub workbook_id: String,
+    pub sheet_name: String,
+    pub range: String,
+    pub destination_cell: String,
+    #[serde(default)]
+    pub shift_cells: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct MoveRangeParams {
+    pub workbook_id: String,
+    pub sheet_name: String,
+    pub range: String,
+    pub destination_cell: String,
+    #[serde(default)]
+    pub shift_cells: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct FindCellsParams {
+    pub workbook_id: String,
+    pub sheet_name: String,
+    #[serde(default)]
+    pub range: Option<String>,
+    pub search: String,
+    #[serde(default)]
+    pub regex: Option<bool>,
+    #[serde(default)]
+    pub case_sensitive: Option<bool>,
+    #[serde(default)]
+    pub include_formulas: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ReplaceCellsParams {
+    pub workbook_id: String,
+    pub sheet_name: String,
+    #[serde(default)]
+    pub range: Option<String>,
+    pub search: String,
+    pub replacement: String,
+    #[serde(default)]
+    pub regex: Option<bool>,
+    #[serde(default)]
+    pub case_sensitive: Option<bool>,
+    #[serde(default)]
+    pub include_formulas: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct MergeCellsParams {
+    pub workbook_id: String,
+    pub sheet_name: String,
+    pub range: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct UnmergeCellsParams {
+    pub workbook_id: String,
+    pub sheet_name: String,
+    pub range: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct GetUsedRangeParams {
+    pub workbook_id: String,
+    pub sheet_name: String,
+}
+
 /// One filter condition.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct FilterCondition {

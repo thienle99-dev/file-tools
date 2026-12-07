@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
@@ -12,6 +13,31 @@ pub struct WorkbookSheet {
     pub frame: DataFrame,
     pub visibility: SheetVisibility,
     pub protection: SheetProtectionState,
+    pub cell_metadata: BTreeMap<(usize, usize), CellMetadata>,
+    pub merged_ranges: Vec<CellRange>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct CellMetadata {
+    pub formula: Option<String>,
+    pub format: Option<CellFormat>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct CellFormat {
+    pub bold: bool,
+    pub italic: bool,
+    pub number_format: Option<String>,
+    pub background_color: Option<String>,
+    pub font_color: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CellRange {
+    pub start_row: usize,
+    pub start_column: usize,
+    pub end_row: usize,
+    pub end_column: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

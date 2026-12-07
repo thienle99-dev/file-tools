@@ -49,6 +49,18 @@ CSV operations use a `session_id`; Excel workbook operations use a `workbook_id`
 | `set_sheet_visibility` | Đặt `visible`, `hidden` hoặc `very_hidden`; phải giữ ít nhất một sheet hiện. | `workbook_id`, `sheet_name`, `visibility` |
 | `protect_sheet` | Bảo vệ worksheet bằng mật khẩu tùy chọn; không mã hóa dữ liệu. | `workbook_id`, `sheet_name`; tùy chọn `password` |
 | `unprotect_sheet` | Bỏ bảo vệ khi mật khẩu khớp với thiết lập trong session. | `workbook_id`, `sheet_name`; tùy chọn `password` |
+| `read_cell` | Đọc giá trị, công thức và kiểu dữ liệu của một ô. | `workbook_id`, `sheet_name`, `cell` |
+| `write_cell` | Ghi giá trị hoặc công thức vào một ô. | `workbook_id`, `sheet_name`, `cell`; `value` hoặc `formula` |
+| `read_range` | Đọc ma trận ô trong vùng A1. | `workbook_id`, `sheet_name`, `range` |
+| `write_range` | Ghi ma trận giá trị vào vùng A1. | `workbook_id`, `sheet_name`, `range`, `values` |
+| `clear_range` | Xóa giá trị, công thức hoặc định dạng trong vùng. | `workbook_id`, `sheet_name`, `range`; tùy chọn `clear_values`, `clear_formulas`, `clear_formatting` |
+| `copy_range` | Sao chép vùng ô tới ô đích. | `workbook_id`, `sheet_name`, `range`, `destination_cell`; tùy chọn `shift_cells` |
+| `move_range` | Di chuyển vùng ô tới ô đích. | `workbook_id`, `sheet_name`, `range`, `destination_cell`; tùy chọn `shift_cells` |
+| `find_cells` | Tìm giá trị hoặc công thức, hỗ trợ regex và phân biệt hoa thường. | `workbook_id`, `sheet_name`, `search`; tùy chọn `range`, `regex`, `case_sensitive`, `include_formulas` |
+| `replace_cells` | Thay thế giá trị hoặc công thức, hỗ trợ regex. | `workbook_id`, `sheet_name`, `search`, `replacement`; tùy chọn `range`, `regex`, `case_sensitive`, `include_formulas` |
+| `merge_cells` | Gộp các ô trong vùng. | `workbook_id`, `sheet_name`, `range` |
+| `unmerge_cells` | Bỏ gộp vùng ô. | `workbook_id`, `sheet_name`, `range` |
+| `get_used_range` | Lấy vùng ô thực sự đang được sử dụng. | `workbook_id`, `sheet_name` |
 | `preview_data` | Xem head, tail và trang dữ liệu; có thể chọn cột. | `session_id`; tùy chọn `columns`, `offset`, `limit`, `head_rows`, `tail_rows` |
 | `get_schema` | Xem tên cột, dtype và null quan sát được. | `session_id` |
 | `describe_data` | Thống kê count, null, unique, min/max/mean/median/std và giá trị phổ biến trên tối đa 100.000 dòng đầu. | `session_id`; tùy chọn `max_rows` |

@@ -6,7 +6,10 @@ use polars::prelude::{DataFrame, NamedFrom, Series};
 
 use crate::shared::file_io::write_coordinator::{OwnerId, WriteCoordinator};
 
-use super::types::{SheetProtectionState, SheetVisibility, WorkbookSheet, validate_sheet_names};
+use super::types::{
+    CellFormat, CellRange, SheetProtectionState, SheetVisibility, WorkbookSheet,
+    validate_sheet_names,
+};
 
 pub(super) fn range_to_frame(range: &calamine::Range<Data>) -> Result<DataFrame, String> {
     let rows = range.rows().collect::<Vec<_>>();
@@ -148,7 +151,7 @@ pub(super) fn write_xlsx(
                 worksheet
                     .set_name(&sheet.name)
                     .map_err(std::io::Error::other)?;
-                write_frame_to_worksheet(&sheet.frame, worksheet)?;
+                write_sheet_to_worksheet(sheet, worksheet)?;
                 match sheet.visibility {
                     SheetVisibility::Visible => {}
                     SheetVisibility::Hidden => {
@@ -181,26 +184,178 @@ pub(super) fn write_xlsx(
         .map_err(|error| format!("excel_write_error: {error}"))
 }
 
-fn write_frame_to_worksheet(
-    frame: &DataFrame,
+fn write_sheet_to_worksheet(
+    sheet: &WorkbookSheet,
     worksheet: &mut rust_xlsxwriter::Worksheet,
 ) -> std::io::Result<()> {
+    let frame = &sheet.frame;
     for (column_index, column) in frame.columns().iter().enumerate() {
-        worksheet
-            .write_string(0, column_index as u16, column.name().as_str())
-            .map_err(std::io::Error::other)?;
+        if is_merged_cell(&sheet.merged_ranges, 1, column_index + 1) {
+            continue;
+        }
+        let format = sheet
+            .cell_metadata
+            .get(&(1, column_index + 1))
+            .and_then(|meta| meta.format.as_ref())
+            .map(to_xlsx_format);
+        if let Some(format) = format {
+            worksheet
+                .write_string_with_format(0, column_index as u16, column.name().as_str(), &format)
+                .map_err(std::io::Error::other)?;
+        } else {
+            worksheet
+                .write_string(0, column_index as u16, column.name().as_str())
+                .map_err(std::io::Error::other)?;
+        }
     }
     for row_index in 0..frame.height() {
         let excel_row = (row_index + 1) as u32;
         for (column_index, column) in frame.columns().iter().enumerate() {
+            let key = (excel_row as usize + 1, column_index + 1);
+            if is_merged_cell(&sheet.merged_ranges, key.0, key.1) {
+                continue;
+            }
             let value = column.get(row_index).map_err(std::io::Error::other)?;
-            crate::shared::spreadsheet::write_xlsx_cell(
-                worksheet,
-                excel_row,
-                column_index as u16,
-                value,
-            )?;
+            let metadata = sheet.cell_metadata.get(&key);
+            let format = metadata
+                .and_then(|meta| meta.format.as_ref())
+                .map(to_xlsx_format);
+            if let Some(formula) = metadata.and_then(|meta| meta.formula.as_deref()) {
+                let result = match &format {
+                    Some(format) => worksheet.write_formula_with_format(
+                        excel_row,
+                        column_index as u16,
+                        formula,
+                        format,
+                    ),
+                    None => worksheet.write_formula(excel_row, column_index as u16, formula),
+                };
+                result.map_err(std::io::Error::other)?;
+            } else if let Some(format) = &format {
+                match value {
+                    polars::prelude::AnyValue::Null => worksheet
+                        .write_blank(excel_row, column_index as u16, format)
+                        .map(|_| ()),
+                    polars::prelude::AnyValue::Boolean(value) => worksheet
+                        .write_boolean_with_format(excel_row, column_index as u16, value, format)
+                        .map(|_| ()),
+                    polars::prelude::AnyValue::Float64(value) => worksheet
+                        .write_number_with_format(excel_row, column_index as u16, value, format)
+                        .map(|_| ()),
+                    polars::prelude::AnyValue::Float32(value) => worksheet
+                        .write_number_with_format(
+                            excel_row,
+                            column_index as u16,
+                            f64::from(value),
+                            format,
+                        )
+                        .map(|_| ()),
+                    polars::prelude::AnyValue::Int64(value) => worksheet
+                        .write_number_with_format(
+                            excel_row,
+                            column_index as u16,
+                            value as f64,
+                            format,
+                        )
+                        .map(|_| ()),
+                    polars::prelude::AnyValue::UInt64(value) => worksheet
+                        .write_number_with_format(
+                            excel_row,
+                            column_index as u16,
+                            value as f64,
+                            format,
+                        )
+                        .map(|_| ()),
+                    other => worksheet
+                        .write_string_with_format(
+                            excel_row,
+                            column_index as u16,
+                            other.str_value().as_ref(),
+                            format,
+                        )
+                        .map(|_| ()),
+                }
+                .map_err(std::io::Error::other)?;
+            } else {
+                crate::shared::spreadsheet::write_xlsx_cell(
+                    worksheet,
+                    excel_row,
+                    column_index as u16,
+                    value,
+                )?;
+            }
         }
     }
+    for range in &sheet.merged_ranges {
+        let value = cell_string(frame, range.start_row - 1, range.start_column - 1);
+        let format = sheet
+            .cell_metadata
+            .get(&(range.start_row, range.start_column))
+            .and_then(|meta| meta.format.as_ref())
+            .map(to_xlsx_format)
+            .unwrap_or_default();
+        worksheet
+            .merge_range(
+                (range.start_row - 1) as u32,
+                (range.start_column - 1) as u16,
+                (range.end_row - 1) as u32,
+                (range.end_column - 1) as u16,
+                &value,
+                &format,
+            )
+            .map_err(std::io::Error::other)?;
+    }
     Ok(())
+}
+
+fn is_merged_cell(ranges: &[CellRange], row: usize, column: usize) -> bool {
+    ranges.iter().any(|range| {
+        (range.start_row..=range.end_row).contains(&row)
+            && (range.start_column..=range.end_column).contains(&column)
+    })
+}
+
+fn cell_string(frame: &DataFrame, row: usize, column: usize) -> String {
+    if row == 0 {
+        return frame
+            .columns()
+            .get(column)
+            .map(|series| series.name().to_string())
+            .unwrap_or_default();
+    }
+    frame
+        .columns()
+        .get(column)
+        .and_then(|series| series.get(row - 1).ok())
+        .map(|value| value.str_value().into_owned())
+        .unwrap_or_default()
+}
+
+fn to_xlsx_format(format: &CellFormat) -> rust_xlsxwriter::Format {
+    use rust_xlsxwriter::Color;
+
+    let mut result = rust_xlsxwriter::Format::new();
+    if format.bold {
+        result = result.set_bold();
+    }
+    if format.italic {
+        result = result.set_italic();
+    }
+    if let Some(number_format) = &format.number_format {
+        result = result.set_num_format(number_format);
+    }
+    if let Some(color) = format.background_color.as_deref().and_then(parse_color) {
+        result = result.set_background_color(Color::RGB(color));
+    }
+    if let Some(color) = format.font_color.as_deref().and_then(parse_color) {
+        result = result.set_font_color(Color::RGB(color));
+    }
+    result
+}
+
+fn parse_color(value: &str) -> Option<u32> {
+    let hex = value.strip_prefix('#').unwrap_or(value);
+    (hex.len() == 6)
+        .then(|| u32::from_str_radix(hex, 16).ok())
+        .flatten()
 }

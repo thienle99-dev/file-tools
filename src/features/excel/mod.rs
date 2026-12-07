@@ -2,6 +2,7 @@
 
 use crate::server::ToolRegistration;
 
+mod cells;
 mod compare;
 mod io;
 mod manager;
@@ -35,6 +36,18 @@ pub fn registrations() -> Vec<ToolRegistration> {
         "set_sheet_visibility",
         "protect_sheet",
         "unprotect_sheet",
+        "read_cell",
+        "write_cell",
+        "read_range",
+        "write_range",
+        "clear_range",
+        "copy_range",
+        "move_range",
+        "find_cells",
+        "replace_cells",
+        "merge_cells",
+        "unmerge_cells",
+        "get_used_range",
     ]
     .into_iter()
     .map(|name| ToolRegistration {

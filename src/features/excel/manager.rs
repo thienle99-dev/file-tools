@@ -11,16 +11,17 @@ use crate::shared::file_io::write_coordinator::{OwnerId, WriteCoordinator};
 
 use super::io::{range_to_frame, write_xlsx};
 use super::types::{
-    MAX_WORKBOOK_SHEETS, SheetProtection, SheetProtectionState, SheetVisibility, WorkbookSheet,
-    WorkbookSnapshot, find_sheet, find_sheet_mut, select_sheets, sheet_protection_json,
-    sheet_protection_state, used_range, validate_sheet_names,
+    CellFormat, CellMetadata, CellRange, MAX_WORKBOOK_SHEETS, SheetProtection,
+    SheetProtectionState, SheetVisibility, WorkbookSheet, WorkbookSnapshot, find_sheet,
+    find_sheet_mut, select_sheets, sheet_protection_json, sheet_protection_state, used_range,
+    validate_sheet_names,
 };
 
 #[derive(Debug)]
-struct WorkbookRecord {
-    workbook_id: String,
-    file_path: Option<PathBuf>,
-    sheets: Vec<WorkbookSheet>,
+pub(super) struct WorkbookRecord {
+    pub(super) workbook_id: String,
+    pub(super) file_path: Option<PathBuf>,
+    pub(super) sheets: Vec<WorkbookSheet>,
 }
 
 #[derive(Debug)]
@@ -53,6 +54,8 @@ impl WorkbookManager {
                 frame: DataFrame::empty(),
                 visibility: SheetVisibility::Visible,
                 protection: SheetProtectionState::Unprotected,
+                cell_metadata: Default::default(),
+                merged_ranges: Vec::new(),
             })
             .collect();
         self.insert(None, sheets).await
@@ -76,11 +79,100 @@ impl WorkbookManager {
         if names.len() > MAX_WORKBOOK_SHEETS {
             return Err("too_many_sheets: Excel supports up to 255 worksheets".into());
         }
+
+        // `DataFrame` uses the first Excel row as column names. Metadata keeps
+        // absolute, one-based Excel coordinates so the cell tools can address
+        // formulas and styles with the same A1 coordinates as the source file.
+        let mut merged_by_sheet = HashMap::<String, Vec<CellRange>>::new();
+        let is_xlsx = path.extension().is_some_and(|ext| {
+            ext.eq_ignore_ascii_case("xlsx") || ext.eq_ignore_ascii_case("xlsm")
+        });
+        if is_xlsx {
+            let mut xlsx: calamine::Xlsx<_> = calamine::open_workbook(path)
+                .map_err(|error| format!("excel_read_error: {error}"))?;
+            for sheet_name in &names {
+                let ranges = xlsx
+                    .merge_cells_by_sheet_name(sheet_name)
+                    .map_err(|error| {
+                        format!("excel_read_error: merged ranges for {sheet_name}: {error}")
+                    })?;
+                merged_by_sheet.insert(
+                    sheet_name.clone(),
+                    ranges
+                        .into_iter()
+                        .map(|range| CellRange {
+                            start_row: range.start.0 as usize + 1,
+                            start_column: range.start.1 as usize + 1,
+                            end_row: range.end.0 as usize + 1,
+                            end_column: range.end.1 as usize + 1,
+                        })
+                        .collect(),
+                );
+            }
+        }
+
         let mut sheets = Vec::with_capacity(names.len());
         for name in names {
             let range = workbook
                 .worksheet_range(&name)
                 .map_err(|error| format!("excel_read_error: sheet {name}: {error}"))?;
+            let formulas = workbook
+                .worksheet_formula(&name)
+                .map_err(|error| format!("excel_read_error: formulas for {name}: {error}"))?;
+            let formula_start = formulas.start().unwrap_or((0, 0));
+            let mut cell_metadata = std::collections::BTreeMap::new();
+            for (row, column, formula) in formulas.used_cells() {
+                if !formula.is_empty() {
+                    let formula = if formula.starts_with('=') {
+                        formula.clone()
+                    } else {
+                        format!("={formula}")
+                    };
+                    cell_metadata.insert(
+                        (
+                            formula_start.0 as usize + row + 1,
+                            formula_start.1 as usize + column + 1,
+                        ),
+                        CellMetadata {
+                            formula: Some(formula),
+                            format: None,
+                        },
+                    );
+                }
+            }
+
+            let styles = workbook
+                .worksheet_style(&name)
+                .map_err(|error| format!("excel_read_error: styles for {name}: {error}"))?;
+            for (row, column, style) in styles.cells() {
+                if style.is_empty() {
+                    continue;
+                }
+                let format = CellFormat {
+                    bold: style.font.as_ref().is_some_and(|font| font.is_bold()),
+                    italic: style.font.as_ref().is_some_and(|font| font.is_italic()),
+                    number_format: style
+                        .number_format
+                        .as_ref()
+                        .map(|number_format| number_format.format_code.clone()),
+                    background_color: style
+                        .fill
+                        .as_ref()
+                        .and_then(|fill| fill.get_color())
+                        .map(|color| color.to_string()),
+                    font_color: style
+                        .font
+                        .as_ref()
+                        .and_then(|font| font.color)
+                        .map(|color| color.to_string()),
+                };
+                cell_metadata
+                    .entry((row as usize + 1, column as usize + 1))
+                    .or_insert_with(CellMetadata::default)
+                    .format = Some(format);
+            }
+
+            let merged_ranges = merged_by_sheet.remove(&name).unwrap_or_default();
             sheets.push(WorkbookSheet {
                 visibility: match metadata
                     .iter()
@@ -95,6 +187,8 @@ impl WorkbookManager {
                 name,
                 frame: range_to_frame(&range)?,
                 protection: SheetProtectionState::Unknown,
+                cell_metadata,
+                merged_ranges,
             });
         }
         self.insert(Some(path.to_path_buf()), sheets).await
@@ -139,7 +233,10 @@ impl WorkbookManager {
         Ok(snapshot(&record))
     }
 
-    async fn handle(&self, workbook_id: &str) -> Result<Arc<RwLock<WorkbookRecord>>, String> {
+    pub(super) async fn handle(
+        &self,
+        workbook_id: &str,
+    ) -> Result<Arc<RwLock<WorkbookRecord>>, String> {
         self.sessions
             .read()
             .await
@@ -336,6 +433,8 @@ impl WorkbookManager {
             frame: DataFrame::empty(),
             visibility: SheetVisibility::Visible,
             protection: SheetProtectionState::Unprotected,
+            cell_metadata: Default::default(),
+            merged_ranges: Vec::new(),
         });
         Ok(json!({"workbook_id": workbook_id, "name": sheet_name, "position": record.sheets.len()}))
     }
@@ -411,6 +510,8 @@ impl WorkbookManager {
             frame: source.frame.clone(),
             visibility: source.visibility,
             protection: source.protection.clone(),
+            cell_metadata: source.cell_metadata.clone(),
+            merged_ranges: source.merged_ranges.clone(),
         };
         record.sheets.push(copied);
         Ok(
