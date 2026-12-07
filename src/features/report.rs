@@ -3222,6 +3222,14 @@ pub fn visual_fields(doc: &Value, page: Option<&str>, visual: &str) -> Result<Va
     let location = find_visual(doc, page, visual)?;
     let section = &sections(doc)?[location.page_index];
     let container = &section["visualContainers"][location.visual_index];
+    visual_fields_for_container(section, container, visual)
+}
+
+fn visual_fields_for_container(
+    section: &Value,
+    container: &Value,
+    visual: &str,
+) -> Result<Value, String> {
     let config = visual_config(container)?;
     let mut projections = projection_fields(&config);
     let query_value = match container.get("query") {
@@ -3436,7 +3444,7 @@ pub fn find_field_references(
             let Some(name) = visual_name(container) else {
                 continue;
             };
-            let fields = visual_fields(doc, Some(page_name(section)?), &name)?;
+            let fields = visual_fields_for_container(section, container, &name)?;
             for matched in fields["fields"].as_array().into_iter().flatten() {
                 if field_matches(matched, &key) {
                     references.push(json!({
@@ -4028,15 +4036,44 @@ pub fn get_page_dependencies(doc: &Value, page: &str) -> Result<Value, String> {
     let visuals = section
         .get("visualContainers")
         .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let mut interactions_by_visual = HashMap::<String, Vec<Value>>::new();
+    let interactions = get_visual_interactions(doc, page)?;
+    for interaction in interactions["interactions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let source = interaction.get("source").and_then(Value::as_str);
+        let target = interaction.get("target").and_then(Value::as_str);
+        if let Some(source) = source {
+            interactions_by_visual
+                .entry(source.to_string())
+                .or_default()
+                .push(interaction.clone());
+        }
+        if let Some(target) = target.filter(|target| Some(*target) != source) {
+            interactions_by_visual
+                .entry(target.to_string())
+                .or_default()
+                .push(interaction.clone());
+        }
+    }
     let mut fields = BTreeMap::<String, Value>::new();
     let mut visual_dependencies = Vec::new();
-    for container in &visuals {
+    for container in visuals {
         let Some(name) = visual_name(container) else {
             continue;
         };
-        let dependencies = get_visual_dependencies(doc, page_name(section)?, &name)?;
+        let field_details = visual_fields_for_container(section, container, &name)?;
+        let dependencies = json!({
+            "page": field_details["page"],
+            "visual": field_details["visual"],
+            "fields": field_details["fields"],
+            "filters": visual_filters(container)?,
+            "interactions": interactions_by_visual.get(&name).cloned().unwrap_or_default(),
+        });
         for field in dependencies["fields"].as_array().into_iter().flatten() {
             let key = field["name"].as_str().unwrap_or("").to_string();
             if !key.is_empty() {

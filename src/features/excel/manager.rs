@@ -388,13 +388,12 @@ impl WorkbookManager {
     }
 
     pub async fn info(&self, workbook_id: &str) -> Result<Value, String> {
-        let snapshot = self.get(workbook_id).await?;
-        let file_bytes = snapshot
-            .file_path
-            .as_deref()
-            .and_then(|path| std::fs::metadata(path).ok())
-            .map(|metadata| metadata.len());
-        let sheets = snapshot
+        let handle = self.handle(workbook_id).await?;
+        let record = handle.read().await;
+        let file_path = record.file_path.clone();
+        let record_id = record.workbook_id.clone();
+        let sheet_count = record.sheets.len();
+        let sheets = record
             .sheets
             .iter()
             .map(|sheet| {
@@ -410,20 +409,26 @@ impl WorkbookManager {
                 })
             })
             .collect::<Vec<_>>();
+        drop(record);
+        let file_bytes = file_path
+            .as_deref()
+            .and_then(|path| std::fs::metadata(path).ok())
+            .map(|metadata| metadata.len());
         Ok(json!({
-            "workbook_id": snapshot.workbook_id,
-            "file_path": snapshot.file_path,
+            "workbook_id": record_id,
+            "file_path": file_path,
             "file_bytes": file_bytes,
-            "sheet_count": snapshot.sheets.len(),
+            "sheet_count": sheet_count,
             "sheets": sheets,
         }))
     }
 
     pub async fn list_sheets(&self, workbook_id: &str) -> Result<Value, String> {
-        let snapshot = self.get(workbook_id).await?;
+        let handle = self.handle(workbook_id).await?;
+        let record = handle.read().await;
         Ok(json!({
             "workbook_id": workbook_id,
-            "sheets": snapshot.sheets.iter().enumerate().map(|(index, sheet)| json!({
+            "sheets": record.sheets.iter().enumerate().map(|(index, sheet)| json!({
                 "name": sheet.name,
                 "position": index + 1,
                 "rows": sheet.frame.height(),
@@ -441,10 +446,11 @@ impl WorkbookManager {
         workbook_id: &str,
         sheet_name: &str,
     ) -> Result<Value, String> {
-        let snapshot = self.get(workbook_id).await?;
-        let (position, sheet) = find_sheet(&snapshot.sheets, sheet_name)?;
+        let handle = self.handle(workbook_id).await?;
+        let record = handle.read().await;
+        let (position, sheet) = find_sheet(&record.sheets, sheet_name)?;
         Ok(json!({
-            "workbook_id": workbook_id,
+            "workbook_id": record.workbook_id,
             "name": sheet.name,
             "position": position + 1,
             "rows": sheet.frame.height(),

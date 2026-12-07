@@ -30,26 +30,35 @@ pub fn get_statistics(
     let mut statistics = Map::new();
     for column in selected.columns() {
         let values = numeric_values(column, frame.height())?;
-        let mut sorted = values.iter().map(|(_, value)| *value).collect::<Vec<_>>();
-        sorted.sort_by(f64::total_cmp);
-        let count = sorted.len();
-        let mean = (count > 0).then(|| sorted.iter().sum::<f64>() / count as f64);
+        let count = values.len();
+        let mean =
+            (count > 0).then(|| values.iter().map(|(_, value)| *value).sum::<f64>() / count as f64);
         let variance = mean.map(|mean| {
-            sorted
+            values
                 .iter()
-                .map(|value| (value - mean).powi(2))
+                .map(|(_, value)| (value - mean).powi(2))
                 .sum::<f64>()
                 / count as f64
         });
+        let min = values
+            .iter()
+            .map(|(_, value)| *value)
+            .min_by(f64::total_cmp);
+        let max = values
+            .iter()
+            .map(|(_, value)| *value)
+            .max_by(f64::total_cmp);
         let mut result = json!({
             "count": count,
             "null_count": column.null_count(),
             "mean": mean,
             "std_dev": variance.map(f64::sqrt),
-            "min": sorted.first(),
-            "max": sorted.last(),
+            "min": min,
+            "max": max,
         });
         if include_percentiles {
+            let mut sorted = values.iter().map(|(_, value)| *value).collect::<Vec<_>>();
+            sorted.sort_by(f64::total_cmp);
             result["percentiles"] = json!({
                 "25": percentile(&sorted, 0.25),
                 "50": percentile(&sorted, 0.50),
@@ -105,15 +114,18 @@ pub fn get_correlation_matrix(
     }
     let mut matrix = Map::new();
     let mut pairs = Vec::new();
-    for left in &numeric {
+    let values = numeric
+        .iter()
+        .map(|name| {
+            let column = frame.column(name).expect("selected numeric column exists");
+            column_values(column, frame.height())
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    for (left_index, left) in numeric.iter().enumerate() {
         let mut row = Map::new();
-        for right in &numeric {
-            let correlation = correlation(
-                frame.column(left).unwrap(),
-                frame.column(right).unwrap(),
-                method,
-                frame.height(),
-            )?;
+        for (right_index, right) in numeric.iter().enumerate() {
+            let correlation =
+                correlation_values(&values[left_index], &values[right_index], method)?;
             row.insert(right.clone(), row_value(correlation));
             if left < right
                 && correlation.is_some_and(|value| value.abs() >= min_correlation.unwrap_or(0.7))
@@ -227,19 +239,24 @@ pub fn detect_outliers(
     {
         analyzed.push(column.name().to_string());
         let values = numeric_values(column, frame.height())?;
-        let mut sorted = values.iter().map(|(_, value)| *value).collect::<Vec<_>>();
-        sorted.sort_by(f64::total_cmp);
-        let mean = if sorted.is_empty() {
+        let mean = if values.is_empty() {
             0.0
         } else {
-            sorted.iter().sum::<f64>() / sorted.len() as f64
+            values.iter().map(|(_, value)| *value).sum::<f64>() / values.len() as f64
         };
-        let stddev = if sorted.is_empty() {
+        let stddev = if values.is_empty() {
             0.0
         } else {
-            (sorted.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / sorted.len() as f64).sqrt()
+            (values
+                .iter()
+                .map(|(_, value)| (value - mean).powi(2))
+                .sum::<f64>()
+                / values.len() as f64)
+                .sqrt()
         };
-        let (lower, upper) = if method == "iqr" && sorted.len() >= 4 {
+        let (lower, upper) = if method == "iqr" && values.len() >= 4 {
+            let mut sorted = values.iter().map(|(_, value)| *value).collect::<Vec<_>>();
+            sorted.sort_by(f64::total_cmp);
             let q1 = percentile(&sorted, 0.25).unwrap();
             let q3 = percentile(&sorted, 0.75).unwrap();
             let spread = q3 - q1;
@@ -350,26 +367,28 @@ fn row_value(value: Option<f64>) -> Value {
     value.map(|value| json!(value)).unwrap_or(Value::Null)
 }
 
-fn correlation(
-    left: &polars::prelude::Column,
-    right: &polars::prelude::Column,
-    method: &str,
+fn column_values(
+    column: &polars::prelude::Column,
     rows: usize,
-) -> Result<Option<f64>, String> {
-    let pairs = (0..rows)
-        .filter_map(|row| {
-            let left = left
-                .get(row)
-                .ok()
-                .and_then(to_f64)
-                .filter(|v| v.is_finite());
-            let right = right
-                .get(row)
-                .ok()
-                .and_then(to_f64)
-                .filter(|v| v.is_finite());
-            left.zip(right)
+) -> Result<Vec<Option<f64>>, String> {
+    (0..rows)
+        .map(|row| match column.get(row) {
+            Ok(AnyValue::Null) => Ok(None),
+            Ok(value) => Ok(to_f64(value).filter(|value| value.is_finite())),
+            Err(error) => Err(format!("analytics_error: {error}")),
         })
+        .collect()
+}
+
+fn correlation_values(
+    left: &[Option<f64>],
+    right: &[Option<f64>],
+    method: &str,
+) -> Result<Option<f64>, String> {
+    let pairs = left
+        .iter()
+        .zip(right)
+        .filter_map(|(left, right)| left.zip(*right))
         .collect::<Vec<_>>();
     if pairs.len() < 2 {
         return Ok(None);
@@ -418,28 +437,93 @@ fn ranks(values: &[f64]) -> Vec<f64> {
 }
 
 fn kendall_tau_b(xs: &[f64], ys: &[f64]) -> Option<f64> {
-    let mut concordant = 0i64;
-    let mut discordant = 0i64;
-    let mut ties_x = 0usize;
-    let mut ties_y = 0usize;
-    for i in 0..xs.len() {
-        for j in i + 1..xs.len() {
-            let dx = xs[i].total_cmp(&xs[j]);
-            let dy = ys[i].total_cmp(&ys[j]);
-            match (dx, dy) {
-                (std::cmp::Ordering::Equal, std::cmp::Ordering::Equal) => {}
-                (std::cmp::Ordering::Equal, _) => ties_x += 1,
-                (_, std::cmp::Ordering::Equal) => ties_y += 1,
-                (std::cmp::Ordering::Less, std::cmp::Ordering::Less)
-                | (std::cmp::Ordering::Greater, std::cmp::Ordering::Greater) => concordant += 1,
-                _ => discordant += 1,
-            }
+    let mut pairs = xs
+        .iter()
+        .copied()
+        .zip(ys.iter().copied())
+        .collect::<Vec<_>>();
+    pairs.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
+    let n = pairs.len() as u128;
+    let all_pairs = n * n.saturating_sub(1) / 2;
+
+    let mut ties_x = 0u128;
+    let mut ties_both = 0u128;
+    let mut start = 0;
+    while start < pairs.len() {
+        let mut end = start + 1;
+        while end < pairs.len() && pairs[start].0.total_cmp(&pairs[end].0).is_eq() {
+            end += 1;
         }
+        ties_x += choose_two((end - start) as u128);
+        let mut tie_start = start;
+        while tie_start < end {
+            let mut tie_end = tie_start + 1;
+            while tie_end < end && pairs[tie_start].1.total_cmp(&pairs[tie_end].1).is_eq() {
+                tie_end += 1;
+            }
+            ties_both += choose_two((tie_end - tie_start) as u128);
+            tie_start = tie_end;
+        }
+        start = end;
     }
-    let denominator = (((concordant + discordant + ties_x as i64) as f64)
-        * ((concordant + discordant + ties_y as i64) as f64))
-        .sqrt();
-    (denominator > 0.0).then_some((concordant - discordant) as f64 / denominator)
+
+    let mut sorted_y = ys.to_vec();
+    sorted_y.sort_by(f64::total_cmp);
+    let mut ties_y = 0u128;
+    let mut y_start = 0;
+    while y_start < sorted_y.len() {
+        let mut y_end = y_start + 1;
+        while y_end < sorted_y.len() && sorted_y[y_start].total_cmp(&sorted_y[y_end]).is_eq() {
+            y_end += 1;
+        }
+        ties_y += choose_two((y_end - y_start) as u128);
+        y_start = y_end;
+    }
+    sorted_y.dedup_by(|a, b| a.total_cmp(b).is_eq());
+
+    let mut fenwick = vec![0usize; sorted_y.len() + 1];
+    let mut inserted = 0usize;
+    let mut discordant = 0u128;
+    start = 0;
+    while start < pairs.len() {
+        let mut end = start + 1;
+        while end < pairs.len() && pairs[start].0.total_cmp(&pairs[end].0).is_eq() {
+            end += 1;
+        }
+        for (_, y) in &pairs[start..end] {
+            let rank = sorted_y
+                .binary_search_by(|candidate| candidate.total_cmp(y))
+                .expect("y value was included in coordinate compression");
+            let mut index = rank + 1;
+            let mut less_or_equal = 0usize;
+            while index > 0 {
+                less_or_equal += fenwick[index];
+                index &= index - 1;
+            }
+            discordant += (inserted - less_or_equal) as u128;
+        }
+        for (_, y) in &pairs[start..end] {
+            let rank = sorted_y
+                .binary_search_by(|candidate| candidate.total_cmp(y))
+                .expect("y value was included in coordinate compression");
+            let mut index = rank + 1;
+            while index < fenwick.len() {
+                fenwick[index] += 1;
+                index += index & index.wrapping_neg();
+            }
+            inserted += 1;
+        }
+        start = end;
+    }
+
+    let comparable_pairs = all_pairs - ties_x - ties_y + ties_both;
+    let numerator = comparable_pairs as f64 - 2.0 * discordant as f64;
+    let denominator = ((all_pairs - ties_x) as f64 * (all_pairs - ties_y) as f64).sqrt();
+    (denominator > 0.0).then_some((numerator / denominator).clamp(-1.0, 1.0))
+}
+
+fn choose_two(value: u128) -> u128 {
+    value * value.saturating_sub(1) / 2
 }
 
 fn frequencies_unique_count(frame: &DataFrame, column: &str) -> Result<usize, String> {

@@ -83,29 +83,26 @@ pub fn search_files(
         .case_insensitive(!case_sensitive)
         .build()
         .map_err(|e| format!("invalid_regex: {e}"))?;
-    let mut files = Vec::new();
-    collect_files(path, recursive, &mut files).map_err(|e| format!("io_error: {e}"))?;
-    files.sort();
     let max_results = max_results.min(1000);
     let mut matches = Vec::new();
     let mut skipped_files = 0;
     let mut truncated = false;
-    'files: for source in files {
+    visit_files(path, recursive, &mut |source| {
         let metadata = std::fs::metadata(&source).map_err(|e| format!("io_error: {e}"))?;
         if metadata.len() > max_file_bytes {
             skipped_files += 1;
-            continue;
+            return Ok(false);
         }
         let bytes = std::fs::read(&source).map_err(|e| format!("io_error: {e}"))?;
         let Ok(content) = String::from_utf8(bytes) else {
             skipped_files += 1;
-            continue;
+            return Ok(false);
         };
         for (line_no, line) in content.lines().enumerate() {
             if regex.is_match(line) {
                 if matches.len() == max_results {
                     truncated = true;
-                    break 'files;
+                    return Ok(true);
                 }
                 let mut chars = line.chars();
                 let text: String = chars.by_ref().take(1000).collect();
@@ -117,12 +114,48 @@ pub fn search_files(
                 });
             }
         }
-    }
+        Ok(false)
+    })?;
     Ok(SearchFilesResult {
         matches,
         truncated,
         skipped_files,
     })
+}
+
+fn visit_files(
+    path: &Path,
+    recursive: bool,
+    visit: &mut impl FnMut(std::path::PathBuf) -> Result<bool, String>,
+) -> Result<bool, String> {
+    if path.is_file() {
+        return visit(path.to_path_buf());
+    }
+    if !path.is_dir() {
+        return Err("io_error: path not found".into());
+    }
+    let mut entries = std::fs::read_dir(path)
+        .map_err(|error| format!("io_error: {error}"))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| format!("io_error: {error}"))?;
+    entries.sort_by_key(|entry| entry.path());
+    for entry in entries {
+        let kind = entry
+            .file_type()
+            .map_err(|error| format!("io_error: {error}"))?;
+        let child = entry.path();
+        let stop = if kind.is_file() {
+            visit(child)?
+        } else if kind.is_dir() && recursive {
+            visit_files(&child, true, visit)?
+        } else {
+            false
+        };
+        if stop {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn collect_files(

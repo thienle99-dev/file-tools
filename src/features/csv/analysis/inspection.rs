@@ -133,18 +133,22 @@ pub fn profile_data(frame: &DataFrame, max_rows: usize) -> Result<Value, String>
     let mut null_cells = 0usize;
 
     for row_index in 0..sample_rows {
-        let mut row = Map::new();
+        let mut hasher = blake3::Hasher::new();
         let mut has_null = false;
         for column in frame.columns() {
             let value = any_to_json(column.get(row_index).unwrap_or(AnyValue::Null));
             has_null |= value.is_null();
-            row.insert(column.name().to_string(), value);
+            let name = column.name().as_bytes();
+            let encoded = serde_json::to_vec(&value).unwrap_or_default();
+            hasher.update(&(name.len() as u64).to_le_bytes());
+            hasher.update(name);
+            hasher.update(&(encoded.len() as u64).to_le_bytes());
+            hasher.update(&encoded);
         }
         if has_null {
             rows_with_nulls += 1;
         }
-        let encoded = serde_json::to_vec(&row).unwrap_or_default();
-        if !seen_rows.insert(*blake3::hash(&encoded).as_bytes()) {
+        if !seen_rows.insert(*hasher.finalize().as_bytes()) {
             duplicate_rows += 1;
         }
     }
