@@ -4,6 +4,20 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 
 ## Unreleased
 
+### 2026-12-07 — Phase 3: schema, quality, anomaly validation và tool parity
+
+#### Added
+
+- Thêm MCP tools `validate_schema`, `check_data_quality`, `find_anomalies` với kiểm tra schema/rule, kiểu cột, cột thiếu, regex, sensitivity/method; anomaly giữ row address 0-based và score tính trước khi giới hạn sample.
+- Thêm analytics MCP tools `get_statistics`, `get_column_statistics`, `get_correlation_matrix` (Pearson/Spearman/Kendall tau-b), `get_value_counts` (null bucket tách biệt) và `detect_outliers` (IQR/z-score).
+- Đăng ký startup lấy tên callable từ tool router; `get_server_info.capabilities` cùng nguồn và integration test so sánh với `tools/list`, duplicate-check và MCP input schema.
+- Cập nhật compatibility matrix cho validation/analytics. Xác nhận resource/prompt trong Python chỉ là placeholder không đăng ký nên loại khỏi public contract. `profile_data` và nghiệm thu toàn bộ tool schema vẫn còn trong checklist Phase 3.
+
+#### Trạng thái kiểm tra
+
+- `cargo check --locked --all-targets` và `cargo fmt --all -- --check`: đạt.
+- `cargo test --locked --lib analytics`: 4/4; MCP analytics integration: 1/1; registry/`tools/list` integration: 1/1 đạt. Toàn bộ suite chưa chạy lại sau analytics.
+
 ### 2026-12-07 — Workbook sessions và concurrency Phase 2
 
 #### Added

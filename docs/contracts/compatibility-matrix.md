@@ -95,6 +95,10 @@ Khi export trùng đường dẫn file nguồn của session, chỉ `csv` đư�
 `rules` mặc định khi `None`: `completeness`, `duplicates`, `data_types`, `outliers`, `consistency`.
 `methods` mặc định khi `None`: `statistical`, `pattern`, `missing`.
 
+Rust validation hiện trả lỗi có `code` cho rule không hỗ trợ, cột thiếu, schema/rule sai kiểu, regex không hợp lệ và sensitivity/method không hợp lệ. `pattern`, `min_length` và `max_length` chỉ áp dụng cho cột string; `min`/`max` chỉ áp dụng cho cột số. `find_anomalies` trả vị trí dòng 0-based theo bảng hiện tại, đếm đầy đủ trước khi cắt danh sách mẫu tối đa 1000 dòng; với `statistical`, ngưỡng z-score là `5 - 3 × sensitivity`. Bảng không có ô trả quality score hữu hạn 0 và `quality_level="No data"`.
+
+**Parity status:** Rust `get_server_info.capabilities` là danh sách tên tool callable lấy từ tool router và được test khớp `tools/list`. Resource/prompt placeholders được loại khỏi public contract theo source inventory. Năm analytics tools trong matrix đã được port; `profile_data` và đối chiếu đầy đủ schema của toàn bộ tools vẫn đang được nghiệm thu trong Phase 3.
+
 ## 7. Nhóm autosave (4 tool)
 
 | Tool | Input (mặc định) | Output | Session | History | File | Class đích |
@@ -118,17 +122,19 @@ Khi export trùng đường dẫn file nguồn của session, chỉ `csv` đư�
 | `clear_history` | `session_id`* | OperationResult | none | xoá toàn bộ history + redo | xoá file history/snapshot | F |
 | `export_history` | `session_id`*, `file_path`*, `format="json"` | OperationResult; `data={file_path, format}` | none | none | ghi file JSON hoặc CSV | F |
 
-## 9. Resources và prompts
+## 9. Resources và prompts trong source Python (không thuộc public contract)
+
+Source inventory xác nhận các resource/prompt implementation trong Python chỉ là placeholder, không được dùng hoặc đăng ký. Vì vậy Rust không công bố chúng; bảng dưới đây chỉ giữ dấu vết inventory, không phải API phải port.
 
 | Loại | Định danh | Input | Output | Class đích |
 | --- | --- | --- | --- | --- |
-| Resource | `sessions://active` | — | `list[SessionInfo]` | A |
-| Resource template | `csv://{session_id}/data` | `session_id` | `{session_id, data, shape}`; `data = df.to_dict("records")` | A |
-| Resource template | `csv://{session_id}/schema` | `session_id` | `{session_id, columns, dtypes, shape}` | A |
-| Prompt | `analyze_csv_prompt` | `session_id`*, `analysis_type="summary"` | chuỗi văn bản | A |
-| Prompt | `data_cleaning_prompt` | `session_id`* | chuỗi văn bản | A |
+| Inventory candidate | `sessions://active` | — | `list[SessionInfo]` | Không đăng ký |
+| Inventory candidate | `csv://{session_id}/data` | `session_id` | `{session_id, data, shape}`; `data = df.to_dict("records")` | Không đăng ký |
+| Inventory candidate | `csv://{session_id}/schema` | `session_id` | `{session_id, columns, dtypes, shape}` | Không đăng ký |
+| Inventory candidate | `analyze_csv_prompt` | `session_id`*, `analysis_type="summary"` | chuỗi văn bản | Không đăng ký |
+| Inventory candidate | `data_cleaning_prompt` | `session_id`* | chuỗi văn bản | Không đăng ký |
 
-Resource/prompt placeholder trong `resources/csv_resources.py` và `prompts/data_prompts.py` không được dùng; không port.
+Không port các placeholder này. MCP capabilities của Rust chỉ bật tools; integration test xác nhận server không quảng bá resources/prompts.
 
 ## 10. Bảng phân loại đích
 

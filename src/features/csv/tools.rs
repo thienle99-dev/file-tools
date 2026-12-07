@@ -53,6 +53,7 @@ pub struct ServerInfoResult {
     pub max_file_size_mb: u64,
     pub session_timeout_minutes: u64,
     pub max_sessions: usize,
+    pub capabilities: Vec<String>,
     pub supported_formats: Vec<String>,
 }
 
@@ -73,6 +74,18 @@ fn err(e: ServiceError) -> serde_json::Value {
         error: e.to_string(),
         code: e.code().to_string(),
     })
+}
+
+fn validation_error(error: String) -> serde_json::Value {
+    let code = error_code_from_message(&error).to_string();
+    serde_json::json!({"success": false, "error": error, "code": code})
+}
+
+fn error_code_from_message(error: &str) -> &str {
+    error
+        .split_once(':')
+        .map(|(code, _)| code)
+        .unwrap_or("validation_error")
 }
 
 /// Reads CSV from a path into a DataFrame.
@@ -148,6 +161,15 @@ async fn fetch_url_text(url: &str, max_bytes: u64) -> Result<String, ServiceErro
 
 #[tool_router]
 impl CsvServer {
+    /// Names exposed by the tool router, shared with startup registration and metadata.
+    pub fn registered_tool_names() -> Vec<String> {
+        Self::tool_router()
+            .list_all()
+            .into_iter()
+            .map(|tool| tool.name.to_string())
+            .collect()
+    }
+
     /// Creates a server with the effective config and a shared coordinator.
     pub fn new(config: &Config, coordinator: Arc<WriteCoordinator>) -> Self {
         let sessions = Arc::new(SessionManager::new(
@@ -221,6 +243,7 @@ impl CsvServer {
     /// Server capability information.
     #[tool(description = "Get information about the CSV Editor capabilities.")]
     fn get_server_info(&self, Parameters(_): Parameters<EmptyParams>) -> Json<ServerInfoResult> {
+        let capabilities = Self::registered_tool_names();
         Json(ServerInfoResult {
             name: self.info.name.to_string(),
             version: self.info.version.to_string(),
@@ -229,6 +252,7 @@ impl CsvServer {
             max_file_size_mb: self.info.max_file_size_mb,
             session_timeout_minutes: self.info.session_timeout_minutes,
             max_sessions: self.info.max_sessions,
+            capabilities,
             supported_formats: ["csv", "tsv", "json", "excel", "parquet", "html", "markdown"]
                 .iter()
                 .map(|s| s.to_string())
@@ -1616,6 +1640,114 @@ impl CsvServer {
         }
     }
 
+    #[tool(description = "Compute descriptive statistics for numeric columns.")]
+    async fn get_statistics(
+        &self,
+        Parameters(p): Parameters<GetStatisticsParams>,
+    ) -> Json<serde_json::Value> {
+        let frame = match self.service.frame(&p.session_id).await {
+            Ok(frame) => frame,
+            Err(error) => return Json(err(error)),
+        };
+        match crate::features::csv::analytics::get_statistics(
+            &frame,
+            p.columns.as_deref(),
+            p.include_percentiles,
+        ) {
+            Ok(result) => Json(
+                serde_json::json!({"success": true, "session_id": p.session_id, "statistics": result["statistics"], "columns_analyzed": result["columns_analyzed"], "total_rows": result["total_rows"]}),
+            ),
+            Err(error) => Json(validation_error(error)),
+        }
+    }
+
+    #[tool(description = "Compute descriptive statistics for one column.")]
+    async fn get_column_statistics(
+        &self,
+        Parameters(p): Parameters<GetColumnStatisticsParams>,
+    ) -> Json<serde_json::Value> {
+        let frame = match self.service.frame(&p.session_id).await {
+            Ok(frame) => frame,
+            Err(error) => return Json(err(error)),
+        };
+        match crate::features::csv::analytics::get_column_statistics(&frame, &p.column) {
+            Ok(result) => Json(
+                serde_json::json!({"success": true, "session_id": p.session_id, "statistics": result["statistics"]}),
+            ),
+            Err(error) => Json(validation_error(error)),
+        }
+    }
+
+    #[tool(
+        description = "Compute Pearson, Spearman, or Kendall tau-b correlations for numeric columns."
+    )]
+    async fn get_correlation_matrix(
+        &self,
+        Parameters(p): Parameters<GetCorrelationMatrixParams>,
+    ) -> Json<serde_json::Value> {
+        let frame = match self.service.frame(&p.session_id).await {
+            Ok(frame) => frame,
+            Err(error) => return Json(err(error)),
+        };
+        match crate::features::csv::analytics::get_correlation_matrix(
+            &frame,
+            &p.method,
+            p.columns.as_deref(),
+            p.min_correlation,
+        ) {
+            Ok(result) => Json(
+                serde_json::json!({"success": true, "session_id": p.session_id, "method": result["method"], "correlation_matrix": result["correlation_matrix"], "high_correlations": result["high_correlations"], "columns_analyzed": result["columns_analyzed"]}),
+            ),
+            Err(error) => Json(validation_error(error)),
+        }
+    }
+
+    #[tool(description = "Count typed values and a distinct null bucket for one column.")]
+    async fn get_value_counts(
+        &self,
+        Parameters(p): Parameters<GetValueCountsParams>,
+    ) -> Json<serde_json::Value> {
+        let frame = match self.service.frame(&p.session_id).await {
+            Ok(frame) => frame,
+            Err(error) => return Json(err(error)),
+        };
+        match crate::features::csv::analytics::get_value_counts(
+            &frame,
+            &p.column,
+            p.normalize,
+            p.sort,
+            p.ascending,
+            p.top_n,
+        ) {
+            Ok(result) => Json(
+                serde_json::json!({"success": true, "session_id": p.session_id, "column": result["column"], "value_counts": result["value_counts"], "unique_values": result["unique_values"], "null_count": result["null_count"], "total_count": result["total_count"], "normalized": result["normalized"]}),
+            ),
+            Err(error) => Json(validation_error(error)),
+        }
+    }
+
+    #[tool(description = "Find numeric outliers using the IQR or z-score method.")]
+    async fn detect_outliers(
+        &self,
+        Parameters(p): Parameters<DetectOutliersParams>,
+    ) -> Json<serde_json::Value> {
+        let frame = match self.service.frame(&p.session_id).await {
+            Ok(frame) => frame,
+            Err(error) => return Json(err(error)),
+        };
+        match crate::features::csv::analytics::detect_outliers(
+            &frame,
+            p.columns.as_deref(),
+            &p.method,
+            p.threshold,
+        ) {
+            Ok(result) => Json(
+                serde_json::json!({"success": true, "session_id": p.session_id, "method": result["method"], "threshold": result["threshold"], "outliers": result["outliers"], "total_outliers": result["total_outliers"], "columns_analyzed": result["columns_analyzed"]}),
+            ),
+            Err(error) => Json(validation_error(error)),
+        }
+    }
+
     #[tool(
         description = "Profile nulls, duplicate rows, distinct counts, and common values on a bounded sample."
     )]
@@ -1639,6 +1771,64 @@ impl CsvServer {
                 "error": error,
                 "code": error.split(':').next().unwrap_or("inspection_error"),
             })),
+        }
+    }
+
+    #[tool(description = "Validate a session against per-column schema rules.")]
+    async fn validate_schema(
+        &self,
+        Parameters(p): Parameters<ValidateSchemaParams>,
+    ) -> Json<serde_json::Value> {
+        let frame = match self.service.frame(&p.session_id).await {
+            Ok(frame) => frame,
+            Err(error) => return Json(err(error)),
+        };
+        match crate::features::csv::validation::validate_schema(&frame, &p.schema) {
+            Ok(result) => Json(
+                serde_json::json!({"success": true, "session_id": p.session_id, "is_valid": result["is_valid"], "summary": result["summary"], "validation_errors": result["validation_errors"]}),
+            ),
+            Err(error) => Json(validation_error(error)),
+        }
+    }
+
+    #[tool(description = "Check data quality using the selected validation rules.")]
+    async fn check_data_quality(
+        &self,
+        Parameters(p): Parameters<CheckDataQualityParams>,
+    ) -> Json<serde_json::Value> {
+        let frame = match self.service.frame(&p.session_id).await {
+            Ok(frame) => frame,
+            Err(error) => return Json(err(error)),
+        };
+        match crate::features::csv::validation::check_data_quality(&frame, p.rules.as_deref()) {
+            Ok(result) => Json(
+                serde_json::json!({"success": true, "session_id": p.session_id, "quality_results": result["quality_results"]}),
+            ),
+            Err(error) => Json(validation_error(error)),
+        }
+    }
+
+    #[tool(
+        description = "Find missing, statistical, and unusual-pattern anomalies in selected columns."
+    )]
+    async fn find_anomalies(
+        &self,
+        Parameters(p): Parameters<FindAnomaliesParams>,
+    ) -> Json<serde_json::Value> {
+        let frame = match self.service.frame(&p.session_id).await {
+            Ok(frame) => frame,
+            Err(error) => return Json(err(error)),
+        };
+        match crate::features::csv::validation::find_anomalies(
+            &frame,
+            p.columns.as_deref(),
+            p.sensitivity.unwrap_or(0.95),
+            p.methods.as_deref(),
+        ) {
+            Ok(result) => Json(
+                serde_json::json!({"success": true, "session_id": p.session_id, "anomalies": result["anomalies"], "columns_analyzed": result["columns_analyzed"], "methods_used": result["methods_used"], "sensitivity": result["sensitivity"]}),
+            ),
+            Err(error) => Json(validation_error(error)),
         }
     }
 
@@ -2573,7 +2763,15 @@ mod tests {
             "get_schema",
             "describe_data",
             "get_unique_values",
+            "get_statistics",
+            "get_column_statistics",
+            "get_correlation_matrix",
+            "get_value_counts",
+            "detect_outliers",
             "profile_data",
+            "validate_schema",
+            "check_data_quality",
+            "find_anomalies",
             "read_text_file",
             "write_text_file",
             "append_text_file",

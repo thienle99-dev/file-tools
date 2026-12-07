@@ -1,6 +1,6 @@
 # Phase 3 — Analytics, validation và MCP parity
 
-Trạng thái: chưa bắt đầu.  
+Trạng thái: đang thực hiện.
 Tham chiếu: [Plan tổng thể](../csv-rust-migration-plan.md) · [Cấu trúc project](../project-structure.md).
 
 ## Điều kiện bắt đầu
@@ -11,8 +11,15 @@ Phase 2 đã có engine, history và lưu file ổn định; compatibility matri
 
 - [ ] Hoàn thiện group aggregate ngoài tập đã có ở giai đoạn 1; port statistics, correlation, value counts, outliers và profiling. Đối chiếu Pearson, Spearman và Kendall tau-b với pandas/SciPy theo [technical stack](../technical-stack.md#correlation).
 - [ ] Port schema validation, quality checks và anomalies. Kiểm tra rule tương thích kiểu cột, cột được chỉ định, danh sách method và khoảng sensitivity trước khi xử lý.
-- [ ] Đối chiếu toàn bộ public tools/resources/prompts và JSON schema; đăng ký qua feature CSV rồi tổng hợp ở server, giữ tên/schema CSV cũ. Test hai đăng ký trùng tên làm khởi động thất bại trước khi router thay thế route. Đối chiếu các capability là tên tool với `tools/list` cho từng cấu hình MCP hỗ trợ, gồm hai tên analytics có tiền tố `get_`. Kiểm tra info/health báo đúng giá trị mặc định và giá trị tùy chỉnh đã dùng để thực thi quota, TTL và giới hạn input.
+- [ ] Đối chiếu toàn bộ public tools và JSON schema; đăng ký qua feature rồi tổng hợp ở server, giữ tên/schema CSV cũ. Resource/prompt Python chỉ là placeholder không dùng và được loại khỏi public contract. Test hai đăng ký trùng tên làm khởi động thất bại trước khi router thay thế route. Đối chiếu capability với `tools/list` cho từng cấu hình MCP hỗ trợ. Kiểm tra info/health báo đúng giá trị mặc định và giá trị tùy chỉnh đã dùng để thực thi quota, TTL và giới hạn input.
 - [ ] Hoàn thiện Streamable HTTP cho người dùng cục bộ tin cậy. Chỉ bind loopback, kiểm tra Origin nếu có, từ chối bind ngoài loopback. Hoàn thiện lifecycle, hủy yêu cầu và error mapping.
+
+### Tiến độ đang thực hiện
+
+- [x] Port ba tool validation qua MCP: `validate_schema`, `check_data_quality`, `find_anomalies`. Schema kiểm tra tên cột, kiểu dữ liệu, nullability, numeric bounds, regex, allowed values, uniqueness và độ dài; rule regex/độ dài trên cột không phải string trả lỗi tương thích kiểu. Quality từ chối rule lạ và tạo score hữu hạn cho bảng rỗng. Anomaly kiểm tra method và sensitivity `[0,1]`, giữ row index gốc khi bỏ null, giới hạn mẫu output riêng với phép tính anomaly score.
+- [x] Registry khởi động và `get_server_info.capabilities` lấy tên từ cùng tool router. Integration test đối chiếu registry duplicate-check, metadata capability và `tools/list`; kiểm tra input schema MCP của tool anomaly. Resource/prompt placeholders trong source Python được xác nhận không đăng ký/không sử dụng và loại khỏi public contract; MCP integration xác nhận server chỉ quảng bá tools.
+- [x] Port `get_statistics`, `get_column_statistics`, `get_correlation_matrix` (Pearson/Spearman/Kendall tau-b), `get_value_counts` (bucket null tách biệt, stable first-seen khi không sort) và `detect_outliers` (IQR/z-score). Có unit và MCP integration coverage.
+- [ ] Hoàn thiện `profile_data` theo matrix và đối chiếu schema/output cho toàn bộ tools; ghi rõ khác biệt có chủ đích.
 
 ## Đầu ra
 

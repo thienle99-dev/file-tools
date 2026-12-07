@@ -296,6 +296,96 @@ pub struct ProfileDataParams {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct ValidateSchemaParams {
+    pub session_id: String,
+    /// Mapping from column name to validation rules.
+    pub schema: serde_json::Value,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CheckDataQualityParams {
+    pub session_id: String,
+    /// Optional subset of completeness, duplicates, uniqueness, data_types, outliers, consistency.
+    #[serde(default)]
+    pub rules: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct FindAnomaliesParams {
+    pub session_id: String,
+    #[serde(default)]
+    pub columns: Option<Vec<String>>,
+    /// Finite sensitivity in [0, 1]. Defaults to 0.95.
+    #[serde(default)]
+    pub sensitivity: Option<f64>,
+    /// Optional subset of statistical, pattern, and missing.
+    #[serde(default)]
+    pub methods: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct GetStatisticsParams {
+    pub session_id: String,
+    #[serde(default)]
+    pub columns: Option<Vec<String>>,
+    #[serde(default = "default_true")]
+    pub include_percentiles: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct GetColumnStatisticsParams {
+    pub session_id: String,
+    pub column: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct GetCorrelationMatrixParams {
+    pub session_id: String,
+    #[serde(default = "default_pearson")]
+    pub method: String,
+    #[serde(default)]
+    pub columns: Option<Vec<String>>,
+    #[serde(default)]
+    pub min_correlation: Option<f64>,
+}
+
+fn default_pearson() -> String {
+    "pearson".into()
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct GetValueCountsParams {
+    pub session_id: String,
+    pub column: String,
+    #[serde(default)]
+    pub normalize: bool,
+    #[serde(default = "default_true")]
+    pub sort: bool,
+    #[serde(default)]
+    pub ascending: bool,
+    #[serde(default)]
+    pub top_n: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct DetectOutliersParams {
+    pub session_id: String,
+    #[serde(default)]
+    pub columns: Option<Vec<String>>,
+    #[serde(default = "default_iqr")]
+    pub method: String,
+    #[serde(default = "default_outlier_threshold")]
+    pub threshold: f64,
+}
+
+fn default_iqr() -> String {
+    "iqr".into()
+}
+fn default_outlier_threshold() -> f64 {
+    1.5
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct LoadExcelParams {
     pub file_path: String,
 }

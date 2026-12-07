@@ -1349,3 +1349,240 @@ fn workbook_sessions_work_over_mcp() {
         assert_eq!(closed["closed"], true, "close workbook={closed}");
     }
 }
+
+#[test]
+fn schema_quality_and_anomaly_validation_work_over_mcp() {
+    let mut s = Server::start();
+    let loaded = s.call(
+        "load_csv_from_content",
+        json!({"content": "number,label\n1,ok\n2,good\n3,ok\n100,very-long-value-that-is-not-like-the-other-labels\n"}),
+    );
+    let sid = loaded["session_id"].as_str().unwrap();
+
+    let schema = s.call(
+        "validate_schema",
+        json!({"session_id": sid, "schema": {
+            "number": {"type": "int", "min": 0},
+            "label": {"pattern": "^[a-z]+$"},
+            "absent": {"type": "string"}
+        }}),
+    );
+    assert_eq!(schema["success"], true, "schema response={schema}");
+    assert_eq!(schema["is_valid"], false);
+    let schema_errors = schema["validation_errors"].as_array().unwrap();
+    assert!(schema_errors
+        .iter()
+        .any(|e| e["column"] == "label" && e["rule"] == "pattern"));
+    assert!(schema_errors
+        .iter()
+        .any(|e| e["column"] == "absent" && e["rule"] == "column"));
+
+    let quality = s.call(
+        "check_data_quality",
+        json!({"session_id": sid, "rules": ["completeness"]}),
+    );
+    assert_eq!(quality["success"], true, "quality={quality}");
+    assert_eq!(quality["quality_results"]["overall_score"], 100.0);
+    let bad_rule = s.call(
+        "check_data_quality",
+        json!({"session_id": sid, "rules": ["typo"]}),
+    );
+    assert_eq!(bad_rule["success"], false);
+    assert_eq!(bad_rule["code"], "unsupported_quality_rule");
+
+    let invalid_sensitivity = s.call(
+        "find_anomalies",
+        json!({"session_id": sid, "sensitivity": 1.1}),
+    );
+    assert_eq!(invalid_sensitivity["success"], false);
+    assert_eq!(invalid_sensitivity["code"], "invalid_sensitivity");
+    let bad_method = s.call(
+        "find_anomalies",
+        json!({"session_id": sid, "methods": ["typo"]}),
+    );
+    assert_eq!(bad_method["success"], false);
+    assert_eq!(bad_method["code"], "unsupported_anomaly_method");
+    let anomalies = s.call(
+        "find_anomalies",
+        json!({"session_id": sid, "methods": ["statistical", "pattern"]}),
+    );
+    assert_eq!(anomalies["success"], true, "anomalies={anomalies}");
+    assert_eq!(anomalies["sensitivity"], 0.95);
+    assert!(anomalies["anomalies"]["summary"]["anomaly_score"]
+        .as_f64()
+        .unwrap()
+        .is_finite());
+}
+
+#[test]
+fn analytics_tools_work_over_mcp() {
+    let mut s = Server::start();
+    let loaded = s.call(
+        "load_csv_from_content",
+        json!({"content": "x,y,tag\n1,2,NaN\n2,4,x\n3,6,x\n4,8,\n100,200,y\n"}),
+    );
+    let sid = loaded["session_id"].as_str().unwrap();
+
+    let stats = s.call("get_statistics", json!({"session_id": sid}));
+    assert_eq!(stats["success"], true, "stats={stats}");
+    assert_eq!(stats["statistics"]["x"]["count"], 5);
+    assert_eq!(stats["statistics"]["x"]["percentiles"]["50"], 3.0);
+    assert!(!stats["columns_analyzed"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("tag")));
+
+    let column_stats = s.call(
+        "get_column_statistics",
+        json!({"session_id": sid, "column": "y"}),
+    );
+    assert_eq!(column_stats["success"], true, "column stats={column_stats}");
+    assert_eq!(column_stats["statistics"]["mean"], 44.0);
+
+    let correlation = s.call(
+        "get_correlation_matrix",
+        json!({"session_id": sid, "method": "spearman", "min_correlation": 0.9}),
+    );
+    assert_eq!(correlation["success"], true, "correlation={correlation}");
+    assert_eq!(correlation["correlation_matrix"]["x"]["y"], 1.0);
+    let invalid_method = s.call(
+        "get_correlation_matrix",
+        json!({"session_id": sid, "method": "kendall-tau"}),
+    );
+    assert_eq!(invalid_method["code"], "unsupported_correlation_method");
+
+    let counts = s.call(
+        "get_value_counts",
+        json!({"session_id": sid, "column": "tag", "normalize": true}),
+    );
+    assert_eq!(counts["success"], true, "counts={counts}");
+    assert_eq!(counts["null_count"], 1);
+    assert!(counts["value_counts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry["value"] == "NaN" && entry["is_null"] == false));
+    assert!(counts["value_counts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry["value"].is_null() && entry["is_null"] == true));
+
+    let outliers = s.call(
+        "detect_outliers",
+        json!({"session_id": sid, "method": "iqr", "threshold": 1.5}),
+    );
+    assert_eq!(outliers["success"], true, "outliers={outliers}");
+    assert!(outliers["total_outliers"].as_u64().unwrap() > 0);
+    let invalid_threshold = s.call(
+        "detect_outliers",
+        json!({"session_id": sid, "threshold": 0}),
+    );
+    assert_eq!(invalid_threshold["code"], "invalid_threshold");
+}
+
+#[test]
+fn worksheet_management_tools_work_over_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Server::start();
+    let created = s.call("create_excel", json!({"sheet_names": ["Data", "Notes"]}));
+    assert_eq!(created["success"], true, "create={created}");
+    let workbook_id = created["workbook"]["workbook_id"].as_str().unwrap();
+
+    let listed = s.call("list_sheets", json!({"workbook_id": workbook_id}));
+    assert_eq!(listed["success"], true, "list={listed}");
+    assert_eq!(listed["result"]["sheets"][0]["position"], 1);
+    let info = s.call(
+        "get_sheet_info",
+        json!({"workbook_id": workbook_id, "sheet_name": "Data"}),
+    );
+    assert_eq!(info["sheet"]["used_range"], serde_json::Value::Null);
+
+    assert_eq!(
+        s.call(
+            "create_sheet",
+            json!({"workbook_id": workbook_id, "sheet_name": "Audit"}),
+        )["success"],
+        true
+    );
+    assert_eq!(
+        s.call(
+            "rename_sheet",
+            json!({"workbook_id": workbook_id, "old_name": "Audit", "new_name": "Log"}),
+        )["success"],
+        true
+    );
+    assert_eq!(
+        s.call(
+            "copy_sheet",
+            json!({"workbook_id": workbook_id, "source_name": "Data", "new_name": "Data Copy"}),
+        )["success"],
+        true
+    );
+    assert_eq!(
+        s.call(
+            "move_sheet",
+            json!({"workbook_id": workbook_id, "sheet_name": "Data Copy", "position": 1}),
+        )["success"],
+        true
+    );
+    assert_eq!(
+        s.call(
+            "set_sheet_visibility",
+            json!({"workbook_id": workbook_id, "sheet_name": "Notes", "visibility": "very_hidden"}),
+        )["success"],
+        true
+    );
+    assert_eq!(
+        s.call(
+            "protect_sheet",
+            json!({"workbook_id": workbook_id, "sheet_name": "Data Copy", "password": "secret"}),
+        )["success"],
+        true
+    );
+    let rejected = s.call(
+        "unprotect_sheet",
+        json!({"workbook_id": workbook_id, "sheet_name": "Data Copy", "password": "wrong"}),
+    );
+    assert_eq!(rejected["success"], false, "wrong password={rejected}");
+    assert_eq!(
+        s.call(
+            "unprotect_sheet",
+            json!({"workbook_id": workbook_id, "sheet_name": "Data Copy", "password": "secret"}),
+        )["success"],
+        true
+    );
+    assert_eq!(
+        s.call(
+            "delete_sheet",
+            json!({"workbook_id": workbook_id, "sheet_name": "Log"}),
+        )["success"],
+        true
+    );
+
+    let path = dir.path().join("managed.xlsx");
+    assert_eq!(
+        s.call(
+            "save_excel",
+            json!({"workbook_id": workbook_id, "file_path": path.to_string_lossy()}),
+        )["success"],
+        true
+    );
+    assert_eq!(
+        s.call("close_excel", json!({"workbook_id": workbook_id}))["closed"],
+        true
+    );
+    let loaded = s.call("load_excel", json!({"file_path": path.to_string_lossy()}));
+    assert_eq!(loaded["success"], true, "reload={loaded}");
+    let reloaded_id = loaded["workbook"]["workbook_id"].as_str().unwrap();
+    let reloaded_sheets = s.call("list_sheets", json!({"workbook_id": reloaded_id}));
+    assert_eq!(reloaded_sheets["result"]["sheets"][0]["name"], "Data Copy");
+    assert_eq!(
+        reloaded_sheets["result"]["sheets"][2]["visibility"],
+        "very_hidden"
+    );
+    assert_eq!(
+        s.call("close_excel", json!({"workbook_id": reloaded_id}))["closed"],
+        true
+    );
+}

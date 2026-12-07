@@ -1,5 +1,6 @@
 //! CSV feature: adapter, service, engine, session, history and auto-save.
 
+pub mod analytics;
 pub mod autosave;
 pub mod engine;
 pub mod history;
@@ -7,162 +8,68 @@ pub mod inspection;
 pub mod service;
 pub mod session;
 pub mod tools;
+pub mod validation;
 
 use crate::server::ToolRegistration;
 
-/// Register the CSV feature's tools.
-///
-/// Phase 1 only has `health_check` and `get_server_info`; the remaining groups
-/// from the compatibility matrix are added incrementally.
+/// Derive registrations from the MCP tool router so startup collision checks
+/// cannot drift from the callable API. Workbook routes are owned by the Excel
+/// feature and are registered there.
 pub fn registrations() -> Vec<ToolRegistration> {
-    vec![
-        ToolRegistration {
-            name: "health_check".to_string(),
-            feature: "csv".to_string(),
-        },
-        ToolRegistration {
-            name: "get_server_info".to_string(),
-            feature: "csv".to_string(),
-        },
-        ToolRegistration {
-            name: "preview_data".into(),
-            feature: "csv".into(),
-        },
-        ToolRegistration {
-            name: "get_schema".into(),
-            feature: "csv".into(),
-        },
-        ToolRegistration {
-            name: "describe_data".into(),
-            feature: "csv".into(),
-        },
-        ToolRegistration {
-            name: "get_unique_values".into(),
-            feature: "csv".into(),
-        },
-        ToolRegistration {
-            name: "profile_data".into(),
-            feature: "csv".into(),
-        },
-        ToolRegistration {
-            name: "read_text_file".into(),
-            feature: "text".into(),
-        },
-        ToolRegistration {
-            name: "write_text_file".into(),
-            feature: "text".into(),
-        },
-        ToolRegistration {
-            name: "append_text_file".into(),
-            feature: "text".into(),
-        },
-        ToolRegistration {
-            name: "get_markdown_outline".into(),
-            feature: "text".into(),
-        },
-        ToolRegistration {
-            name: "read_markdown_section".into(),
-            feature: "text".into(),
-        },
-        ToolRegistration {
-            name: "check_markdown_links".into(),
-            feature: "text".into(),
-        },
-        ToolRegistration {
-            name: "get_markdown_links".into(),
-            feature: "text".into(),
-        },
-        ToolRegistration {
-            name: "validate_markdown_headings".into(),
-            feature: "text".into(),
-        },
-        ToolRegistration {
-            name: "generate_markdown_toc".into(),
-            feature: "text".into(),
-        },
-        ToolRegistration {
-            name: "validate_markdown_images".into(),
-            feature: "text".into(),
-        },
-        ToolRegistration {
-            name: "extract_markdown_tables".into(),
-            feature: "text".into(),
-        },
-        ToolRegistration {
-            name: "get_markdown_references".into(),
-            feature: "text".into(),
-        },
-        ToolRegistration {
-            name: "search_markdown".into(),
-            feature: "text".into(),
-        },
-        ToolRegistration {
-            name: "list_files".into(),
-            feature: "text".into(),
-        },
-        ToolRegistration {
-            name: "read_file_lines".into(),
-            feature: "text".into(),
-        },
-        ToolRegistration {
-            name: "apply_file_patch".into(),
-            feature: "text".into(),
-        },
-        ToolRegistration {
-            name: "search_files".into(),
-            feature: "text".into(),
-        },
-        ToolRegistration {
-            name: "diff_files".into(),
-            feature: "text".into(),
-        },
-        ToolRegistration {
-            name: "get_file_info".into(),
-            feature: "text".into(),
-        },
-        ToolRegistration {
-            name: "create_directory".into(),
-            feature: "text".into(),
-        },
-        ToolRegistration {
-            name: "copy_file".into(),
-            feature: "text".into(),
-        },
-        ToolRegistration {
-            name: "move_file".into(),
-            feature: "text".into(),
-        },
-        ToolRegistration {
-            name: "delete_file".into(),
-            feature: "text".into(),
-        },
-        ToolRegistration {
-            name: "read_file_bytes".into(),
-            feature: "text".into(),
-        },
-        ToolRegistration {
-            name: "find_files_by_content".into(),
-            feature: "text".into(),
-        },
-        ToolRegistration {
-            name: "batch_read_files".into(),
-            feature: "text".into(),
-        },
-        ToolRegistration {
-            name: "batch_apply_patches".into(),
-            feature: "text".into(),
-        },
-        ToolRegistration {
-            name: "get_directory_tree".into(),
-            feature: "text".into(),
-        },
-        ToolRegistration {
-            name: "archive_files".into(),
-            feature: "text".into(),
-        },
-        ToolRegistration {
-            name: "replace_markdown_section".into(),
-            feature: "text".into(),
-        },
+    let workbook_names = crate::features::excel::registrations()
+        .into_iter()
+        .map(|registration| registration.name)
+        .collect::<std::collections::HashSet<_>>();
+    let text_names = [
+        "read_text_file",
+        "write_text_file",
+        "append_text_file",
+        "get_markdown_outline",
+        "read_markdown_section",
+        "check_markdown_links",
+        "get_markdown_links",
+        "validate_markdown_headings",
+        "generate_markdown_toc",
+        "validate_markdown_images",
+        "extract_markdown_tables",
+        "get_markdown_references",
+        "search_markdown",
+        "list_files",
+        "read_file_lines",
+        "apply_file_patch",
+        "search_files",
+        "diff_files",
+        "get_file_info",
+        "create_directory",
+        "copy_file",
+        "move_file",
+        "delete_file",
+        "read_file_bytes",
+        "find_files_by_content",
+        "batch_read_files",
+        "batch_apply_patches",
+        "get_directory_tree",
+        "archive_files",
+        "replace_markdown_section",
     ]
+    .into_iter()
+    .collect::<std::collections::HashSet<_>>();
+
+    crate::features::csv::tools::CsvServer::registered_tool_names()
+        .into_iter()
+        .filter_map(|name| {
+            if workbook_names.contains(&name) {
+                return None;
+            }
+            let feature = if text_names.contains(name.as_str()) {
+                "text"
+            } else {
+                "csv"
+            };
+            Some(ToolRegistration {
+                name,
+                feature: feature.into(),
+            })
+        })
+        .collect()
 }

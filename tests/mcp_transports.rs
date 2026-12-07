@@ -85,6 +85,8 @@ fn initialize_reports_project_identity() {
     let info = &init["result"]["serverInfo"];
     assert_eq!(info["name"], "CSV Editor", "init={init}");
     assert_eq!(info["version"], env!("CARGO_PKG_VERSION"));
+    assert!(init["result"]["capabilities"]["resources"].is_null());
+    assert!(init["result"]["capabilities"]["prompts"].is_null());
 }
 
 #[test]
@@ -106,6 +108,61 @@ fn tools_list_contains_registered_tools() {
     assert!(
         names.contains(&"get_server_info".to_string()),
         "names={names:?}"
+    );
+    for name in [
+        "get_statistics",
+        "get_column_statistics",
+        "get_correlation_matrix",
+        "get_value_counts",
+        "detect_outliers",
+        "validate_schema",
+        "check_data_quality",
+        "find_anomalies",
+    ] {
+        assert!(
+            names.iter().any(|registered| registered == name),
+            "missing {name}: {names:?}"
+        );
+    }
+    let anomaly_schema = res["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "find_anomalies")
+        .unwrap()["inputSchema"]
+        .clone();
+    assert!(
+        anomaly_schema["properties"]["sensitivity"].is_object(),
+        "schema={anomaly_schema}"
+    );
+    assert!(anomaly_schema["properties"]["methods"]["items"]["type"] == "string");
+
+    s.send(json!({
+        "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+        "params": {"name": "get_server_info", "arguments": {}}
+    }));
+    let info = s.recv();
+    let mut advertised = info["result"]["structuredContent"]["capabilities"]
+        .as_array()
+        .expect("capabilities list")
+        .iter()
+        .map(|value| value.as_str().unwrap().to_string())
+        .collect::<Vec<_>>();
+    let mut registered = names;
+    advertised.sort();
+    registered.sort();
+    assert_eq!(advertised, registered, "capabilities must match tools/list");
+    let mut startup_names = file_tools::features::csv::registrations()
+        .into_iter()
+        .chain(file_tools::features::excel::registrations())
+        .map(|registration| registration.name)
+        .collect::<Vec<_>>();
+    let mut listed_names = registered.clone();
+    startup_names.sort();
+    listed_names.sort();
+    assert_eq!(
+        startup_names, listed_names,
+        "startup duplicate-check registry must match tools/list"
     );
 }
 
@@ -138,6 +195,11 @@ fn server_info_returns_structured_content() {
     assert_eq!(structured["name"], "CSV Editor", "res={res}");
     assert_eq!(structured["max_file_size_mb"], 1024);
     assert_eq!(structured["supported_formats"].as_array().unwrap().len(), 7);
+    assert!(structured["capabilities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v == "get_server_info"));
 }
 
 #[test]
