@@ -234,7 +234,7 @@ impl CsvServer {
             Ok(frame) => frame,
             Err(error) => return Json(err(error)),
         };
-        match crate::features::csv::inspection::preview_data(
+        match crate::features::csv::analysis::inspection::preview_data(
             &frame,
             p.columns.as_deref(),
             p.offset.unwrap_or(0),
@@ -264,7 +264,7 @@ impl CsvServer {
             Ok(frame) => Json(serde_json::json!({
                 "success": true,
                 "session_id": p.session_id,
-                "schema": crate::features::csv::inspection::get_schema(&frame),
+                "schema": crate::features::csv::analysis::inspection::get_schema(&frame),
             })),
             Err(error) => Json(err(error)),
         }
@@ -281,8 +281,10 @@ impl CsvServer {
             Ok(frame) => frame,
             Err(error) => return Json(err(error)),
         };
-        match crate::features::csv::inspection::describe_data(&frame, p.max_rows.unwrap_or(100_000))
-        {
+        match crate::features::csv::analysis::inspection::describe_data(
+            &frame,
+            p.max_rows.unwrap_or(100_000),
+        ) {
             Ok(description) => Json(serde_json::json!({
                 "success": true,
                 "session_id": p.session_id,
@@ -305,7 +307,7 @@ impl CsvServer {
             Ok(frame) => frame,
             Err(error) => return Json(err(error)),
         };
-        match crate::features::csv::inspection::get_unique_values(
+        match crate::features::csv::analysis::inspection::get_unique_values(
             &frame,
             &p.column,
             p.max_values.unwrap_or(100),
@@ -333,7 +335,7 @@ impl CsvServer {
             Ok(frame) => frame,
             Err(error) => return Json(err(error)),
         };
-        match crate::features::csv::analytics::get_statistics(
+        match crate::features::csv::analysis::analytics::get_statistics(
             &frame,
             p.columns.as_deref(),
             p.include_percentiles,
@@ -354,7 +356,7 @@ impl CsvServer {
             Ok(frame) => frame,
             Err(error) => return Json(err(error)),
         };
-        match crate::features::csv::analytics::get_column_statistics(&frame, &p.column) {
+        match crate::features::csv::analysis::analytics::get_column_statistics(&frame, &p.column) {
             Ok(result) => Json(
                 serde_json::json!({"success": true, "session_id": p.session_id, "statistics": result["statistics"]}),
             ),
@@ -373,7 +375,7 @@ impl CsvServer {
             Ok(frame) => frame,
             Err(error) => return Json(err(error)),
         };
-        match crate::features::csv::analytics::get_correlation_matrix(
+        match crate::features::csv::analysis::analytics::get_correlation_matrix(
             &frame,
             &p.method,
             p.columns.as_deref(),
@@ -395,7 +397,7 @@ impl CsvServer {
             Ok(frame) => frame,
             Err(error) => return Json(err(error)),
         };
-        match crate::features::csv::analytics::get_value_counts(
+        match crate::features::csv::analysis::analytics::get_value_counts(
             &frame,
             &p.column,
             p.normalize,
@@ -419,7 +421,7 @@ impl CsvServer {
             Ok(frame) => frame,
             Err(error) => return Json(err(error)),
         };
-        match crate::features::csv::analytics::detect_outliers(
+        match crate::features::csv::analysis::analytics::detect_outliers(
             &frame,
             p.columns.as_deref(),
             &p.method,
@@ -443,8 +445,10 @@ impl CsvServer {
             Ok(frame) => frame,
             Err(error) => return Json(err(error)),
         };
-        match crate::features::csv::inspection::profile_data(&frame, p.max_rows.unwrap_or(100_000))
-        {
+        match crate::features::csv::analysis::inspection::profile_data(
+            &frame,
+            p.max_rows.unwrap_or(100_000),
+        ) {
             Ok(profile) => Json(serde_json::json!({
                 "success": true,
                 "session_id": p.session_id,
@@ -467,7 +471,7 @@ impl CsvServer {
             Ok(frame) => frame,
             Err(error) => return Json(err(error)),
         };
-        match crate::features::csv::validation::validate_schema(&frame, &p.schema) {
+        match crate::features::csv::analysis::validation::validate_schema(&frame, &p.schema) {
             Ok(result) => Json(
                 serde_json::json!({"success": true, "session_id": p.session_id, "is_valid": result["is_valid"], "summary": result["summary"], "validation_errors": result["validation_errors"]}),
             ),
@@ -484,7 +488,10 @@ impl CsvServer {
             Ok(frame) => frame,
             Err(error) => return Json(err(error)),
         };
-        match crate::features::csv::validation::check_data_quality(&frame, p.rules.as_deref()) {
+        match crate::features::csv::analysis::validation::check_data_quality(
+            &frame,
+            p.rules.as_deref(),
+        ) {
             Ok(result) => Json(
                 serde_json::json!({"success": true, "session_id": p.session_id, "quality_results": result["quality_results"]}),
             ),
@@ -503,7 +510,7 @@ impl CsvServer {
             Ok(frame) => frame,
             Err(error) => return Json(err(error)),
         };
-        match crate::features::csv::validation::find_anomalies(
+        match crate::features::csv::analysis::validation::find_anomalies(
             &frame,
             p.columns.as_deref(),
             p.sensitivity.unwrap_or(0.95),

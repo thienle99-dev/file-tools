@@ -4,7 +4,7 @@
 //! auto-save consistent. Reads and exports also go through the service to get
 //! a consistent revision.
 
-mod formats;
+mod export;
 mod history;
 mod persistence;
 mod session;
@@ -136,7 +136,7 @@ impl CsvService {
 
 #[cfg(test)]
 mod tests {
-    use super::formats::{
+    use super::export::{
         render_html, render_markdown, validate_excel_dimensions, write_excel, Utf16CsvWriter,
         Utf16Endian,
     };

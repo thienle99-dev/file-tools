@@ -1,14 +1,12 @@
 //! CSV feature: adapter, service, engine, session, history and auto-save.
 
-pub mod analytics;
+pub mod analysis;
 pub mod autosave;
 pub mod engine;
 pub mod history;
-pub mod inspection;
 pub mod service;
 pub mod session;
 pub mod tools;
-pub mod validation;
 
 use crate::server::ToolRegistration;
 
@@ -67,7 +65,6 @@ pub fn registrations() -> Vec<ToolRegistration> {
     ]
     .into_iter()
     .collect::<std::collections::HashSet<_>>();
-
     let pbix_names = [
         "load_pbix",
         "get_pbix_info",

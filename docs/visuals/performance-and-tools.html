@@ -1,0 +1,984 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>file-tools — Performance &amp; Tool Map</title>
+<style>
+  :root {
+    --bg: #f4f6f9;
+    --panel: #ffffff;
+    --ink: #0d1526;
+    --muted: #5c6675;
+    --faint: #8b95a5;
+    --line: #e2e7ef;
+    --soft: #f1f4f9;
+    --rust: #ff6b35;
+    --pandas: #4c6ef5;
+    --polars: #12b886;
+    --csv: #f59f00;
+    --excel: #2f9e44;
+    --text: #4dabf7;
+    --structured: #e8590c;
+    --pbix: #ae3ec9;
+    --report: #7048e8;
+    --radius: 16px;
+    --shadow: 0 1px 2px rgba(13, 21, 38, .04), 0 12px 32px rgba(13, 21, 38, .06);
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    font-family: "Inter", "SF Pro Display", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    background: var(--bg);
+    color: var(--ink);
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 0 28px; }
+  code, .mono { font-family: "SFMono-Regular", ui-monospace, Menlo, Consolas, monospace; }
+
+  /* ---------- Hero ---------- */
+  .hero {
+    position: relative;
+    overflow: hidden;
+    padding: 76px 0 110px;
+    background: #0a1120;
+    color: #fff;
+  }
+  .hero::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image:
+      linear-gradient(rgba(255,255,255,.045) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255,255,255,.045) 1px, transparent 1px);
+    background-size: 46px 46px;
+    -webkit-mask-image: radial-gradient(ellipse 75% 90% at 72% 0%, #000 30%, transparent 78%);
+    mask-image: radial-gradient(ellipse 75% 90% at 72% 0%, #000 30%, transparent 78%);
+  }
+  .hero::after {
+    content: "";
+    position: absolute;
+    width: 620px;
+    height: 620px;
+    right: -160px;
+    top: -300px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(255,107,53,.30), rgba(255,107,53,0) 66%);
+    filter: blur(6px);
+  }
+  .hero .wrap { position: relative; z-index: 1; }
+  .eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: .16em;
+    text-transform: uppercase;
+    color: #a9b6cc;
+    margin-bottom: 18px;
+  }
+  .eyebrow .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--rust); box-shadow: 0 0 0 4px rgba(255,107,53,.18); }
+  h1 {
+    margin: 0;
+    font-size: clamp(42px, 6.2vw, 70px);
+    line-height: 1.02;
+    letter-spacing: -.035em;
+    font-weight: 800;
+  }
+  h1 .accent { color: var(--rust); }
+  .lede {
+    max-width: 720px;
+    margin: 22px 0 0;
+    font-size: 17px;
+    line-height: 1.65;
+    color: #b9c4d6;
+  }
+  .meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 26px;
+  }
+  .meta span {
+    font-size: 11.5px;
+    color: #c8d2e2;
+    background: rgba(255,255,255,.06);
+    border: 1px solid rgba(255,255,255,.10);
+    border-radius: 999px;
+    padding: 6px 12px;
+    font-family: "SFMono-Regular", ui-monospace, Menlo, monospace;
+  }
+
+  /* ---------- KPI ---------- */
+  .kpis {
+    position: relative;
+    z-index: 2;
+    margin-top: -58px;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 14px;
+  }
+  .kpi {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 18px 18px 16px;
+    box-shadow: var(--shadow);
+  }
+  .kpi .value { font-size: 27px; font-weight: 800; letter-spacing: -.03em; line-height: 1.1; }
+  .kpi .value small { font-size: 14px; font-weight: 700; color: var(--muted); }
+  .kpi .label { margin-top: 7px; font-size: 12px; line-height: 1.4; color: var(--muted); }
+  .kpi .tag { display: inline-block; margin-top: 10px; font-size: 10px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; padding: 3px 7px; border-radius: 6px; }
+  .tag.rust { color: #c2410c; background: #fff1ea; }
+  .tag.blue { color: #2f4bc0; background: #edf1ff; }
+  .tag.green { color: #0b7a5a; background: #e6f8f1; }
+  .tag.gray { color: #475569; background: #eef2f7; }
+
+  /* ---------- Sections ---------- */
+  section { margin-top: 64px; }
+  .section-head { display: flex; gap: 16px; align-items: flex-start; margin-bottom: 22px; }
+  .section-head .num {
+    flex: 0 0 auto;
+    width: 38px; height: 38px;
+    display: grid; place-items: center;
+    border-radius: 11px;
+    background: #0d1526;
+    color: #fff;
+    font-size: 13px;
+    font-weight: 800;
+    font-family: "SFMono-Regular", ui-monospace, monospace;
+    margin-top: 2px;
+  }
+  .section-head h2 { margin: 0; font-size: clamp(26px, 3vw, 34px); letter-spacing: -.025em; line-height: 1.15; }
+  .section-head p { margin: 6px 0 0; color: var(--muted); font-size: 14px; max-width: 780px; }
+
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+  }
+
+  /* ---------- Tool map ---------- */
+  .toolmap { display: grid; grid-template-columns: 400px 1fr; gap: 16px; }
+  .donut-card { padding: 24px; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  .donut-card svg { width: 270px; height: 270px; display: block; }
+  .donut-center-num { font-size: 40px; font-weight: 800; letter-spacing: -.04em; }
+  .donut-center-label { font-size: 11px; font-weight: 600; fill: #6b7688; letter-spacing: .08em; text-transform: uppercase; }
+  .donut-caption { margin-top: 12px; text-align: center; font-size: 12px; color: var(--muted); }
+  .donut-caption b { color: var(--ink); }
+
+  .legend-card { padding: 22px 24px; }
+  .legend-title { font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--faint); margin-bottom: 14px; }
+  .legend-row { display: grid; grid-template-columns: 14px 1fr auto; gap: 12px; align-items: start; padding: 11px 0; border-top: 1px solid var(--line); }
+  .legend-row:first-of-type { border-top: 0; }
+  .swatch { width: 11px; height: 11px; border-radius: 3px; margin-top: 5px; }
+  .legend-name { font-size: 13.5px; font-weight: 700; }
+  .legend-sub { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+  .legend-count { font-size: 16px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .legend-count small { font-size: 10.5px; color: var(--faint); font-weight: 600; }
+  .legend-bar { grid-column: 2 / 4; height: 4px; border-radius: 99px; background: var(--soft); overflow: hidden; margin-top: 2px; }
+  .legend-bar i { display: block; height: 100%; border-radius: 99px; }
+
+  .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 26px 0 14px; }
+  .tab {
+    appearance: none;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    color: var(--muted);
+    border-radius: 999px;
+    padding: 9px 15px;
+    font: 600 12.5px/1 inherit;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    transition: .15s ease;
+  }
+  .tab:hover { border-color: #c8d1df; color: var(--ink); }
+  .tab[aria-selected="true"] { background: #0d1526; border-color: #0d1526; color: #fff; }
+  .tab .n { font-size: 10.5px; opacity: .65; font-variant-numeric: tabular-nums; }
+  .tab .swatch { width: 8px; height: 8px; border-radius: 50%; margin: 0; }
+  .tool-panel { padding: 26px 28px 28px; }
+  .tool-panel-head { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: baseline; border-bottom: 1px solid var(--line); padding-bottom: 16px; margin-bottom: 20px; }
+  .tool-panel-head h3 { margin: 0; font-size: 22px; letter-spacing: -.02em; }
+  .tool-panel-head p { margin: 0; color: var(--muted); font-size: 13px; flex: 1 1 420px; }
+  .tool-panel-head .count { font-size: 12px; font-weight: 700; color: var(--faint); white-space: nowrap; }
+  .subgroup { margin-top: 20px; }
+  .subgroup:first-of-type { margin-top: 0; }
+  .subgroup h4 { margin: 0 0 9px; font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--faint); display: flex; align-items: center; gap: 9px; }
+  .subgroup h4 .rule { flex: 1; height: 1px; background: var(--line); }
+  .subgroup h4 .n { font-size: 10.5px; letter-spacing: 0; color: #94a3b8; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip {
+    font: 500 11.5px/1.35 "SFMono-Regular", ui-monospace, Menlo, Consolas, monospace;
+    color: #334155;
+    background: #f5f7fa;
+    border: 1px solid #e5eaf1;
+    border-radius: 7px;
+    padding: 5px 8px;
+    transition: .12s ease;
+  }
+  .chip:hover { background: #fff; border-color: #9fb0c7; color: #0d1526; }
+  .wip-badge { font-size: 9.5px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: #8b2fa5; background: #f7e8fb; border: 1px solid #ebc7f4; border-radius: 999px; padding: 3px 8px; }
+
+  /* ---------- Charts ---------- */
+  .chart-card { padding: 22px 24px 18px; margin-top: 18px; }
+  .chart-head { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px 20px; margin-bottom: 8px; }
+  .chart-head h3 { margin: 0; font-size: 19px; letter-spacing: -.015em; }
+  .chart-head p { margin: 3px 0 0; font-size: 12.5px; color: var(--muted); }
+  .chart-head .spacer { flex: 1 1 40px; }
+  .chart-legend { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; padding-top: 4px; }
+  .chart-legend span { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--muted); font-weight: 600; }
+  .chart-legend i { width: 9px; height: 9px; border-radius: 3px; }
+  .chart-body { width: 100%; overflow: hidden; }
+  .chart-body svg { width: 100%; height: auto; display: block; }
+  .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .segment { display: inline-flex; background: var(--soft); border: 1px solid var(--line); border-radius: 10px; padding: 3px; gap: 2px; }
+  .segment button {
+    appearance: none; border: 0; background: transparent; color: var(--muted);
+    border-radius: 7px; padding: 7px 12px; font: 700 11.5px/1 inherit; cursor: pointer;
+  }
+  .segment button[aria-pressed="true"] { background: #fff; color: var(--ink); box-shadow: 0 1px 3px rgba(13,21,38,.12); }
+  .switch { display: inline-flex; align-items: center; gap: 9px; font-size: 12px; font-weight: 600; color: var(--muted); cursor: pointer; user-select: none; }
+  .switch input { position: absolute; opacity: 0; pointer-events: none; }
+  .switch .track { width: 38px; height: 22px; border-radius: 99px; background: #d4dbe6; position: relative; transition: .18s ease; }
+  .switch .track::after { content: ""; position: absolute; width: 16px; height: 16px; border-radius: 50%; background: #fff; top: 3px; left: 3px; transition: .18s ease; box-shadow: 0 1px 3px rgba(0,0,0,.18); }
+  .switch input:checked + .track { background: var(--rust); }
+  .switch input:checked + .track::after { transform: translateX(16px); }
+  .switch input:focus-visible + .track { outline: 2px solid #93b4ff; outline-offset: 2px; }
+  .note { font-size: 11.5px; color: var(--faint); margin: 10px 2px 0; }
+  .note b { color: var(--muted); }
+  .chart-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .chart-grid-2 .chart-card { margin-top: 0; }
+
+  .callout {
+    display: flex; gap: 14px; align-items: center;
+    border-radius: 12px; border: 1px solid #ffe0d3; background: linear-gradient(100deg, #fff7f2, #fff);
+    padding: 14px 16px; margin-top: 12px;
+  }
+  .callout .big { font-size: 28px; font-weight: 800; letter-spacing: -.03em; color: #c2410c; white-space: nowrap; }
+  .callout .txt { font-size: 12.5px; color: #7c4a33; }
+
+  /* ---------- Verdict ---------- */
+  .gates { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .gate { padding: 24px; }
+  .gate-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+  .gate-top h3 { margin: 0; font-size: 16px; letter-spacing: -.015em; }
+  .pill { font-size: 10px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; padding: 5px 9px; border-radius: 999px; white-space: nowrap; }
+  .pill.pass { color: #0b7a5a; background: #e6f8f1; border: 1px solid #bfeadb; }
+  .pill.partial { color: #a16207; background: #fdf6e3; border: 1px solid #f1dfae; }
+  .gate ul { margin: 0; padding: 0; list-style: none; }
+  .gate li { font-size: 12.5px; color: var(--muted); padding: 8px 0 8px 20px; position: relative; border-top: 1px solid var(--line); }
+  .gate li:first-child { border-top: 0; padding-top: 2px; }
+  .gate li::before { content: ""; position: absolute; left: 2px; top: 15px; width: 6px; height: 6px; border-radius: 50%; background: #cbd5e1; }
+  .gate li:first-child::before { top: 9px; }
+  .gate li b { color: var(--ink); }
+  .gate li.ok::before { background: #12b886; }
+  .gate li.warn::before { background: #f59f00; }
+  .gate li.bad::before { background: #e03131; }
+
+  .caveats { margin-top: 16px; padding: 24px; }
+  .caveats h3 { margin: 0 0 12px; font-size: 16px; }
+  .caveats ol { margin: 0; padding-left: 20px; columns: 2; column-gap: 36px; }
+  .caveats li { font-size: 12.5px; color: var(--muted); margin-bottom: 9px; break-inside: avoid; }
+
+  footer { margin: 64px 0 0; padding: 28px 0 42px; border-top: 1px solid var(--line); color: var(--faint); font-size: 11.5px; }
+  footer .wrap { display: flex; flex-wrap: wrap; gap: 10px 24px; justify-content: space-between; }
+  footer a { color: var(--muted); text-decoration: none; border-bottom: 1px dotted #b8c2d0; }
+  footer a:hover { color: var(--ink); }
+
+  @media (max-width: 980px) {
+    .kpis { grid-template-columns: repeat(3, 1fr); }
+    .toolmap { grid-template-columns: 1fr; }
+    .chart-grid-2 { grid-template-columns: 1fr; }
+    .gates { grid-template-columns: 1fr; }
+    .caveats ol { columns: 1; }
+  }
+  @media (max-width: 600px) {
+    .kpis { grid-template-columns: 1fr 1fr; }
+    .wrap { padding: 0 18px; }
+    .hero { padding: 54px 0 96px; }
+    .tool-panel { padding: 20px; }
+    .chart-card { padding: 18px 14px 12px; }
+  }
+  @media print {
+    .hero::before, .hero::after { display: none; }
+    body { background: #fff; }
+    .panel, .kpi { box-shadow: none; }
+    section { break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap">
+    <div class="eyebrow"><span class="dot"></span> file-tools · phase 1 · benchmark lần đo 7</div>
+    <h1>Performance <span class="accent">&amp;</span><br>Tool Map</h1>
+    <p class="lede">So sánh Rust MCP với Python + pandas và Python + Polars trên fixture 10 / 100 / 500 MB, kèm bản đồ toàn bộ tool mà server đang quảng bá qua MCP.</p>
+    <div class="meta">
+      <span>Apple M5 · 10 core · 24 GB</span>
+      <span>10 lượt/ca · warm-up 3</span>
+      <span>0 invalid runs</span>
+      <span>artifact 2026-12-03</span>
+      <span>git 7ddcabc</span>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <section class="kpis" aria-label="Chỉ số chính">
+    <div class="kpi">
+      <div class="value">170</div>
+      <div class="label">tool đang được quảng bá, chia thành 6 nhóm feature</div>
+      <span class="tag gray">MCP tools/list</span>
+    </div>
+    <div class="kpi">
+      <div class="value">−86…−93<small>%</small></div>
+      <div class="label">latency luồng edit/undo/redo/save qua stdio so với pandas</div>
+      <span class="tag rust">vs pandas</span>
+    </div>
+    <div class="kpi">
+      <div class="value">−34…−37<small>%</small></div>
+      <div class="label">peak RSS ở 100 MB so với Python + Polars</div>
+      <span class="tag green">vs Polars</span>
+    </div>
+    <div class="kpi">
+      <div class="value">123<small>×</small></div>
+      <div class="label">startup đến MCP initialize nhanh hơn pandas (6.40 vs 785.55 ms)</div>
+      <span class="tag blue">startup</span>
+    </div>
+    <div class="kpi">
+      <div class="value">4.6<small>×</small></div>
+      <div class="label">sort 500 MB nhanh hơn sau tối ưu lazy (1168 → 255.62 ms engine)</div>
+      <span class="tag rust">tối ưu</span>
+    </div>
+  </section>
+
+  <!-- ================= TOOLS ================= -->
+  <section id="tools">
+    <div class="section-head">
+      <div class="num">01</div>
+      <div>
+        <h2>Bản đồ tool</h2>
+        <p>Phân bố theo feature sở hữu route. Nhóm CSV gồm cả tool archive đang đăng ký dưới feature <code>csv</code>; PBIX và Report Layout cùng thao tác trên gói báo cáo Power BI.</p>
+      </div>
+    </div>
+
+    <div class="toolmap">
+      <div class="panel donut-card">
+        <svg id="donut" viewBox="0 0 280 280" role="img" aria-label="Phân bố 170 tool theo nhóm"></svg>
+        <div class="donut-caption"><b>170 tool</b> · 6 nhóm · toàn bộ đã đăng ký qua MCP</div>
+      </div>
+      <div class="panel legend-card">
+        <div class="legend-title">Phân bố theo feature</div>
+        <div id="legend"></div>
+      </div>
+    </div>
+
+    <div class="tabs" id="toolTabs" role="tablist" aria-label="Nhóm tool"></div>
+    <div class="panel tool-panel" id="toolPanel" role="tabpanel"></div>
+  </section>
+
+  <!-- ================= PERFORMANCE ================= -->
+  <section id="perf">
+    <div class="section-head">
+      <div class="num">02</div>
+      <div>
+        <h2>So sánh performance</h2>
+        <p>Median của 10 lượt đo, peak RSS là RSS thật của process. Trục latency dùng thang log để thấy cả thao tác 0,1 ms lẫn 25 giây. Thấp hơn là tốt hơn.</p>
+      </div>
+    </div>
+
+    <div class="panel chart-card">
+      <div class="chart-head">
+        <div>
+          <h3>Latency theo thao tác</h3>
+          <p>Một thao tác đơn lẻ qua MCP; so sánh 3 cấu hình tương đương chức năng.</p>
+        </div>
+        <div class="spacer"></div>
+        <div class="controls">
+          <div class="segment" id="sizeSegment" aria-label="Chọn kích thước fixture">
+            <button type="button" data-size="10 MB" aria-pressed="false">10 MB</button>
+            <button type="button" data-size="100 MB" aria-pressed="true">100 MB</button>
+            <button type="button" data-size="500 MB" aria-pressed="false">500 MB</button>
+          </div>
+          <label class="switch"><input type="checkbox" id="autoSaveToggle"><span class="track"></span><span>Auto-save bật</span></label>
+        </div>
+      </div>
+      <div class="chart-legend" id="latencyLegend"></div>
+      <div class="chart-body" id="latencyChart"></div>
+      <p class="note"><b>Đọc chart:</b> thanh ngắn hơn = nhanh hơn. Ở 10 MB, Polars thường nhanh nhất; ở 100/500 MB, Rust MCP thu hẹp khoảng cách nhờ giảm overhead và dùng lazy sort. Auto-save bật khiến mọi mutation ghi lại toàn bộ file, nên chênh lệch giữa các cấu hình tăng mạnh.</p>
+    </div>
+
+    <div class="chart-grid-2">
+      <div class="panel chart-card">
+        <div class="chart-head">
+          <div><h3>Peak RSS</h3><p>RSS đỉnh của process đo, theo cỡ fixture.</p></div>
+        </div>
+        <div class="chart-legend" id="rssLegend"></div>
+        <div class="chart-body" id="rssChart"></div>
+        <p class="note">Rust thấp hơn 34–37% ở 100 MB và 16–27% ở 500 MB.</p>
+      </div>
+
+      <div class="panel chart-card">
+        <div class="chart-head">
+          <div><h3>Startup đến <code>initialize</code></h3><p>Thang log; pandas đã áp baseline patch.</p></div>
+        </div>
+        <div class="chart-body" id="startupChart"></div>
+        <div class="callout">
+          <div class="big">123×</div>
+          <div class="txt">Rust khởi động tới MCP <code>initialize</code> trong <b>6.40 ms</b>, pandas mất <b>785.55 ms</b>.</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel chart-card">
+      <div class="chart-head">
+        <div>
+          <h3>Luồng liên tục qua stdio</h3>
+          <p><code>load → filter → add_column → undo → redo → save</code>, wall-clock gồm mọi round-trip transport.</p>
+        </div>
+        <div class="spacer"></div>
+        <div class="chart-legend" id="flowLegend"></div>
+      </div>
+      <div class="chart-body" id="flowChart"></div>
+      <p class="note">Mức giảm latency so với pandas: <b>86.3%</b> (100 MB, tắt), <b>91.4%</b> (100 MB, bật), <b>87.9%</b> (500 MB, tắt), <b>92.7%</b> (500 MB, bật).</p>
+    </div>
+
+    <div class="panel chart-card">
+      <div class="chart-head">
+        <div>
+          <h3>Nhiều session độc lập</h3>
+          <p>100 MB · mỗi session chạy đủ flow · throughput (session/giây) theo số session.</p>
+        </div>
+        <div class="spacer"></div>
+        <div class="chart-legend">
+          <span><i style="background:#ff6b35"></i>shared — 1 process, N session</span>
+          <span><i style="background:#4c6ef5"></i>processes — N process riêng</span>
+        </div>
+      </div>
+      <div class="chart-body" id="multiChart"></div>
+      <p class="note">Ở N=8, mô hình process riêng đạt <b>9.48 sess/s</b> so với <b>7.55 sess/s</b> của shared; median latency tương ứng 843.68 ms và 1059.65 ms.</p>
+    </div>
+  </section>
+
+  <!-- ================= VERDICT ================= -->
+  <section id="verdict">
+    <div class="section-head">
+      <div class="num">03</div>
+      <div>
+        <h2>Đối chiếu ngưỡng quyết định</h2>
+        <p>Hai cổng so sánh trong kế hoạch migration. Kết luận giữ nguyên như báo cáo gốc, không làm tròn có lợi.</p>
+      </div>
+    </div>
+
+    <div class="gates">
+      <div class="panel gate">
+        <div class="gate-top">
+          <h3>vs Python + pandas</h3>
+          <span class="pill pass">Đạt</span>
+        </div>
+        <ul>
+          <li class="ok">Luồng stdio giảm <b>86.3–92.7%</b> latency (yêu cầu ≥50%).</li>
+          <li class="ok">Peak RSS giảm <b>26–39%</b> ở 100/500 MB.</li>
+          <li class="ok">Startup nhanh hơn <b>~123×</b>.</li>
+          <li class="ok">Đạt ở cả auto-save bật và tắt.</li>
+        </ul>
+      </div>
+
+      <div class="panel gate">
+        <div class="gate-top">
+          <h3>vs Python + Polars</h3>
+          <span class="pill partial">Đạt một phần</span>
+        </div>
+        <ul>
+          <li class="ok">RSS giảm <b>34–37%</b> ở 100 MB → đạt ngưỡng ≥20%.</li>
+          <li class="warn">RSS chỉ giảm <b>16.2%</b> ở 500 MB → chưa đạt ngưỡng 20%.</li>
+          <li class="bad">Latency engine: Polars vẫn nhanh hơn ở <code>load</code> và <code>save</code>.</li>
+          <li class="ok"><code>sort</code> gần ngang sau tối ưu: 255.62 vs 260.86 ms ở 500 MB.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="panel caveats">
+      <h3>Giới hạn cần đọc kèm</h3>
+      <ol>
+        <li>RSS engine và Python được đo trong một process cho nhiều lượt, vòng đời khác Rust MCP (process mới mỗi lượt) — không so trực tiếp tuyệt đối.</li>
+        <li>Chỉ 10 lượt/ca nên không báo p95; multi-session chỉ 5 lượt, median kém ổn định hơn.</li>
+        <li>Một process phục vụ nhiều session còn cạnh tranh CPU/allocator; cải thiện concurrency thuộc Phase 2.</li>
+        <li><code>load</code> engine đôi khi chậm hơn MCP do bộ nhớ tích luỹ qua các lượt trong cùng process.</li>
+        <li>Cổng vs Polars ở 500 MB vẫn mở: cần giảm RSS thêm hoặc chấp nhận đạt một phần.</li>
+      </ol>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>Nguồn: <a href="../benchmarks/phase-1-performance.md">docs/benchmarks/phase-1-performance.md</a> · artifact <span class="mono">phase-1-benchmark-2026-12-03T115325810463000.json</span></span>
+    <span>Sinh ngày 2026-12-07 · số liệu median, không làm tròn có lợi</span>
+  </div>
+</footer>
+
+<script>
+/* =========================================================
+   Data
+   ========================================================= */
+const CFG = [
+  { key: "rust",   label: "Rust MCP",        color: "#ff6b35" },
+  { key: "pandas", label: "Python + pandas", color: "#4c6ef5" },
+  { key: "polars", label: "Python + Polars", color: "#12b886" }
+];
+
+const OPS = ["load", "filter", "add_column", "undo", "redo", "save", "sort", "group_by"];
+
+const LAT_OFF = {
+  "10 MB": {
+    load: [14.02, 30.59, 13.33], filter: [2.92, 3.59, 0.56], add_column: [0.30, 0.48, 0.12],
+    undo: [0.17, 0.15, 0.00], redo: [0.11, 0.18, 0.00], save: [13.93, 95.32, 6.19],
+    sort: [3.58, 8.00, 2.85], group_by: [0.60, 2.60, 0.42]
+  },
+  "100 MB": {
+    load: [124.91, 279.75, 94.62], filter: [6.80, 30.77, 2.93], add_column: [0.85, 3.14, 0.28],
+    undo: [0.12, 1.52, 0.00], redo: [0.08, 2.39, 0.00], save: [54.94, 972.26, 38.01],
+    sort: [38.14, 95.42, 30.06], group_by: [2.47, 10.78, 1.77]
+  },
+  "500 MB": {
+    load: [573.53, 1427.90, 452.91], filter: [24.40, 164.56, 13.57], add_column: [3.83, 15.53, 0.68],
+    undo: [0.17, 8.19, 0.00], redo: [0.11, 13.14, 0.00], save: [232.86, 4741.88, 177.50],
+    sort: [272.31, 711.59, 260.86], group_by: [10.84, 45.63, 10.77]
+  }
+};
+
+const LAT_ON = {
+  "10 MB": {
+    load: [13.82, 30.29, 13.70], filter: [18.36, 100.50, 12.19], add_column: [15.07, 100.54, 8.60],
+    undo: [15.06, 94.73, 8.44], redo: [15.18, 98.46, 8.70], save: [13.38, 96.51, 6.05],
+    sort: [18.32, 105.47, 13.48], group_by: [9.88, 6.47, 3.96]
+  },
+  "100 MB": {
+    load: [122.94, 296.79, 98.68], filter: [81.63, 1027.56, 96.77], add_column: [64.08, 1051.16, 62.00],
+    undo: [58.83, 965.53, 60.40], redo: [60.45, 965.20, 60.06], save: [53.94, 948.27, 36.91],
+    sort: [120.03, 1112.50, 106.61], group_by: [19.32, 38.44, 27.00]
+  },
+  "500 MB": {
+    load: [569.30, 1467.12, 473.24], filter: [334.26, 5106.55, 517.77], add_column: [249.11, 4900.79, 290.48],
+    undo: [245.69, 4776.87, 288.81], redo: [233.43, 4945.64, 301.59], save: [208.38, 4772.84, 174.78],
+    sort: [586.41, 5612.96, 666.82], group_by: [53.36, 174.91, 129.49]
+  }
+};
+
+const RSS_OFF = { "10 MB": [76.8, 232.5, 219.7], "100 MB": [416.9, 687.1, 634.6], "500 MB": [1834.4, 2516.6, 2190.2] };
+const RSS_ON  = { "10 MB": [81.8, 234.8, 237.8], "100 MB": [417.4, 686.4, 661.4], "500 MB": [1835.1, 2476.0, 2189.5] };
+
+const FLOW = [
+  { label: "100 MB · tắt",   rust: 179.31,  pandas: 1306.93,  cut: 86.3 },
+  { label: "100 MB · bật",   rust: 431.77,  pandas: 5022.60,  cut: 91.4 },
+  { label: "500 MB · tắt",   rust: 804.54,  pandas: 6650.67,  cut: 87.9 },
+  { label: "500 MB · bật",   rust: 1859.38, pandas: 25540.10, cut: 92.7 }
+];
+
+const STARTUP = [
+  { label: "Rust MCP", rust: 6.40 },
+  { label: "Python + pandas", pandas: 785.55 }
+];
+
+const MULTI = {
+  shared:    [5.48, 5.74, 8.10, 7.55],
+  processes: [5.31, 8.31, 8.77, 9.48],
+  latencyShared:    [182.32, 348.56, 493.86, 1059.65],
+  latencyProcesses: [188.33, 240.78, 456.18, 843.68],
+  n: [1, 2, 4, 8]
+};
+
+const TOOL_GROUPS = [
+  {
+    id: "csv", name: "CSV & server", color: "var(--csv)", hex: "#f59f00", count: 52,
+    desc: "Session CSV, biến đổi dữ liệu, phân tích/chất lượng, history, auto-save, file agent và archive.",
+    subgroups: [
+      { name: "Nạp & xuất", tools: ["load_csv","load_csv_from_content","load_csv_from_url","save_csv","export_csv","preview_data","describe_data","profile_data","get_schema"] },
+      { name: "Phân tích & chất lượng", tools: ["get_statistics","get_column_statistics","get_correlation_matrix","get_value_counts","get_unique_values","detect_outliers","validate_schema","check_data_quality","find_anomalies"] },
+      { name: "Biến đổi dữ liệu", tools: ["filter_rows","sort_data","select_columns","add_column","remove_columns","rename_columns","change_column_type","update_column","fill_missing_values","group_by_aggregate","remove_duplicates"] },
+      { name: "Session & history", tools: ["undo","redo","get_history","clear_history","restore_to_operation","list_sessions","get_session_info","close_session","export_history"] },
+      { name: "Auto-save", tools: ["configure_auto_save","get_auto_save_status","disable_auto_save","trigger_manual_save"] },
+      { name: "Server", tools: ["health_check","get_server_info"] },
+      { name: "Archive", tools: ["inspect_archive","list_archive_entries","read_archive_entry","extract_archive","extract_archive_entry","pack_archive","replace_archive_entry","compare_archives"] }
+    ]
+  },
+  {
+    id: "excel", name: "Excel", color: "var(--excel)", hex: "#2f9e44", count: 52,
+    desc: "Workbook nhiều sheet, cell/range, row/column, format/layout và formula.",
+    subgroups: [
+      { name: "Workbook", tools: ["load_excel","create_excel","get_workbook_info","save_excel","export_excel","close_excel","clone_workbook","compare_workbooks"] },
+      { name: "Sheet", tools: ["list_sheets","get_sheet_info","create_sheet","delete_sheet","rename_sheet","copy_sheet","move_sheet","set_sheet_visibility","protect_sheet","unprotect_sheet"] },
+      { name: "Cell & range", tools: ["read_cell","write_cell","read_range","write_range","clear_range","copy_range","move_range","find_cells","replace_cells","merge_cells","unmerge_cells","get_used_range"] },
+      { name: "Row & column", tools: ["insert_excel_rows","delete_excel_rows","insert_excel_columns","delete_excel_columns","set_row_height","set_column_width","set_row_visibility","set_column_visibility","auto_fit_columns"] },
+      { name: "Format & layout", tools: ["format_range","get_cell_format","set_number_format","set_conditional_formatting","set_freeze_panes","set_page_layout","set_print_area"] },
+      { name: "Formula", tools: ["set_formula","get_formulas","validate_formulas","calculate_workbook","get_formula_dependencies","fill_formula"] }
+    ]
+  },
+  {
+    id: "text", name: "Text & Markdown", color: "var(--text)", hex: "#4dabf7", count: 30,
+    desc: "Đọc/ghi text, Markdown, file agent và archive.",
+    subgroups: [
+      { name: "Đọc & ghi", tools: ["read_text_file","write_text_file","append_text_file","read_file_lines"] },
+      { name: "Markdown", tools: ["get_markdown_outline","read_markdown_section","check_markdown_links","get_markdown_links","validate_markdown_headings","generate_markdown_toc","validate_markdown_images","extract_markdown_tables","get_markdown_references","search_markdown","replace_markdown_section"] },
+      { name: "File agent", tools: ["list_files","apply_file_patch","search_files","diff_files","get_file_info","create_directory","copy_file","move_file","delete_file","read_file_bytes","find_files_by_content","batch_read_files","batch_apply_patches","get_directory_tree"] },
+      { name: "Archive", tools: ["archive_files"] }
+    ]
+  },
+  {
+    id: "structured", name: "Structured JSON/XML", color: "var(--structured)", hex: "#e8590c", count: 8,
+    desc: "Đọc, truy vấn, patch, validate, format và diff JSON/XML cho Report/Layout lồng sâu.",
+    subgroups: [
+      { name: "JSON", tools: ["read_json","query_json","patch_json","validate_json","format_json","diff_json"] },
+      { name: "XML", tools: ["read_xml","patch_xml"] }
+    ]
+  },
+  {
+    id: "pbix", name: "PBIX", color: "var(--pbix)", hex: "#ae3ec9", count: 8,
+    desc: "Đọc, kiểm tra, trích xuất và cập nhật component trong gói PBIX; DataModel vẫn opaque.",
+    subgroups: [
+      { name: "Package", tools: ["load_pbix","get_pbix_info","extract_pbix","read_pbix_component","patch_pbix_component","validate_pbix","save_pbix","close_pbix"] }
+    ]
+  },
+  {
+    id: "report", name: "Report Layout", color: "var(--report)", hex: "#7048e8", count: 20,
+    desc: "Đọc và chỉnh sửa pages, visuals, fields, filters, themes, bookmarks và dependencies trong legacy Report/Layout.",
+    subgroups: [
+      { name: "Pages", tools: ["list_report_pages","get_report_page","rename_report_page","reorder_report_pages","duplicate_report_page","delete_report_page"] },
+      { name: "Visuals", tools: ["list_report_visuals","get_visual_info","get_visual_fields","get_visual_position","set_visual_position","resize_visual","update_visual_title","update_visual_properties"] },
+      { name: "Report metadata", tools: ["get_report_filters","update_report_filters","get_report_theme","set_report_theme","list_report_bookmarks","get_report_dependencies"] }
+    ]
+  }
+];
+
+/* =========================================================
+   Helpers
+   ========================================================= */
+const fmt = (v, d = 2) => {
+  if (!isFinite(v)) return "—";
+  const abs = Math.abs(v);
+  let dec = d;
+  if (abs >= 1000) dec = 0;
+  else if (abs >= 100) dec = 1;
+  const s = v.toLocaleString("en-US", { minimumFractionDigits: dec, maximumFractionDigits: dec });
+  return s;
+};
+const fmtMs = v => v === 0 ? "0" : fmt(v, v < 10 ? 2 : 1);
+const logPos = (v, min, max) => {
+  const lo = Math.log10(min), hi = Math.log10(max);
+  return (Math.log10(Math.max(v, min)) - lo) / (hi - lo);
+};
+const niceMaxLog = v => Math.pow(10, Math.ceil(Math.log10(v * 1.02)));
+const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+function legendHtml(entries) {
+  return entries.map(e => `<span><i style="background:${e.color}"></i>${esc(e.label)}</span>`).join("");
+}
+
+/* =========================================================
+   Donut + legend + inventory
+   ========================================================= */
+function renderDonut() {
+  const svg = document.getElementById("donut");
+  const total = TOOL_GROUPS.reduce((s, g) => s + g.count, 0);
+  const cx = 140, cy = 140, r = 96, sw = 28;
+  const C = 2 * Math.PI * r;
+  let offset = 0;
+  let segs = "";
+  for (const g of TOOL_GROUPS) {
+    const len = (g.count / total) * C;
+    const gap = 3;
+    const dash = Math.max(len - gap, 0.5);
+    segs += `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${g.hex}" stroke-width="${sw}"
+      stroke-dasharray="${dash} ${C - dash}" stroke-dashoffset="${-offset}"
+      transform="rotate(-90 ${cx} ${cy})" stroke-linecap="butt">
+      <title>${esc(g.name)} — ${g.count} tool (${(g.count / total * 100).toFixed(1)}%)</title></circle>`;
+    offset += len;
+  }
+  svg.innerHTML = `
+    <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#eef2f7" stroke-width="${sw}"></circle>
+    ${segs}
+    <text x="${cx}" y="${cy - 4}" text-anchor="middle" class="donut-center-num">${total}</text>
+    <text x="${cx}" y="${cy + 20}" text-anchor="middle" class="donut-center-label">tools</text>`;
+}
+
+function renderLegend() {
+  const total = TOOL_GROUPS.reduce((s, g) => s + g.count, 0);
+  document.getElementById("legend").innerHTML = TOOL_GROUPS.map(g => {
+    const pct = g.count / total * 100;
+    return `<div class="legend-row">
+      <span class="swatch" style="background:${g.hex}"></span>
+      <div>
+        <div class="legend-name">${esc(g.name)} ${g.wip ? '<span class="wip-badge">WIP</span>' : ""}</div>
+        <div class="legend-sub">${g.subgroups.map(s => `${esc(s.name)} ${s.tools.length}`).join(" · ")}</div>
+        <div class="legend-bar"><i style="width:${pct.toFixed(1)}%;background:${g.hex}"></i></div>
+      </div>
+      <div class="legend-count">${g.count}<br><small>${pct.toFixed(1)}%</small></div>
+    </div>`;
+  }).join("");
+}
+
+function renderTabs() {
+  const tabs = document.getElementById("toolTabs");
+  tabs.innerHTML = TOOL_GROUPS.map((g, i) =>
+    `<button class="tab" role="tab" data-id="${g.id}" aria-selected="${i === 0}" aria-controls="toolPanel">
+      <span class="swatch" style="background:${g.hex}"></span>${esc(g.name)} <span class="n">${g.count}</span>
+    </button>`
+  ).join("");
+  tabs.querySelectorAll(".tab").forEach(btn => {
+    btn.addEventListener("click", () => {
+      tabs.querySelectorAll(".tab").forEach(b => b.setAttribute("aria-selected", String(b === btn)));
+      renderToolPanel(btn.dataset.id);
+    });
+  });
+}
+
+function renderToolPanel(id) {
+  const g = TOOL_GROUPS.find(x => x.id === id) || TOOL_GROUPS[0];
+  document.getElementById("toolPanel").innerHTML = `
+    <div class="tool-panel-head">
+      <h3>${esc(g.name)} ${g.wip ? '<span class="wip-badge">WIP</span>' : ""}</h3>
+      <p>${esc(g.desc)}</p>
+      <span class="count">${g.count} tool</span>
+    </div>
+    ${g.subgroups.map(s => `
+      <div class="subgroup">
+        <h4>${esc(s.name)} <span class="rule"></span><span class="n">${s.tools.length}</span></h4>
+        <div class="chips">${s.tools.map(t => `<span class="chip">${esc(t)}</span>`).join("")}</div>
+      </div>`).join("")}`;
+}
+
+/* =========================================================
+   Latency chart
+   ========================================================= */
+const state = { size: "100 MB", auto: false };
+
+function renderLatency() {
+  const src = state.auto ? LAT_ON : LAT_OFF;
+  const data = src[state.size];
+  document.getElementById("latencyLegend").innerHTML = legendHtml(CFG);
+
+  const W = 1080, padL = 112, padR = 86, padT = 14, rowH = 44;
+  const H = padT + OPS.length * rowH + 34;
+  const plotW = W - padL - padR;
+  const maxVal = Math.max(...OPS.flatMap(op => data[op]));
+  const xMax = niceMaxLog(maxVal);
+  const xMin = 0.03;
+  const X = v => padL + logPos(v, xMin, xMax) * plotW;
+  const ticks = [0.1, 1, 10, 100, 1000, 10000].filter(t => t <= xMax);
+
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Latency theo thao tác, ${state.size}">`;
+  // grid
+  for (const t of ticks) {
+    const x = X(t);
+    s += `<line x1="${x}" y1="${padT}" x2="${x}" y2="${H - 26}" stroke="#e8edf4" stroke-width="1"/>`;
+    s += `<text x="${x}" y="${H - 9}" text-anchor="middle" font-size="10" fill="#94a3b8">${t >= 1000 ? (t / 1000) + "k" : t}</text>`;
+  }
+  // rows
+  OPS.forEach((op, i) => {
+    const y0 = padT + i * rowH;
+    s += `<rect x="0" y="${y0}" width="${W}" height="${rowH}" fill="${i % 2 ? "#fafbfd" : "#ffffff"}"/>`;
+    s += `<text x="${padL - 14}" y="${y0 + 27}" text-anchor="end" font-size="12.5" font-weight="600" fill="#334155">${esc(op)}</text>`;
+    CFG.forEach((c, j) => {
+      const v = data[op][j];
+      const barH = 9, gap = 3;
+      const y = y0 + 8 + j * (barH + gap);
+      const w = v === 0 ? 0 : Math.max(X(v) - padL, 1.6);
+      s += `<rect x="${padL}" y="${y}" width="${w}" height="${barH}" rx="2" fill="${c.color}" opacity="0.94"><title>${esc(op)} · ${esc(c.label)}: ${fmtMs(v)} ms</title></rect>`;
+      const tx = padL + w + 7;
+      const label = v === 0 ? "0" : fmtMs(v);
+      const anchor = tx > W - 12 ? "end" : "start";
+      const lx = tx > W - 12 ? W - 12 : tx;
+      s += `<text x="${lx}" y="${y + barH - 0.5}" text-anchor="${anchor}" font-size="9.6" fill="#64748b" font-variant-numeric="tabular-nums">${label}</text>`;
+    });
+  });
+  s += `<line x1="${padL}" y1="${padT}" x2="${padL}" y2="${H - 26}" stroke="#cbd5e1"/>`;
+  s += `</svg>`;
+  document.getElementById("latencyChart").innerHTML = s;
+}
+
+/* =========================================================
+   RSS chart
+   ========================================================= */
+function renderRss() {
+  document.getElementById("rssLegend").innerHTML = legendHtml(CFG);
+  const W = 560, H = 360, padL = 48, padR = 12, padT = 30, padB = 50;
+  const plotW = W - padL - padR, plotH = H - padT - padB;
+  const sizes = ["10 MB", "100 MB", "500 MB"];
+  const max = 2700;
+  const Y = v => padT + plotH - (v / max) * plotH;
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Peak RSS theo kích thước">`;
+  for (let t = 0; t <= 2500; t += 500) {
+    const y = Y(t);
+    s += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#e8edf4"/>`;
+    s += `<text x="${padL - 8}" y="${y + 3.5}" text-anchor="end" font-size="10.5" fill="#94a3b8">${t}</text>`;
+  }
+  const groupW = plotW / sizes.length;
+  sizes.forEach((size, i) => {
+    const cx = padL + groupW * i + groupW / 2;
+    const barW = 36, gap = 8;
+    const totalW = CFG.length * barW + (CFG.length - 1) * gap;
+    const x0 = cx - totalW / 2;
+    CFG.forEach((c, j) => {
+      const v = RSS_OFF[size][j];
+      const x = x0 + j * (barW + gap);
+      const y = Y(v);
+      s += `<rect x="${x}" y="${y}" width="${barW}" height="${padT + plotH - y}" rx="4" fill="${c.color}" opacity="0.92"><title>${size} · ${c.label}: ${fmt(v, 1)} MB</title></rect>`;
+      s += `<text x="${x + barW / 2}" y="${y - 8}" text-anchor="middle" font-size="10" fill="#475569">${Math.round(v).toLocaleString("en-US")}</text>`;
+    });
+    s += `<text x="${cx}" y="${H - 18}" text-anchor="middle" font-size="12" font-weight="700" fill="#334155">${size}</text>`;
+  });
+  s += `<text x="${padL - 8}" y="${padT - 12}" text-anchor="end" font-size="10" fill="#94a3b8">MB</text>`;
+  s += `</svg>`;
+  document.getElementById("rssChart").innerHTML = s;
+}
+
+/* =========================================================
+   Startup chart
+   ========================================================= */
+function renderStartup() {
+  const W = 560, H = 210, padL = 146, padR = 18, padT = 20, rowH = 66;
+  const plotW = W - padL - padR;
+  const xMin = 1, xMax = 1000;
+  const X = v => padL + logPos(v, xMin, xMax) * plotW;
+  const ticks = [1, 10, 100, 1000];
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Startup đến MCP initialize">`;
+  for (const t of ticks) {
+    const x = X(t);
+    s += `<line x1="${x}" y1="${padT}" x2="${x}" y2="${H - 28}" stroke="#e8edf4"/>`;
+    s += `<text x="${x}" y="${H - 10}" text-anchor="middle" font-size="10" fill="#94a3b8">${t} ms</text>`;
+  }
+  STARTUP.forEach((row, i) => {
+    const y = padT + i * rowH;
+    const val = row.rust ?? row.pandas;
+    const color = row.rust != null ? CFG[0].color : CFG[1].color;
+    const name = row.rust != null ? "Rust MCP" : "Python + pandas";
+    const w = Math.max(X(val) - padL, 3);
+    s += `<text x="${padL - 12}" y="${y + 30}" text-anchor="end" font-size="12" font-weight="600" fill="#334155">${name}</text>`;
+    s += `<rect x="${padL}" y="${y + 15}" width="${w}" height="25" rx="4" fill="${color}"><title>${name}: ${fmt(val, 2)} ms</title></rect>`;
+    const inside = padL + w > W - 80;
+    s += `<text x="${inside ? padL + w - 7 : padL + w + 7}" y="${y + 32}" text-anchor="${inside ? "end" : "start"}"
+      font-size="11" font-weight="700" fill="${inside ? "#ffffff" : "#475569"}">${fmt(val, 2)} ms</text>`;
+  });
+  s += `<line x1="${padL}" y1="${padT}" x2="${padL}" y2="${H - 28}" stroke="#cbd5e1"/>`;
+  s += `</svg>`;
+  document.getElementById("startupChart").innerHTML = s;
+}
+
+/* =========================================================
+   Flow chart
+   ========================================================= */
+function renderFlow() {
+  document.getElementById("flowLegend").innerHTML = legendHtml([CFG[0], CFG[1]]);
+  const W = 1080, H = 292, padL = 190, padR = 26, padT = 16, rowH = 64;
+  const plotW = W - padL - padR;
+  const xMin = 100, xMax = 40000;
+  const X = v => padL + logPos(v, xMin, xMax) * plotW;
+  const ticks = [100, 1000, 10000];
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Latency luồng qua stdio">`;
+  for (const t of ticks) {
+    const x = X(t);
+    s += `<line x1="${x}" y1="${padT}" x2="${x}" y2="${H - 28}" stroke="#e8edf4"/>`;
+    s += `<text x="${x}" y="${H - 10}" text-anchor="middle" font-size="10" fill="#94a3b8">${t >= 1000 ? (t / 1000) + "k" : t} ms</text>`;
+  }
+  FLOW.forEach((row, i) => {
+    const y = padT + i * rowH;
+    s += `<text x="${padL - 16}" y="${y + 24}" text-anchor="end" font-size="12.5" font-weight="600" fill="#334155">${esc(row.label)}</text>`;
+    s += `<text x="${padL - 16}" y="${y + 41}" text-anchor="end" font-size="10.5" font-weight="700" fill="#c2410c">−${row.cut}%</text>`;
+    [["rust", row.rust], ["pandas", row.pandas]].forEach(([k, val], j) => {
+      const c = k === "rust" ? CFG[0] : CFG[1];
+      const by = y + 6 + j * 24;
+      const w = Math.max(X(val) - padL, 2.5);
+      s += `<rect x="${padL}" y="${by}" width="${w}" height="18" rx="3" fill="${c.color}" opacity="0.94"><title>${row.label} · ${c.label}: ${fmt(val, 2)} ms</title></rect>`;
+      const inside = padL + w > W - 130;
+      s += `<text x="${inside ? padL + w - 8 : padL + w + 8}" y="${by + 13}" text-anchor="${inside ? "end" : "start"}"
+        font-size="10.5" font-weight="600" fill="${inside ? "#ffffff" : "#64748b"}">${fmt(val, 2)} ms</text>`;
+    });
+  });
+  s += `<line x1="${padL}" y1="${padT}" x2="${padL}" y2="${H - 28}" stroke="#cbd5e1"/>`;
+  s += `</svg>`;
+  document.getElementById("flowChart").innerHTML = s;
+}
+
+/* =========================================================
+   Multi-session chart
+   ========================================================= */
+function renderMulti() {
+  const W = 1080, H = 340, padL = 62, padR = 130, padT = 24, padB = 54;
+  const plotW = W - padL - padR, plotH = H - padT - padB;
+  const yMax = 10;
+  const xs = MULTI.n.map((_, i) => padL + (i / (MULTI.n.length - 1)) * plotW);
+  const Y = v => padT + plotH - (v / yMax) * plotH;
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Throughput nhiều session">`;
+  for (let t = 0; t <= 10; t += 2) {
+    const y = Y(t);
+    s += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#e8edf4"/>`;
+    s += `<text x="${padL - 10}" y="${y + 3.5}" text-anchor="end" font-size="10" fill="#94a3b8">${t}</text>`;
+  }
+  MULTI.n.forEach((n, i) => {
+    s += `<text x="${xs[i]}" y="${H - 24}" text-anchor="middle" font-size="12" font-weight="700" fill="#334155">N=${n}</text>`;
+  });
+  s += `<text x="${padL - 10}" y="${padT - 8}" text-anchor="end" font-size="10" fill="#94a3b8">sess/s</text>`;
+
+  const series = [
+    { key: "shared", label: "shared", color: CFG[0].color, vals: MULTI.shared },
+    { key: "processes", label: "processes", color: CFG[1].color, vals: MULTI.processes }
+  ];
+  for (const ser of series) {
+    const pts = ser.vals.map((v, i) => `${xs[i]},${Y(v)}`).join(" ");
+    s += `<polyline points="${pts}" fill="none" stroke="${ser.color}" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>`;
+    ser.vals.forEach((v, i) => {
+      const other = ser.key === "shared" ? MULTI.processes[i] : MULTI.shared[i];
+      const above = v >= other;
+      s += `<circle cx="${xs[i]}" cy="${Y(v)}" r="5" fill="#fff" stroke="${ser.color}" stroke-width="3"><title>${ser.label} · N=${MULTI.n[i]}: ${fmt(v, 2)} sess/s</title></circle>`;
+      s += `<text x="${xs[i]}" y="${Y(v) + (above ? -12 : 19)}" text-anchor="middle" font-size="10" font-weight="700" fill="${ser.color}">${fmt(v, 2)}</text>`;
+    });
+    const lastY = Y(ser.vals[ser.vals.length - 1]);
+    s += `<text x="${xs[xs.length - 1] + 16}" y="${lastY + 4}" font-size="11.5" font-weight="700" fill="${ser.color}">${ser.label}</text>`;
+  }
+  s += `<line x1="${padL}" y1="${padT}" x2="${padL}" y2="${H - 38}" stroke="#cbd5e1"/>`;
+  s += `</svg>`;
+  document.getElementById("multiChart").innerHTML = s;
+}
+
+/* =========================================================
+   Wiring
+   ========================================================= */
+function init() {
+  renderDonut();
+  renderLegend();
+  renderTabs();
+  renderToolPanel("csv");
+  renderLatency();
+  renderRss();
+  renderStartup();
+  renderFlow();
+  renderMulti();
+
+  const seg = document.getElementById("sizeSegment");
+  seg.querySelectorAll("button").forEach(btn => {
+    btn.addEventListener("click", () => {
+      state.size = btn.dataset.size;
+      seg.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b === btn)));
+      renderLatency();
+    });
+  });
+  document.getElementById("autoSaveToggle").addEventListener("change", e => {
+    state.auto = e.target.checked;
+    renderLatency();
+  });
+}
+
+document.addEventListener("DOMContentLoaded", init);
+</script>
+</body>
+</html>
