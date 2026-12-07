@@ -1138,3 +1138,81 @@ fn export_parquet_over_mcp() {
         Some(300)
     );
 }
+
+#[test]
+fn workbook_sessions_work_over_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Server::start();
+
+    let created = s.call("create_excel", json!({"sheet_names": ["Data", "Summary"]}));
+    assert_eq!(created["success"], true, "create workbook={created}");
+    let workbook_id = created["workbook"]["workbook_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(created["workbook"]["sheet_count"], 2);
+
+    let saved_path = dir.path().join("workbook.xlsx");
+    let saved = s.call(
+        "save_excel",
+        json!({"workbook_id": workbook_id, "file_path": saved_path.to_string_lossy()}),
+    );
+    assert_eq!(saved["success"], true, "save workbook={saved}");
+    assert!(saved_path.exists());
+
+    let conflict = s.call(
+        "load_excel",
+        json!({"file_path": saved_path.to_string_lossy()}),
+    );
+    assert_eq!(
+        conflict["success"], false,
+        "second owner must conflict={conflict}"
+    );
+    let closed = s.call("close_excel", json!({"workbook_id": workbook_id}));
+    assert_eq!(closed["closed"], true);
+
+    let loaded = s.call(
+        "load_excel",
+        json!({"file_path": saved_path.to_string_lossy()}),
+    );
+    assert_eq!(loaded["success"], true, "load workbook={loaded}");
+    let loaded_id = loaded["workbook"]["workbook_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(loaded["workbook"]["sheets"][1]["name"], "Summary");
+
+    let clone = s.call("clone_workbook", json!({"workbook_id": loaded_id}));
+    assert_eq!(clone["success"], true, "clone workbook={clone}");
+    let clone_id = clone["workbook"]["workbook_id"].as_str().unwrap();
+    let compared = s.call(
+        "compare_workbooks",
+        json!({"left_workbook_id": loaded_id, "right_workbook_id": clone_id}),
+    );
+    assert_eq!(compared["success"], true, "compare workbook={compared}");
+    assert_eq!(compared["comparison"]["changed_cells"], 0);
+
+    let exported_path = dir.path().join("summary.xlsx");
+    let exported = s.call(
+        "export_excel",
+        json!({"workbook_id": loaded_id, "file_path": exported_path.to_string_lossy(), "sheet_name": "Summary"}),
+    );
+    assert_eq!(exported["success"], true, "export sheet={exported}");
+    let exported_book = s.call(
+        "load_excel",
+        json!({"file_path": exported_path.to_string_lossy()}),
+    );
+    assert_eq!(exported_book["workbook"]["sheet_count"], 1);
+
+    for id in [
+        loaded_id,
+        clone_id.to_string(),
+        exported_book["workbook"]["workbook_id"]
+            .as_str()
+            .unwrap()
+            .to_string(),
+    ] {
+        let closed = s.call("close_excel", json!({"workbook_id": id}));
+        assert_eq!(closed["closed"], true, "close workbook={closed}");
+    }
+}

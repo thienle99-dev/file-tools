@@ -295,6 +295,54 @@ pub struct ProfileDataParams {
     pub max_rows: Option<usize>,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct LoadExcelParams {
+    pub file_path: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CreateExcelParams {
+    #[serde(default)]
+    pub sheet_names: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct WorkbookIdParams {
+    pub workbook_id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SaveExcelParams {
+    pub workbook_id: String,
+    #[serde(default)]
+    pub file_path: Option<String>,
+    #[serde(default)]
+    pub overwrite: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ExportExcelParams {
+    pub workbook_id: String,
+    pub file_path: String,
+    #[serde(default)]
+    pub sheet_name: Option<String>,
+    #[serde(default)]
+    pub overwrite: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CloneWorkbookParams {
+    pub workbook_id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CompareWorkbooksParams {
+    pub left_workbook_id: String,
+    pub right_workbook_id: String,
+    #[serde(default)]
+    pub max_cells: Option<usize>,
+}
+
 /// One filter condition.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct FilterCondition {

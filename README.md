@@ -17,6 +17,7 @@ CSV tools written in **Rust + Polars**, exposed over **MCP** (stdio/HTTP). Porte
 ## Features
 
 - **36 CSV and server tools** for loading, inspecting, transforming, tracking, and saving CSV sessions.
+- **8 Excel workbook tools** for multi-sheet loading, saving, export, cloning, and comparison.
 - **30 text/Markdown and file-agent tools** for text I/O, navigation, search, patching, file management, archives, tables, and document checks.
 - **History**: snapshot after every operation, undo/redo moves exactly one step.
 - **Auto-save**: off by default; supports after-operation / periodic / hybrid × overwrite / backup / versioned / custom.
@@ -24,12 +25,20 @@ CSV tools written in **Rust + Polars**, exposed over **MCP** (stdio/HTTP). Porte
 
 ## MCP tools
 
-Every operation on loaded data uses a `session_id`. `load_csv` and `load_csv_from_content` create a session when `session_id` is omitted; they return the ID to use in later calls. Parameters marked optional can be omitted.
+CSV operations use a `session_id`; Excel workbook operations use a `workbook_id`. `load_csv` and `load_csv_from_content` create a session when `session_id` is omitted. Parameters marked optional can be omitted.
 
 | Tool | Mô tả | Tham số chính |
 | --- | --- | --- |
 | `health_check` | Kiểm tra server và số session đang hoạt động. | Không có |
 | `get_server_info` | Xem phiên bản, giới hạn runtime và định dạng hỗ trợ. | Không có |
+| `load_excel` | Mở workbook và nạp mọi sheet vào một workbook session. | `file_path` |
+| `create_excel` | Tạo workbook session mới với các sheet rỗng. | tùy chọn `sheet_names`; mặc định `Sheet1` |
+| `get_workbook_info` | Xem đường dẫn, dung lượng, số sheet và kích thước từng sheet. | `workbook_id` |
+| `save_excel` | Lưu toàn bộ sheet trong session ra XLSX. | `workbook_id`; tùy chọn `file_path`, `overwrite` |
+| `export_excel` | Xuất tất cả sheet hoặc một sheet sang XLSX khác. | `workbook_id`, `file_path`; tùy chọn `sheet_name`, `overwrite` |
+| `close_excel` | Đóng workbook session và giải phóng dữ liệu trong bộ nhớ. | `workbook_id` |
+| `clone_workbook` | Nhân bản workbook session cùng các sheet và dữ liệu. | `workbook_id` |
+| `compare_workbooks` | So sánh tên sheet, kích thước và ô giữa hai workbook session. | `left_workbook_id`, `right_workbook_id`; tùy chọn `max_cells` |
 | `preview_data` | Xem head, tail và trang dữ liệu; có thể chọn cột. | `session_id`; tùy chọn `columns`, `offset`, `limit`, `head_rows`, `tail_rows` |
 | `get_schema` | Xem tên cột, dtype và null quan sát được. | `session_id` |
 | `describe_data` | Thống kê count, null, unique, min/max/mean/median/std và giá trị phổ biến trên tối đa 100.000 dòng đầu. | `session_id`; tùy chọn `max_rows` |

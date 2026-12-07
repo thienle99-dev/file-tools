@@ -50,6 +50,7 @@ polars = { version = "0.55", default-features = false, features = [
     "parquet",
 ] }
 polars-io = { version = "0.55", default-features = false, features = ["ipc"] }
+calamine = "=0.39.0"
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -17,6 +17,7 @@ use crate::config::Config;
 use crate::features::csv::engine::transformations as tf;
 use crate::features::csv::service::{CsvService, ServiceError};
 use crate::features::csv::session::manager::SessionManager;
+use crate::features::excel::WorkbookManager;
 use crate::server::ServerInfo;
 use crate::shared::file_io::write_coordinator::WriteCoordinator;
 
@@ -29,6 +30,7 @@ pub struct CsvServer {
     service: Arc<CsvService>,
     sessions: Arc<SessionManager>,
     coordinator: Arc<WriteCoordinator>,
+    workbooks: Arc<WorkbookManager>,
 }
 
 /// Result of `health_check`.
@@ -155,11 +157,16 @@ impl CsvServer {
             coordinator.clone(),
         ));
         let service = Arc::new(CsvService::new(sessions.clone(), coordinator.clone()));
+        let workbooks = Arc::new(WorkbookManager::new(
+            config.max_sessions,
+            coordinator.clone(),
+        ));
         Self {
             info: ServerInfo::from_config(config),
             service,
             sessions,
             coordinator,
+            workbooks,
         }
     }
 
@@ -227,6 +234,178 @@ impl CsvServer {
                 .map(|s| s.to_string())
                 .collect(),
         })
+    }
+
+    #[tool(description = "Load every worksheet from an Excel workbook into a multi-sheet session.")]
+    async fn load_excel(
+        &self,
+        Parameters(p): Parameters<LoadExcelParams>,
+    ) -> Json<serde_json::Value> {
+        match self
+            .workbooks
+            .load(
+                std::path::Path::new(&p.file_path),
+                self.info.max_file_size_bytes,
+            )
+            .await
+        {
+            Ok(snapshot) => match self.workbooks.info(&snapshot.workbook_id).await {
+                Ok(info) => Json(serde_json::json!({"success": true, "workbook": info})),
+                Err(error) => Json(serde_json::json!({"success": false, "error": error})),
+            },
+            Err(error) => Json(serde_json::json!({
+                "success": false,
+                "error": error,
+                "code": error.split(':').next().unwrap_or("excel_read_error"),
+            })),
+        }
+    }
+
+    #[tool(description = "Create an in-memory workbook session with one or more empty sheets.")]
+    async fn create_excel(
+        &self,
+        Parameters(p): Parameters<CreateExcelParams>,
+    ) -> Json<serde_json::Value> {
+        match self.workbooks.create(p.sheet_names).await {
+            Ok(snapshot) => match self.workbooks.info(&snapshot.workbook_id).await {
+                Ok(info) => Json(serde_json::json!({"success": true, "workbook": info})),
+                Err(error) => Json(serde_json::json!({"success": false, "error": error})),
+            },
+            Err(error) => Json(serde_json::json!({
+                "success": false,
+                "error": error,
+                "code": error.split(':').next().unwrap_or("excel_error"),
+            })),
+        }
+    }
+
+    #[tool(description = "Get workbook file metadata and per-sheet dimensions and columns.")]
+    async fn get_workbook_info(
+        &self,
+        Parameters(p): Parameters<WorkbookIdParams>,
+    ) -> Json<serde_json::Value> {
+        match self.workbooks.info(&p.workbook_id).await {
+            Ok(info) => Json(serde_json::json!({"success": true, "workbook": info})),
+            Err(error) => Json(serde_json::json!({
+                "success": false,
+                "error": error,
+                "code": "invalid_workbook",
+            })),
+        }
+    }
+
+    #[tool(description = "Save every sheet in a workbook session to an XLSX file.")]
+    async fn save_excel(
+        &self,
+        Parameters(p): Parameters<SaveExcelParams>,
+    ) -> Json<serde_json::Value> {
+        match self
+            .workbooks
+            .save(
+                &p.workbook_id,
+                p.file_path.as_deref().map(std::path::Path::new),
+                p.overwrite.unwrap_or(false),
+            )
+            .await
+        {
+            Ok((path, bytes)) => Json(serde_json::json!({
+                "success": true,
+                "workbook_id": p.workbook_id,
+                "file_path": path.to_string_lossy(),
+                "bytes": bytes,
+            })),
+            Err(error) => Json(serde_json::json!({
+                "success": false,
+                "error": error,
+                "code": error.split(':').next().unwrap_or("excel_write_error"),
+            })),
+        }
+    }
+
+    #[tool(description = "Export all sheets or one named sheet to a separate XLSX file.")]
+    async fn export_excel(
+        &self,
+        Parameters(p): Parameters<ExportExcelParams>,
+    ) -> Json<serde_json::Value> {
+        match self
+            .workbooks
+            .export(
+                &p.workbook_id,
+                std::path::Path::new(&p.file_path),
+                p.sheet_name.as_deref(),
+                p.overwrite.unwrap_or(false),
+            )
+            .await
+        {
+            Ok(bytes) => Json(serde_json::json!({
+                "success": true,
+                "workbook_id": p.workbook_id,
+                "file_path": p.file_path,
+                "sheet_name": p.sheet_name,
+                "bytes": bytes,
+            })),
+            Err(error) => Json(serde_json::json!({
+                "success": false,
+                "error": error,
+                "code": error.split(':').next().unwrap_or("excel_export_error"),
+            })),
+        }
+    }
+
+    #[tool(description = "Close a workbook session and release its in-memory sheets.")]
+    async fn close_excel(
+        &self,
+        Parameters(p): Parameters<WorkbookIdParams>,
+    ) -> Json<serde_json::Value> {
+        let closed = self.workbooks.close(&p.workbook_id).await;
+        Json(serde_json::json!({
+            "success": closed,
+            "workbook_id": p.workbook_id,
+            "closed": closed,
+        }))
+    }
+
+    #[tool(description = "Clone a workbook session, including every worksheet and its data.")]
+    async fn clone_workbook(
+        &self,
+        Parameters(p): Parameters<CloneWorkbookParams>,
+    ) -> Json<serde_json::Value> {
+        match self.workbooks.clone_workbook(&p.workbook_id).await {
+            Ok(snapshot) => match self.workbooks.info(&snapshot.workbook_id).await {
+                Ok(info) => Json(serde_json::json!({"success": true, "workbook": info})),
+                Err(error) => Json(serde_json::json!({"success": false, "error": error})),
+            },
+            Err(error) => Json(serde_json::json!({
+                "success": false,
+                "error": error,
+                "code": error.split(':').next().unwrap_or("invalid_workbook"),
+            })),
+        }
+    }
+
+    #[tool(
+        description = "Compare worksheet names, dimensions, and cell values between workbook sessions."
+    )]
+    async fn compare_workbooks(
+        &self,
+        Parameters(p): Parameters<CompareWorkbooksParams>,
+    ) -> Json<serde_json::Value> {
+        match self
+            .workbooks
+            .compare(
+                &p.left_workbook_id,
+                &p.right_workbook_id,
+                p.max_cells.unwrap_or(1_000_000),
+            )
+            .await
+        {
+            Ok(comparison) => Json(serde_json::json!({"success": true, "comparison": comparison})),
+            Err(error) => Json(serde_json::json!({
+                "success": false,
+                "error": error,
+                "code": error.split(':').next().unwrap_or("excel_compare_error"),
+            })),
+        }
     }
 
     #[tool(description = "Read a UTF-8 text file, including Markdown files.")]
@@ -2192,6 +2371,14 @@ mod tests {
         for expected in [
             "health_check",
             "get_server_info",
+            "load_excel",
+            "create_excel",
+            "get_workbook_info",
+            "save_excel",
+            "export_excel",
+            "close_excel",
+            "clone_workbook",
+            "compare_workbooks",
             "preview_data",
             "get_schema",
             "describe_data",

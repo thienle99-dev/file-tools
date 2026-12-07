@@ -159,7 +159,8 @@ fn main() -> ExitCode {
     };
 
     // Check for duplicate tool names before inserting routes.
-    let registrations = file_tools::features::csv::registrations();
+    let mut registrations = file_tools::features::csv::registrations();
+    registrations.extend(file_tools::features::excel::registrations());
     if let Err(e) = check_unique(&registrations) {
         eprintln!("khởi động thất bại: {e}");
         return ExitCode::FAILURE;
