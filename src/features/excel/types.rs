@@ -15,6 +15,10 @@ pub struct WorkbookSheet {
     pub protection: SheetProtectionState,
     pub cell_metadata: BTreeMap<(usize, usize), CellMetadata>,
     pub merged_ranges: Vec<CellRange>,
+    pub row_heights: BTreeMap<usize, f64>,
+    pub column_widths: BTreeMap<usize, f64>,
+    pub hidden_rows: HashSet<usize>,
+    pub hidden_columns: HashSet<usize>,
 }
 
 #[derive(Debug, Clone, Default)]

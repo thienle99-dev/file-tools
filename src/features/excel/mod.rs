@@ -48,6 +48,14 @@ pub fn registrations() -> Vec<ToolRegistration> {
         "merge_cells",
         "unmerge_cells",
         "get_used_range",
+        "insert_excel_rows",
+        "delete_excel_rows",
+        "insert_excel_columns",
+        "delete_excel_columns",
+        "set_row_height",
+        "set_column_width",
+        "set_row_visibility",
+        "set_column_visibility",
     ]
     .into_iter()
     .map(|name| ToolRegistration {

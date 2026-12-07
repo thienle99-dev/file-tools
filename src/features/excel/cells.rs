@@ -11,6 +11,99 @@ use super::types::{CellRange, WorkbookSheet};
 const MAX_RANGE_CELLS: usize = 100_000;
 
 impl WorkbookManager {
+    pub async fn edit_excel_rows(
+        &self,
+        id: &str,
+        sheet_name: &str,
+        start: usize,
+        count: usize,
+        insert: bool,
+    ) -> Result<Value, String> {
+        shift_axis(self, id, sheet_name, start, count, insert, true).await
+    }
+
+    pub async fn edit_excel_columns(
+        &self,
+        id: &str,
+        sheet_name: &str,
+        start: usize,
+        count: usize,
+        insert: bool,
+    ) -> Result<Value, String> {
+        shift_axis(self, id, sheet_name, start, count, insert, false).await
+    }
+
+    pub async fn set_row_height(
+        &self,
+        id: &str,
+        sheet_name: &str,
+        row: usize,
+        height: f64,
+    ) -> Result<Value, String> {
+        if row == 0 || row > 1_048_576 || !height.is_finite() || !(0.0..=409.0).contains(&height) {
+            return Err(
+                "invalid_row_height: row must be within Excel limits and height between 0 and 409"
+                    .into(),
+            );
+        }
+        let handle = self.handle(id).await?;
+        let mut record = handle.write().await;
+        let sheet = find_sheet_mut(&mut record.sheets, sheet_name)?;
+        sheet.row_heights.insert(row, height);
+        Ok(json!({"row":row,"height":height}))
+    }
+
+    pub async fn set_column_width(
+        &self,
+        id: &str,
+        sheet_name: &str,
+        column: usize,
+        width: f64,
+    ) -> Result<Value, String> {
+        if column == 0 || column > 16_384 || !width.is_finite() || !(0.0..=255.0).contains(&width) {
+            return Err("invalid_column_width: column must be within Excel limits and width between 0 and 255".into());
+        }
+        let handle = self.handle(id).await?;
+        let mut record = handle.write().await;
+        let sheet = find_sheet_mut(&mut record.sheets, sheet_name)?;
+        sheet.column_widths.insert(column, width);
+        Ok(json!({"column":column,"width":width}))
+    }
+
+    pub async fn set_row_visibility(
+        &self,
+        id: &str,
+        sheet_name: &str,
+        row: usize,
+        hidden: bool,
+    ) -> Result<Value, String> {
+        if row == 0 || row > 1_048_576 {
+            return Err("invalid_row: outside Excel limits".into());
+        }
+        let handle = self.handle(id).await?;
+        let mut record = handle.write().await;
+        let sheet = find_sheet_mut(&mut record.sheets, sheet_name)?;
+        set_hidden(&mut sheet.hidden_rows, row, hidden);
+        Ok(json!({"row":row,"hidden":hidden}))
+    }
+
+    pub async fn set_column_visibility(
+        &self,
+        id: &str,
+        sheet_name: &str,
+        column: usize,
+        hidden: bool,
+    ) -> Result<Value, String> {
+        if column == 0 || column > 16_384 {
+            return Err("invalid_column: outside Excel limits".into());
+        }
+        let handle = self.handle(id).await?;
+        let mut record = handle.write().await;
+        let sheet = find_sheet_mut(&mut record.sheets, sheet_name)?;
+        set_hidden(&mut sheet.hidden_columns, column, hidden);
+        Ok(json!({"column":column,"hidden":hidden}))
+    }
+
     pub async fn read_cell(&self, id: &str, sheet_name: &str, cell: &str) -> Result<Value, String> {
         let (row, column) = parse_cell(cell)?;
         let handle = self.handle(id).await?;
@@ -513,6 +606,165 @@ impl WorkbookManager {
         Ok(
             json!({"used_range":if rows==0||cols==0{Value::Null}else{json!(format!("A1:{}{}",column_name(cols),rows))},"rows":rows,"columns":cols}),
         )
+    }
+}
+
+async fn shift_axis(
+    manager: &WorkbookManager,
+    id: &str,
+    sheet_name: &str,
+    start: usize,
+    count: usize,
+    insert: bool,
+    rows_axis: bool,
+) -> Result<Value, String> {
+    let limit = if rows_axis { 1_048_576 } else { 16_384 };
+    if start == 0 || count == 0 || start > limit || count > limit {
+        return Err("invalid_dimension: start and count must be within Excel limits".into());
+    }
+    let end = start
+        .checked_add(count - 1)
+        .ok_or("invalid_dimension: overflow")?;
+    if end > limit {
+        return Err("excel_dimensions_exceeded: operation exceeds worksheet limits".into());
+    }
+    let handle = manager.handle(id).await?;
+    let mut record = handle.write().await;
+    let sheet = find_sheet_mut(&mut record.sheets, sheet_name)?;
+    let mut grid = frame_grid(&sheet.frame);
+    let current = if rows_axis {
+        grid.len()
+    } else {
+        grid.iter().map(Vec::len).max().unwrap_or(0)
+    };
+    if insert {
+        if start > current.saturating_add(1) {
+            return Err(
+                "invalid_dimension: insertion must be within or adjacent to used range".into(),
+            );
+        }
+        if current.checked_add(count).is_none_or(|next| next > limit) {
+            return Err("excel_dimensions_exceeded: operation exceeds worksheet limits".into());
+        }
+        if rows_axis {
+            let width = grid.iter().map(Vec::len).max().unwrap_or(0);
+            for _ in 0..count {
+                grid.insert(start - 1, vec![Value::Null; width]);
+            }
+        } else {
+            for row in &mut grid {
+                for _ in 0..count {
+                    row.insert(start - 1, Value::Null);
+                }
+            }
+        }
+    } else {
+        if start > current || end > current {
+            return Err("invalid_dimension: deletion must fall within used range".into());
+        }
+        if rows_axis {
+            grid.drain(start - 1..end);
+        } else {
+            for row in &mut grid {
+                row.drain(start - 1..end);
+            }
+        }
+    }
+    sheet.frame = grid_frame(grid)?;
+    remap_sheet_metadata(sheet, start, count, insert, rows_axis);
+    Ok(
+        json!({"workbook_id":id,"sheet_name":sheet_name,"start":start,"count":count,"operation":if insert{"inserted"}else{"deleted"},"dimension":if rows_axis{"rows"}else{"columns"}}),
+    )
+}
+
+fn remap_sheet_metadata(
+    sheet: &mut WorkbookSheet,
+    start: usize,
+    count: usize,
+    insert: bool,
+    rows_axis: bool,
+) {
+    let shift = |index: usize| -> Option<usize> {
+        if insert {
+            if index >= start {
+                index.checked_add(count)
+            } else {
+                Some(index)
+            }
+        } else if index >= start && index < start + count {
+            None
+        } else if index >= start + count {
+            Some(index - count)
+        } else {
+            Some(index)
+        }
+    };
+    let mut metadata = std::collections::BTreeMap::new();
+    for ((row, column), value) in std::mem::take(&mut sheet.cell_metadata) {
+        let key = if rows_axis {
+            shift(row).map(|r| (r, column))
+        } else {
+            shift(column).map(|c| (row, c))
+        };
+        if let Some(key) = key {
+            metadata.insert(key, value);
+        }
+    }
+    sheet.cell_metadata = metadata;
+    let mut ranges = Vec::new();
+    for mut range in std::mem::take(&mut sheet.merged_ranges) {
+        let (first, last) = if rows_axis {
+            (range.start_row, range.end_row)
+        } else {
+            (range.start_column, range.end_column)
+        };
+        if !insert && first < start + count && last >= start {
+            continue;
+        }
+        let (Some(new_first), Some(new_last)) = (shift(first), shift(last)) else {
+            continue;
+        };
+        if rows_axis {
+            range.start_row = new_first;
+            range.end_row = new_last;
+        } else {
+            range.start_column = new_first;
+            range.end_column = new_last;
+        }
+        ranges.push(range);
+    }
+    sheet.merged_ranges = ranges;
+    if rows_axis {
+        sheet.row_heights = remap_index_map(std::mem::take(&mut sheet.row_heights), &shift);
+        sheet.hidden_rows = remap_index_set(std::mem::take(&mut sheet.hidden_rows), &shift);
+    } else {
+        sheet.column_widths = remap_index_map(std::mem::take(&mut sheet.column_widths), &shift);
+        sheet.hidden_columns = remap_index_set(std::mem::take(&mut sheet.hidden_columns), &shift);
+    }
+}
+
+fn remap_index_map<T>(
+    source: std::collections::BTreeMap<usize, T>,
+    shift: &impl Fn(usize) -> Option<usize>,
+) -> std::collections::BTreeMap<usize, T> {
+    source
+        .into_iter()
+        .filter_map(|(index, value)| shift(index).map(|next| (next, value)))
+        .collect()
+}
+
+fn remap_index_set(
+    source: std::collections::HashSet<usize>,
+    shift: &impl Fn(usize) -> Option<usize>,
+) -> std::collections::HashSet<usize> {
+    source.into_iter().filter_map(shift).collect()
+}
+
+fn set_hidden(hidden: &mut std::collections::HashSet<usize>, index: usize, value: bool) {
+    if value {
+        hidden.insert(index);
+    } else {
+        hidden.remove(&index);
     }
 }
 

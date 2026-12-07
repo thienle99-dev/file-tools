@@ -152,6 +152,26 @@ pub(super) fn write_xlsx(
                     .set_name(&sheet.name)
                     .map_err(std::io::Error::other)?;
                 write_sheet_to_worksheet(sheet, worksheet)?;
+                for (row, height) in &sheet.row_heights {
+                    worksheet
+                        .set_row_height((*row - 1) as u32, *height)
+                        .map_err(std::io::Error::other)?;
+                }
+                for row in &sheet.hidden_rows {
+                    worksheet
+                        .set_row_hidden((*row - 1) as u32)
+                        .map_err(std::io::Error::other)?;
+                }
+                for (column, width) in &sheet.column_widths {
+                    worksheet
+                        .set_column_width((*column - 1) as u16, *width)
+                        .map_err(std::io::Error::other)?;
+                }
+                for column in &sheet.hidden_columns {
+                    worksheet
+                        .set_column_hidden((*column - 1) as u16)
+                        .map_err(std::io::Error::other)?;
+                }
                 match sheet.visibility {
                     SheetVisibility::Visible => {}
                     SheetVisibility::Hidden => {

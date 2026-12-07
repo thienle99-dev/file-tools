@@ -1694,3 +1694,105 @@ fn cell_and_range_tools_work_over_mcp() {
         true
     );
 }
+
+#[test]
+fn row_and_column_tools_work_over_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Server::start();
+    let created = s.call("create_excel", json!({"sheet_names": ["Data"]}));
+    let workbook_id = created["workbook"]["workbook_id"].as_str().unwrap();
+    assert_eq!(s.call("write_range", json!({"workbook_id":workbook_id,"sheet_name":"Data","range":"A1:B3","values":[["name","amount"],["alpha",10],["beta",20]]}))["success"], true);
+
+    assert_eq!(
+        s.call(
+            "insert_excel_rows",
+            json!({"workbook_id":workbook_id,"sheet_name":"Data","start":3,"count":1})
+        )["success"],
+        true
+    );
+    assert_eq!(
+        s.call(
+            "read_cell",
+            json!({"workbook_id":workbook_id,"sheet_name":"Data","cell":"B4"})
+        )["result"]["value"],
+        20
+    );
+    assert_eq!(
+        s.call(
+            "delete_excel_rows",
+            json!({"workbook_id":workbook_id,"sheet_name":"Data","start":3,"count":1})
+        )["success"],
+        true
+    );
+    assert_eq!(
+        s.call(
+            "read_cell",
+            json!({"workbook_id":workbook_id,"sheet_name":"Data","cell":"B3"})
+        )["result"]["value"],
+        20
+    );
+
+    assert_eq!(
+        s.call(
+            "insert_excel_columns",
+            json!({"workbook_id":workbook_id,"sheet_name":"Data","start":2,"count":1})
+        )["success"],
+        true
+    );
+    assert_eq!(
+        s.call(
+            "read_cell",
+            json!({"workbook_id":workbook_id,"sheet_name":"Data","cell":"C3"})
+        )["result"]["value"],
+        20
+    );
+    assert_eq!(
+        s.call(
+            "delete_excel_columns",
+            json!({"workbook_id":workbook_id,"sheet_name":"Data","start":2,"count":1})
+        )["success"],
+        true
+    );
+    assert_eq!(
+        s.call(
+            "read_cell",
+            json!({"workbook_id":workbook_id,"sheet_name":"Data","cell":"B3"})
+        )["result"]["value"],
+        20
+    );
+
+    for (tool, args) in [
+        (
+            "set_row_height",
+            json!({"workbook_id":workbook_id,"sheet_name":"Data","row":2,"height":24}),
+        ),
+        (
+            "set_column_width",
+            json!({"workbook_id":workbook_id,"sheet_name":"Data","column":2,"width":18}),
+        ),
+        (
+            "set_row_visibility",
+            json!({"workbook_id":workbook_id,"sheet_name":"Data","row":3,"hidden":true}),
+        ),
+        (
+            "set_column_visibility",
+            json!({"workbook_id":workbook_id,"sheet_name":"Data","column":2,"hidden":true}),
+        ),
+    ] {
+        assert_eq!(s.call(tool, args)["success"], true, "tool={tool}");
+    }
+    let path = dir.path().join("dimensions.xlsx");
+    assert_eq!(
+        s.call(
+            "save_excel",
+            json!({"workbook_id":workbook_id,"file_path":path.to_string_lossy()})
+        )["success"],
+        true
+    );
+    assert_eq!(
+        s.call("close_excel", json!({"workbook_id":workbook_id}))["closed"],
+        true
+    );
+    let loaded = s.call("load_excel", json!({"file_path":path.to_string_lossy()}));
+    assert_eq!(loaded["success"], true, "load response={loaded}");
+}

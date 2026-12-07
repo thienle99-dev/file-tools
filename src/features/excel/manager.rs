@@ -56,6 +56,10 @@ impl WorkbookManager {
                 protection: SheetProtectionState::Unprotected,
                 cell_metadata: Default::default(),
                 merged_ranges: Vec::new(),
+                row_heights: Default::default(),
+                column_widths: Default::default(),
+                hidden_rows: Default::default(),
+                hidden_columns: Default::default(),
             })
             .collect();
         self.insert(None, sheets).await
@@ -189,6 +193,10 @@ impl WorkbookManager {
                 protection: SheetProtectionState::Unknown,
                 cell_metadata,
                 merged_ranges,
+                row_heights: Default::default(),
+                column_widths: Default::default(),
+                hidden_rows: Default::default(),
+                hidden_columns: Default::default(),
             });
         }
         self.insert(Some(path.to_path_buf()), sheets).await
@@ -435,6 +443,10 @@ impl WorkbookManager {
             protection: SheetProtectionState::Unprotected,
             cell_metadata: Default::default(),
             merged_ranges: Vec::new(),
+            row_heights: Default::default(),
+            column_widths: Default::default(),
+            hidden_rows: Default::default(),
+            hidden_columns: Default::default(),
         });
         Ok(json!({"workbook_id": workbook_id, "name": sheet_name, "position": record.sheets.len()}))
     }
@@ -512,6 +524,10 @@ impl WorkbookManager {
             protection: source.protection.clone(),
             cell_metadata: source.cell_metadata.clone(),
             merged_ranges: source.merged_ranges.clone(),
+            row_heights: source.row_heights.clone(),
+            column_widths: source.column_widths.clone(),
+            hidden_rows: source.hidden_rows.clone(),
+            hidden_columns: source.hidden_columns.clone(),
         };
         record.sheets.push(copied);
         Ok(

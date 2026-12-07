@@ -61,6 +61,14 @@ CSV operations use a `session_id`; Excel workbook operations use a `workbook_id`
 | `merge_cells` | Gộp các ô trong vùng. | `workbook_id`, `sheet_name`, `range` |
 | `unmerge_cells` | Bỏ gộp vùng ô. | `workbook_id`, `sheet_name`, `range` |
 | `get_used_range` | Lấy vùng ô thực sự đang được sử dụng. | `workbook_id`, `sheet_name` |
+| `insert_excel_rows` | Chèn hàng và dịch dữ liệu, công thức, định dạng, merge xuống. | `workbook_id`, `sheet_name`, `start`, `count` |
+| `delete_excel_rows` | Xóa hàng và dịch dữ liệu, công thức, định dạng lên. | `workbook_id`, `sheet_name`, `start`, `count` |
+| `insert_excel_columns` | Chèn cột và dịch dữ liệu, công thức, định dạng sang phải. | `workbook_id`, `sheet_name`, `start`, `count` |
+| `delete_excel_columns` | Xóa cột và dịch dữ liệu, công thức, định dạng sang trái. | `workbook_id`, `sheet_name`, `start`, `count` |
+| `set_row_height` | Đặt chiều cao hàng theo point (0–409). | `workbook_id`, `sheet_name`, `row`, `height` |
+| `set_column_width` | Đặt độ rộng cột theo đơn vị Excel (0–255). | `workbook_id`, `sheet_name`, `column`, `width` |
+| `set_row_visibility` | Ẩn hoặc hiện hàng. | `workbook_id`, `sheet_name`, `row`, `hidden` |
+| `set_column_visibility` | Ẩn hoặc hiện cột. | `workbook_id`, `sheet_name`, `column`, `hidden` |
 | `preview_data` | Xem head, tail và trang dữ liệu; có thể chọn cột. | `session_id`; tùy chọn `columns`, `offset`, `limit`, `head_rows`, `tail_rows` |
 | `get_schema` | Xem tên cột, dtype và null quan sát được. | `session_id` |
 | `describe_data` | Thống kê count, null, unique, min/max/mean/median/std và giá trị phổ biến trên tối đa 100.000 dòng đầu. | `session_id`; tùy chọn `max_rows` |

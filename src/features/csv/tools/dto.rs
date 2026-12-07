@@ -601,6 +601,50 @@ pub struct GetUsedRangeParams {
     pub sheet_name: String,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct EditExcelDimensionParams {
+    pub workbook_id: String,
+    pub sheet_name: String,
+    /// One-based Excel row or column index.
+    pub start: usize,
+    pub count: usize,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SetRowHeightParams {
+    pub workbook_id: String,
+    pub sheet_name: String,
+    pub row: usize,
+    /// Height in points, from 0 to 409.
+    pub height: f64,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SetColumnWidthParams {
+    pub workbook_id: String,
+    pub sheet_name: String,
+    pub column: usize,
+    /// Width in Excel character units, from 0 to 255.
+    pub width: f64,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SetRowVisibilityParams {
+    pub workbook_id: String,
+    pub sheet_name: String,
+    pub row: usize,
+    pub hidden: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SetColumnVisibilityParams {
+    pub workbook_id: String,
+    pub sheet_name: String,
+    /// One-based Excel column index.
+    pub column: usize,
+    pub hidden: bool,
+}
+
 /// One filter condition.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct FilterCondition {
