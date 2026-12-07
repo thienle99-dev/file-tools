@@ -15,6 +15,7 @@ mod excel_cells;
 mod excel_workbook;
 mod file_ops;
 mod pbix;
+mod report;
 mod structured;
 mod text_files;
 
@@ -323,12 +324,13 @@ impl CsvServer {
             + Self::tool_router_file_ops()
             + Self::tool_router_archive_ops()
             + Self::tool_router_csv_data()
-            + Self::tool_router_pbix()
             + Self::tool_router_csv_transform()
             + Self::tool_router_csv_history()
             + Self::tool_router_csv_persistence()
             + Self::tool_router_autosave()
             + Self::tool_router_excel_cells()
+            + Self::tool_router_pbix()
+            + Self::tool_router_report()
     }
 }
 

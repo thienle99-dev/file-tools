@@ -20,6 +20,8 @@ CSV, Excel, text and structured JSON/XML tools written in **Rust + Polars**, exp
 - **18 Excel workbook and worksheet tools** for multi-sheet loading, editing, saving, export, cloning, and comparison.
 - **30 text/Markdown and file-agent tools** for text I/O, navigation, search, patching, file management, archives, tables, and document checks.
 - **8 structured JSON/XML tools** for pointer/JSONPath reads, RFC 6902 patches, validation, formatting, structural diffs, and selector-based XML edits.
+- **8 PBIX package tools** for loading, inspecting, validating, extracting, patching, saving, and closing a PBIX session.
+- **20 Power BI Report Layout tools** for pages, visuals, fields, filters, themes, bookmarks, and dependencies in legacy `Report/Layout` packages.
 - **History**: snapshot after every operation, undo/redo moves exactly one step.
 - **Auto-save**: off by default; supports after-operation / periodic / hybrid × overwrite / backup / versioned / custom.
 - **Atomic writes**: shared write coordinator — per-target owner, BLAKE3 fingerprint, temp + fsync + replace, external-modification detection.
@@ -216,6 +218,12 @@ Sửa JSON theo RFC 6902; nếu một operation lỗi thì không có thay đổ
 ```
 
 `format_json` nhận `indent` (0 = compact, mặc định 2) và `sort_keys`. `diff_json` trả `differences` dạng `{path, kind, left, right}` với `kind` là `added`, `removed` hoặc `changed`.
+
+### PBIX package and Report Layout tools
+
+PBIX tools work on an in-memory package session. `load_pbix` returns its `session_id`; `get_pbix_info`, `read_pbix_component`, `validate_pbix`, `extract_pbix`, `patch_pbix_component`, `save_pbix` and `close_pbix` use that session. The DataModel remains opaque. Report Layout tools target the legacy UTF-16LE `Report/Layout` component; PBIR packages stored under `Report/definition` are not supported by these layout operations.
+
+The Report Layout tools are `list_report_pages`, `get_report_page`, `rename_report_page`, `reorder_report_pages`, `duplicate_report_page`, `delete_report_page`, `list_report_visuals`, `get_visual_info`, `get_visual_fields`, `get_visual_position`, `set_visual_position`, `resize_visual`, `update_visual_title`, `update_visual_properties`, `get_report_filters`, `update_report_filters`, `get_report_theme`, `set_report_theme`, `list_report_bookmarks`, and `get_report_dependencies`. Mutations default to `dry_run=true`; pass `dry_run=false` to update the in-memory package. Use `save_pbix` to write the edited package to a new PBIX path.
 
 Worksheet protection chỉ chặn thao tác chỉnh sửa trong Excel, không mã hóa dữ liệu. Khi mở workbook hiện có, protection metadata được báo là `unknown`; `unprotect_sheet` chỉ xử lý protection đã đặt trong session này.
 

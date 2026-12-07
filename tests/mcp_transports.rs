@@ -10,6 +10,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
 
 use serde_json::{json, Value};
+use zip::write::SimpleFileOptions;
 
 fn bin_path() -> std::path::PathBuf {
     // target/debug/file-tools, in the same directory as the test binary.
@@ -54,6 +55,14 @@ impl Server {
         let mut line = String::new();
         self.stdout.read_line(&mut line).expect("read");
         serde_json::from_str(&line).unwrap_or_else(|e| panic!("JSON không hợp lệ: {e}\n{line}"))
+    }
+
+    fn call(&mut self, id: u64, name: &str, arguments: Value) -> Value {
+        self.send(json!({
+            "jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": {"name": name, "arguments": arguments}
+        }));
+        self.recv()
     }
 
     fn initialize(&mut self) -> Value {
@@ -126,6 +135,26 @@ fn tools_list_contains_registered_tools() {
         "diff_json",
         "read_xml",
         "patch_xml",
+        "list_report_pages",
+        "get_report_page",
+        "rename_report_page",
+        "reorder_report_pages",
+        "duplicate_report_page",
+        "delete_report_page",
+        "list_report_visuals",
+        "get_visual_info",
+        "get_visual_fields",
+        "get_visual_position",
+        "set_visual_position",
+        "resize_visual",
+        "update_visual_title",
+        "update_visual_properties",
+        "get_report_filters",
+        "update_report_filters",
+        "get_report_theme",
+        "set_report_theme",
+        "list_report_bookmarks",
+        "get_report_dependencies",
     ] {
         assert!(
             names.iter().any(|registered| registered == name),
@@ -171,6 +200,73 @@ fn tools_list_contains_registered_tools() {
     assert_eq!(
         startup_names, listed_names,
         "startup duplicate-check registry must match tools/list"
+    );
+}
+
+#[test]
+fn report_layout_tools_read_and_update_loaded_pbix_over_stdio() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let pbix_path = temp.path().join("report.pbix");
+    let file = std::fs::File::create(&pbix_path).expect("create fixture");
+    let mut archive = zip::ZipWriter::new(file);
+    let options = SimpleFileOptions::default();
+    for (name, contents) in [
+        ("[Content_Types].xml", "<Types/>"),
+        ("Version", "1"),
+        ("DataModel", "opaque"),
+    ] {
+        archive.start_file(name, options).unwrap();
+        archive.write_all(contents.as_bytes()).unwrap();
+    }
+    let layout = json!({
+        "id": 0,
+        "filters": "[]",
+        "sections": [{
+            "name": "ReportSection1",
+            "displayName": "Overview",
+            "ordinal": 0,
+            "filters": "[]",
+            "visualContainers": [],
+            "config": "{}"
+        }],
+        "config": "{}"
+    });
+    let mut layout_bytes = vec![0xff, 0xfe];
+    for unit in serde_json::to_string(&layout).unwrap().encode_utf16() {
+        layout_bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    archive.start_file("Report/Layout", options).unwrap();
+    archive.write_all(&layout_bytes).unwrap();
+    archive.finish().unwrap();
+
+    let mut server = Server::start();
+    server.initialize();
+    let loaded = server.call(10, "load_pbix", json!({"path": pbix_path}));
+    let session_id = loaded["result"]["structuredContent"]["result"]["session_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("load failed: {loaded}"))
+        .to_string();
+
+    let listed = server.call(11, "list_report_pages", json!({"session_id": session_id}));
+    let result = &listed["result"]["structuredContent"]["result"];
+    assert_eq!(result["count"], 1, "response={listed}");
+    assert_eq!(result["pages"][0]["display_name"], "Overview");
+
+    let renamed = server.call(
+        12,
+        "rename_report_page",
+        json!({"session_id": session_id, "page": "Overview", "display_name": "Summary", "dry_run": false}),
+    );
+    assert_eq!(
+        renamed["result"]["structuredContent"]["success"], true,
+        "response={renamed}"
+    );
+
+    let listed_after = server.call(13, "list_report_pages", json!({"session_id": session_id}));
+    let pages = &listed_after["result"]["structuredContent"]["result"]["pages"];
+    assert_eq!(
+        pages[0]["display_name"], "Summary",
+        "response={listed_after}"
     );
 }
 

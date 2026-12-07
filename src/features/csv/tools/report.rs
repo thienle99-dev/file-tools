@@ -1,0 +1,367 @@
+//! Power BI report layout tool group.
+//!
+//! These tools operate on the `Report/Layout` component of a loaded PBIX
+//! session. Reads are always safe; mutations default to `dry_run=true` and only
+//! touch the in-memory package when the caller opts in with `dry_run=false`.
+
+use super::*;
+use crate::features::pbix::PbixManager;
+use crate::features::report::*;
+use serde_json::{json, Value};
+
+/// Match the PBIX component read guard; report layouts grow with the report.
+const MAX_LAYOUT_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_THEME_BYTES: u64 = 1024 * 1024;
+const MAX_THEMES: usize = 200;
+
+fn layout_bytes(pbix: &PbixManager, session_id: &str) -> Result<Vec<u8>, String> {
+    pbix.read_component_bytes(session_id, LAYOUT_COMPONENT, MAX_LAYOUT_BYTES)
+        .map_err(|error| {
+            let pbir = error.starts_with("component_not_found")
+                && pbix
+                    .components(session_id)
+                    .map(|components| {
+                        components
+                            .iter()
+                            .any(|name| name == "Report/definition/report.json")
+                    })
+                    .unwrap_or(false);
+            if pbir {
+                "unsupported_report_format: this PBIX uses the PBIR report format (Report/definition) and has no legacy Report/Layout component".into()
+            } else {
+                error
+            }
+        })
+}
+
+fn layout_doc(pbix: &PbixManager, session_id: &str) -> Result<Value, String> {
+    parse_layout(&layout_bytes(pbix, session_id)?)
+}
+
+/// Read, apply, and optionally persist a layout mutation. The dry-run path
+/// evaluates the mutation on a private copy so validation errors are identical.
+fn mutate_report<T: Serialize>(
+    pbix: &PbixManager,
+    session_id: &str,
+    dry_run: Option<bool>,
+    mutate: impl FnOnce(&mut Value) -> Result<T, String>,
+) -> Result<Value, String> {
+    if dry_run.unwrap_or(true) {
+        let mut doc = layout_doc(pbix, session_id)?;
+        let result = mutate(&mut doc)?;
+        return Ok(json!({"dry_run": true, "applied": false, "result": result}));
+    }
+    pbix.update_component(session_id, LAYOUT_COMPONENT, MAX_LAYOUT_BYTES, |bytes| {
+        let mut doc = parse_layout(bytes)?;
+        let result = mutate(&mut doc)?;
+        let bytes = serialize_layout(&doc)?;
+        Ok((
+            bytes,
+            json!({"dry_run": false, "applied": true, "result": result}),
+        ))
+    })
+}
+
+fn available_themes(pbix: &PbixManager, session_id: &str) -> Result<Vec<Value>, String> {
+    let mut themes = Vec::new();
+    for name in pbix.components(session_id)? {
+        if themes.len() >= MAX_THEMES {
+            break;
+        }
+        let lower = name.to_ascii_lowercase();
+        if !lower.ends_with(".json") || !lower.contains("staticresources") {
+            continue;
+        }
+        let Ok(bytes) = pbix.read_component_bytes(session_id, &name, MAX_THEME_BYTES) else {
+            continue;
+        };
+        let parsed = serde_json::from_slice::<Value>(&bytes).ok();
+        let path_hint = lower.contains("themes/");
+        let looks_like_theme = parsed.as_ref().is_some_and(|value| {
+            [
+                "dataColors",
+                "visualStyles",
+                "textClasses",
+                "background",
+                "foreground",
+                "tableAccent",
+            ]
+            .iter()
+            .any(|key| value.get(*key).is_some())
+        });
+        if !path_hint && !looks_like_theme {
+            continue;
+        }
+        let theme_name = parsed
+            .as_ref()
+            .and_then(|value| value.get("name"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .or_else(|| {
+                name.rsplit('/')
+                    .next()
+                    .and_then(|file| file.strip_suffix(".json"))
+                    .map(str::to_string)
+            });
+        let Some(theme_name) = theme_name else {
+            continue;
+        };
+        let kind = if lower.contains("builtinthemes/") {
+            "builtin"
+        } else if lower.contains("basethemes/") {
+            "base"
+        } else {
+            "custom"
+        };
+        themes.push(json!({"name": theme_name, "path": name, "kind": kind}));
+    }
+    themes.sort_by(|a, b| {
+        a["name"]
+            .as_str()
+            .unwrap_or("")
+            .cmp(b["name"].as_str().unwrap_or(""))
+    });
+    themes.dedup_by(|a, b| a["name"] == b["name"]);
+    Ok(themes)
+}
+
+#[tool_router(router = tool_router_report, vis = "pub(crate)")]
+impl CsvServer {
+    #[tool(
+        description = "List report pages in a loaded PBIX session, including internal name, display name, ordinal, active flag and visual/filter counts."
+    )]
+    async fn list_report_pages(
+        &self,
+        Parameters(p): Parameters<ReportSessionParams>,
+    ) -> Json<Value> {
+        archive_result(layout_doc(&self.pbix, &p.session_id).and_then(|doc| list_pages(&doc)))
+    }
+
+    #[tool(
+        description = "Return one report page with its settings, filters and visual summaries. Accepts the internal page name, display name or index."
+    )]
+    async fn get_report_page(&self, Parameters(p): Parameters<ReportPageParams>) -> Json<Value> {
+        archive_result(
+            layout_doc(&self.pbix, &p.session_id).and_then(|doc| get_page(&doc, &p.page)),
+        )
+    }
+
+    #[tool(
+        description = "Rename a report page display name. Page names stay stable so bookmark references remain valid. Previews unless dry_run=false."
+    )]
+    async fn rename_report_page(
+        &self,
+        Parameters(p): Parameters<RenameReportPageParams>,
+    ) -> Json<Value> {
+        archive_result(mutate_report(&self.pbix, &p.session_id, p.dry_run, |doc| {
+            rename_page(doc, &p.page, &p.display_name)
+        }))
+    }
+
+    #[tool(
+        description = "Reorder every report page. Supply all internal or display names once; ordinals and the active page index are updated. Previews unless dry_run=false."
+    )]
+    async fn reorder_report_pages(
+        &self,
+        Parameters(p): Parameters<ReorderReportPagesParams>,
+    ) -> Json<Value> {
+        archive_result(mutate_report(&self.pbix, &p.session_id, p.dry_run, |doc| {
+            reorder_pages(doc, &p.order)
+        }))
+    }
+
+    #[tool(
+        description = "Duplicate a report page with a new internal name and insert it after the original. Previews unless dry_run=false."
+    )]
+    async fn duplicate_report_page(
+        &self,
+        Parameters(p): Parameters<DuplicateReportPageParams>,
+    ) -> Json<Value> {
+        archive_result(mutate_report(&self.pbix, &p.session_id, p.dry_run, |doc| {
+            duplicate_page(doc, &p.page, p.display_name.as_deref())
+        }))
+    }
+
+    #[tool(
+        description = "Delete a report page, renumber the remaining pages and remove pods bound to it. The last page cannot be deleted. Previews unless dry_run=false."
+    )]
+    async fn delete_report_page(
+        &self,
+        Parameters(p): Parameters<DeleteReportPageParams>,
+    ) -> Json<Value> {
+        archive_result(mutate_report(&self.pbix, &p.session_id, p.dry_run, |doc| {
+            delete_page(doc, &p.page)
+        }))
+    }
+
+    #[tool(
+        description = "List visuals across a loaded PBIX report, or only one page when page is provided. Includes type, title, position and field roles."
+    )]
+    async fn list_report_visuals(
+        &self,
+        Parameters(p): Parameters<ListReportVisualsParams>,
+    ) -> Json<Value> {
+        archive_result(
+            layout_doc(&self.pbix, &p.session_id)
+                .and_then(|doc| list_visuals(&doc, p.page.as_deref())),
+        )
+    }
+
+    #[tool(
+        description = "Return full details for one visual: config, query, filters, projections and title. Accepts a visual name or page-scoped index."
+    )]
+    async fn get_visual_info(&self, Parameters(p): Parameters<ReportVisualParams>) -> Json<Value> {
+        archive_result(
+            layout_doc(&self.pbix, &p.session_id)
+                .and_then(|doc| get_visual(&doc, p.page.as_deref(), &p.visual)),
+        )
+    }
+
+    #[tool(
+        description = "Return the fields a visual uses, grouped into projections, query selects and query filters with entity/property/aggregation details."
+    )]
+    async fn get_visual_fields(
+        &self,
+        Parameters(p): Parameters<ReportVisualParams>,
+    ) -> Json<Value> {
+        archive_result(
+            layout_doc(&self.pbix, &p.session_id)
+                .and_then(|doc| visual_fields(&doc, p.page.as_deref(), &p.visual)),
+        )
+    }
+
+    #[tool(
+        description = "Return a visual's container position and its config layout position (x, y, width, height, z)."
+    )]
+    async fn get_visual_position(
+        &self,
+        Parameters(p): Parameters<ReportVisualParams>,
+    ) -> Json<Value> {
+        archive_result(
+            layout_doc(&self.pbix, &p.session_id)
+                .and_then(|doc| get_position(&doc, p.page.as_deref(), &p.visual)),
+        )
+    }
+
+    #[tool(
+        description = "Move a visual on its page, updating the container and matching config layout position. Previews unless dry_run=false."
+    )]
+    async fn set_visual_position(
+        &self,
+        Parameters(p): Parameters<SetVisualPositionParams>,
+    ) -> Json<Value> {
+        archive_result(mutate_report(&self.pbix, &p.session_id, p.dry_run, |doc| {
+            set_position(doc, p.page.as_deref(), &p.visual, p.x, p.y)
+        }))
+    }
+
+    #[tool(
+        description = "Resize a visual, updating the container and matching config layout position. Width and height must be positive. Previews unless dry_run=false."
+    )]
+    async fn resize_visual(&self, Parameters(p): Parameters<ResizeVisualParams>) -> Json<Value> {
+        archive_result(mutate_report(&self.pbix, &p.session_id, p.dry_run, |doc| {
+            resize(doc, p.page.as_deref(), &p.visual, p.width, p.height)
+        }))
+    }
+
+    #[tool(
+        description = "Set a visual title literal and visibility. Existing title styling is preserved. Previews unless dry_run=false."
+    )]
+    async fn update_visual_title(
+        &self,
+        Parameters(p): Parameters<UpdateVisualTitleParams>,
+    ) -> Json<Value> {
+        archive_result(mutate_report(&self.pbix, &p.session_id, p.dry_run, |doc| {
+            update_title(doc, p.page.as_deref(), &p.visual, &p.title, p.show)
+        }))
+    }
+
+    #[tool(
+        description = "Deep-merge an object into a visual's config, defaulting to /singleVisual and restricted to that subtree. Previews unless dry_run=false."
+    )]
+    async fn update_visual_properties(
+        &self,
+        Parameters(p): Parameters<UpdateVisualPropertiesParams>,
+    ) -> Json<Value> {
+        archive_result(mutate_report(&self.pbix, &p.session_id, p.dry_run, |doc| {
+            update_properties(
+                doc,
+                p.page.as_deref(),
+                &p.visual,
+                &p.properties,
+                p.path.as_deref(),
+            )
+        }))
+    }
+
+    #[tool(
+        description = "Read filters at report, page, visual or all scope. Scope defaults to report; page and visual scopes require their identifiers."
+    )]
+    async fn get_report_filters(
+        &self,
+        Parameters(p): Parameters<GetReportFiltersParams>,
+    ) -> Json<Value> {
+        archive_result(layout_doc(&self.pbix, &p.session_id).and_then(|doc| filters(&doc, &p)))
+    }
+
+    #[tool(
+        description = "Replace the filter array at report, page or visual scope. Filters are stored back as the layout's stringified array. Previews unless dry_run=false."
+    )]
+    async fn update_report_filters(
+        &self,
+        Parameters(p): Parameters<UpdateReportFiltersParams>,
+    ) -> Json<Value> {
+        archive_result(mutate_report(&self.pbix, &p.session_id, p.dry_run, |doc| {
+            update_filters(doc, &p)
+        }))
+    }
+
+    #[tool(
+        description = "Return the active, base and custom theme plus theme resources available in the PBIX package."
+    )]
+    async fn get_report_theme(
+        &self,
+        Parameters(p): Parameters<ReportSessionParams>,
+    ) -> Json<Value> {
+        archive_result((|| {
+            let doc = layout_doc(&self.pbix, &p.session_id)?;
+            let available = available_themes(&self.pbix, &p.session_id)?;
+            theme_info(&doc, &available)
+        })())
+    }
+
+    #[tool(
+        description = "Switch the report custom theme to a theme available in the package, updating both the theme collection and top-level theme. Previews unless dry_run=false."
+    )]
+    async fn set_report_theme(
+        &self,
+        Parameters(p): Parameters<SetReportThemeParams>,
+    ) -> Json<Value> {
+        archive_result((|| {
+            let available = available_themes(&self.pbix, &p.session_id)?;
+            mutate_report(&self.pbix, &p.session_id, p.dry_run, |doc| {
+                set_theme(doc, &p.theme, &available)
+            })
+        })())
+    }
+
+    #[tool(
+        description = "List report bookmarks as a flat tree with parent/depth, target page, hidden visuals and visual override counts."
+    )]
+    async fn list_report_bookmarks(
+        &self,
+        Parameters(p): Parameters<ReportSessionParams>,
+    ) -> Json<Value> {
+        archive_result(layout_doc(&self.pbix, &p.session_id).and_then(|doc| bookmarks(&doc)))
+    }
+
+    #[tool(
+        description = "Summarize report dependencies: page and visual counts, field usage across visuals and the bookmarks that reference them."
+    )]
+    async fn get_report_dependencies(
+        &self,
+        Parameters(p): Parameters<ReportSessionParams>,
+    ) -> Json<Value> {
+        archive_result(layout_doc(&self.pbix, &p.session_id).and_then(|doc| dependencies(&doc)))
+    }
+}

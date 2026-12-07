@@ -80,6 +80,30 @@ pub fn registrations() -> Vec<ToolRegistration> {
     ]
     .into_iter()
     .collect::<std::collections::HashSet<_>>();
+    let report_names = [
+        "list_report_pages",
+        "get_report_page",
+        "rename_report_page",
+        "reorder_report_pages",
+        "duplicate_report_page",
+        "delete_report_page",
+        "list_report_visuals",
+        "get_visual_info",
+        "get_visual_fields",
+        "get_visual_position",
+        "set_visual_position",
+        "resize_visual",
+        "update_visual_title",
+        "update_visual_properties",
+        "get_report_filters",
+        "update_report_filters",
+        "get_report_theme",
+        "set_report_theme",
+        "list_report_bookmarks",
+        "get_report_dependencies",
+    ]
+    .into_iter()
+    .collect::<std::collections::HashSet<_>>();
 
     crate::features::csv::tools::CsvServer::registered_tool_names()
         .into_iter()
@@ -89,6 +113,8 @@ pub fn registrations() -> Vec<ToolRegistration> {
             }
             let feature = if pbix_names.contains(name.as_str()) {
                 "pbix"
+            } else if report_names.contains(name.as_str()) {
+                "report"
             } else if structured_names.contains(name.as_str()) {
                 "structured"
             } else if text_names.contains(name.as_str()) {
