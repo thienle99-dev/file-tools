@@ -251,6 +251,50 @@ pub struct SessionIdParams {
     pub session_id: String,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct PreviewDataParams {
+    pub session_id: String,
+    #[serde(default)]
+    pub columns: Option<Vec<String>>,
+    #[serde(default)]
+    pub offset: Option<usize>,
+    #[serde(default)]
+    pub limit: Option<usize>,
+    #[serde(default)]
+    pub head_rows: Option<usize>,
+    #[serde(default)]
+    pub tail_rows: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct GetSchemaParams {
+    pub session_id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct DescribeDataParams {
+    pub session_id: String,
+    #[serde(default)]
+    pub max_rows: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct GetUniqueValuesParams {
+    pub session_id: String,
+    pub column: String,
+    #[serde(default)]
+    pub max_values: Option<usize>,
+    #[serde(default)]
+    pub include_frequency: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ProfileDataParams {
+    pub session_id: String,
+    #[serde(default)]
+    pub max_rows: Option<usize>,
+}
+
 /// One filter condition.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct FilterCondition {

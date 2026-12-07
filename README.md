@@ -16,7 +16,7 @@ CSV tools written in **Rust + Polars**, exposed over **MCP** (stdio/HTTP). Porte
 
 ## Features
 
-- **24 CSV tools** for loading, transforming, tracking, and saving CSV sessions.
+- **36 CSV and server tools** for loading, inspecting, transforming, tracking, and saving CSV sessions.
 - **30 text/Markdown and file-agent tools** for text I/O, navigation, search, patching, file management, archives, tables, and document checks.
 - **History**: snapshot after every operation, undo/redo moves exactly one step.
 - **Auto-save**: off by default; supports after-operation / periodic / hybrid × overwrite / backup / versioned / custom.
@@ -30,6 +30,11 @@ Every operation on loaded data uses a `session_id`. `load_csv` and `load_csv_fro
 | --- | --- | --- |
 | `health_check` | Kiểm tra server và số session đang hoạt động. | Không có |
 | `get_server_info` | Xem phiên bản, giới hạn runtime và định dạng hỗ trợ. | Không có |
+| `preview_data` | Xem head, tail và trang dữ liệu; có thể chọn cột. | `session_id`; tùy chọn `columns`, `offset`, `limit`, `head_rows`, `tail_rows` |
+| `get_schema` | Xem tên cột, dtype và null quan sát được. | `session_id` |
+| `describe_data` | Thống kê count, null, unique, min/max/mean/median/std và giá trị phổ biến trên tối đa 100.000 dòng đầu. | `session_id`; tùy chọn `max_rows` |
+| `get_unique_values` | Liệt kê giá trị distinct và tần suất của một cột. | `session_id`, `column`; tùy chọn `max_values`, `include_frequency` |
+| `profile_data` | Thống kê null, dòng trùng, distinct và giá trị phổ biến trên mẫu tối đa 100.000 dòng đầu. | `session_id`; tùy chọn `max_rows` |
 | `read_text_file` | Đọc file text UTF-8 (bao gồm Markdown). | `file_path` |
 | `write_text_file` | Tạo hoặc ghi đè file text UTF-8. | `file_path`, `content` |
 | `append_text_file` | Nối nguyên văn vào file text; tạo file nếu chưa có. | `file_path`, `content` |
@@ -62,6 +67,7 @@ Every operation on loaded data uses a `session_id`. `load_csv` and `load_csv_fro
 | `replace_markdown_section` | Thay phần thân dưới heading, giữ nguyên heading và nội dung khác. | `file_path`, `heading`, `content`; tùy chọn `occurrence` nếu trùng tiêu đề |
 | `load_csv` | Đọc CSV từ file vào session. | `file_path`; tùy chọn `delimiter`, `encoding`, `session_id` |
 | `load_csv_from_content` | Đọc CSV từ chuỗi nội dung. | `content`; tùy chọn `delimiter`, `has_header`, `session_id` |
+| `load_csv_from_url` | Tải CSV từ URL có giới hạn dung lượng. | `url`; tùy chọn `delimiter`, `session_id` |
 | `get_session_info` | Xem kích thước, tên cột và trạng thái undo/redo. | `session_id` |
 | `list_sessions` | Liệt kê session đang mở. | Không có |
 | `close_session` | Đóng và dọn session. | `session_id` |
@@ -79,9 +85,15 @@ Every operation on loaded data uses a `session_id`. `load_csv` and `load_csv_fro
 | `undo` | Hoàn tác thao tác gần nhất. | `session_id` |
 | `redo` | Làm lại thao tác vừa hoàn tác. | `session_id` |
 | `get_history` | Xem lịch sử revision của session. | `session_id` |
+| `restore_to_operation` | Khôi phục session về revision sau một operation cụ thể. | `session_id`, `operation_id` |
+| `clear_history` | Xóa lịch sử undo/redo nhưng giữ dữ liệu hiện tại. | `session_id` |
+| `export_history` | Xuất lịch sử thao tác ra JSON hoặc CSV. | `session_id`, `file_path`; tùy chọn `format` |
 | `save_csv` | Ghi session ra CSV; mặc định ghi đè file nguồn. | `session_id`; tùy chọn `file_path` |
+| `export_csv` | Xuất session sang CSV, TSV, JSON, Excel, Parquet hoặc HTML. | `session_id`, `file_path`; tùy chọn `format`, `delimiter` |
 | `configure_auto_save` | Bật/tắt và cấu hình autosave (`after_operation`, `periodic`, `hybrid`; chiến lược `overwrite`, `backup`, `versioned`, `custom`). | `session_id`, `enabled`; tùy chọn `mode`, `strategy`, `interval_seconds`, `max_backups`, `backup_dir`, `custom_path` |
 | `get_auto_save_status` | Xem cấu hình và trạng thái autosave. | `session_id` |
+| `disable_auto_save` | Tắt autosave và dừng timer của session. | `session_id` |
+| `trigger_manual_save` | Kích hoạt lưu thủ công theo cấu hình autosave. | `session_id` |
 
 Với `filter_rows`, các toán tử gồm `==`, `!=`, `>`, `<`, `>=`, `<=`, `contains`, `starts_with`, `ends_with`, `in`, `not_in`, `is_null`, `not_null`. Với `add_column`, công thức phải theo grammar được hỗ trợ của server.
 

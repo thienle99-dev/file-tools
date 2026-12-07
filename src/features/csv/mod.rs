@@ -3,6 +3,7 @@
 pub mod autosave;
 pub mod engine;
 pub mod history;
+pub mod inspection;
 pub mod service;
 pub mod session;
 pub mod tools;
@@ -22,6 +23,26 @@ pub fn registrations() -> Vec<ToolRegistration> {
         ToolRegistration {
             name: "get_server_info".to_string(),
             feature: "csv".to_string(),
+        },
+        ToolRegistration {
+            name: "preview_data".into(),
+            feature: "csv".into(),
+        },
+        ToolRegistration {
+            name: "get_schema".into(),
+            feature: "csv".into(),
+        },
+        ToolRegistration {
+            name: "describe_data".into(),
+            feature: "csv".into(),
+        },
+        ToolRegistration {
+            name: "get_unique_values".into(),
+            feature: "csv".into(),
+        },
+        ToolRegistration {
+            name: "profile_data".into(),
+            feature: "csv".into(),
         },
         ToolRegistration {
             name: "read_text_file".into(),
