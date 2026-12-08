@@ -96,14 +96,19 @@ pub fn get_unique_values(
     }
     let unique_count = frequencies.len();
     let mut values = frequencies.into_iter().collect::<Vec<_>>();
-    values.sort_by(
-        |(left_key, (_, left_count)), (right_key, (_, right_count))| {
+    let returned = values.len().min(max_values.min(1000));
+    let compare_values =
+        |(left_key, (_, left_count)): &(String, (Value, usize)),
+         (right_key, (_, right_count)): &(String, (Value, usize))| {
             right_count
                 .cmp(left_count)
                 .then_with(|| left_key.cmp(right_key))
-        },
-    );
-    let returned = values.len().min(max_values.min(1000));
+        };
+    if values.len() > returned {
+        values.select_nth_unstable_by(returned, compare_values);
+        values.truncate(returned);
+    }
+    values.sort_by(compare_values);
     let values = values
         .into_iter()
         .take(returned)
@@ -271,15 +276,19 @@ fn column_summary(
     let min = numeric.first().copied();
     let max = numeric.last().copied();
     let mut top_values = frequencies.into_iter().collect::<Vec<_>>();
-    top_values.sort_by(
-        |(left_key, (_, left_count)), (right_key, (_, right_count))| {
+    let unique_count = top_values.len();
+    let compare_values =
+        |(left_key, (_, left_count)): &(String, (Value, usize)),
+         (right_key, (_, right_count)): &(String, (Value, usize))| {
             right_count
                 .cmp(left_count)
                 .then_with(|| left_key.cmp(right_key))
-        },
-    );
-    let unique_count = top_values.len();
-    top_values.truncate(top_n);
+        };
+    if top_values.len() > top_n {
+        top_values.select_nth_unstable_by(top_n, compare_values);
+        top_values.truncate(top_n);
+    }
+    top_values.sort_by(compare_values);
     let top_values = top_values
         .into_iter()
         .map(|(_, (value, count))| json!({"value": value, "count": count}))
