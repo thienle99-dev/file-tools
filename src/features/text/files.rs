@@ -134,81 +134,59 @@ fn visit_files(
     if !path.is_dir() {
         return Err("io_error: path not found".into());
     }
-    let mut entries = std::fs::read_dir(path)
-        .map_err(|error| format!("io_error: {error}"))?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| format!("io_error: {error}"))?;
-    entries.sort_by_key(|entry| entry.path());
-    for entry in entries {
-        let kind = entry
-            .file_type()
-            .map_err(|error| format!("io_error: {error}"))?;
-        let child = entry.path();
-        let stop = if kind.is_file() {
-            visit(child)?
-        } else if kind.is_dir() && recursive {
-            visit_files(&child, true, visit)?
-        } else {
-            false
-        };
-        if stop {
+    // Keep the same global PathBuf order as collect-then-sort callers. A sorted
+    // frontier lets us stop after the result limit without retaining every
+    // file path in a separate vector.
+    let mut pending = std::collections::BTreeMap::from([(path.to_path_buf(), true)]);
+    while let Some((current, is_directory)) = pending.pop_first() {
+        if is_directory {
+            for entry in std::fs::read_dir(current).map_err(|error| format!("io_error: {error}"))? {
+                let entry = entry.map_err(|error| format!("io_error: {error}"))?;
+                let kind = entry
+                    .file_type()
+                    .map_err(|error| format!("io_error: {error}"))?;
+                if kind.is_file() {
+                    pending.insert(entry.path(), false);
+                } else if kind.is_dir() && recursive {
+                    pending.insert(entry.path(), true);
+                }
+            }
+        } else if visit(current)? {
             return Ok(true);
         }
     }
     Ok(false)
 }
 
-fn collect_files(
-    path: &Path,
-    recursive: bool,
-    files: &mut Vec<std::path::PathBuf>,
-) -> std::io::Result<()> {
-    if path.is_file() {
-        files.push(path.to_path_buf());
-    } else if path.is_dir() {
-        let mut entries = std::fs::read_dir(path)?.collect::<Result<Vec<_>, _>>()?;
-        entries.sort_by_key(|entry| entry.path());
-        for entry in entries {
-            let kind = entry.file_type()?;
-            if kind.is_file() {
-                files.push(entry.path());
-            } else if kind.is_dir() && recursive {
-                collect_files(&entry.path(), true, files)?;
-            }
-        }
-    } else {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            "path not found",
-        ));
-    }
-    Ok(())
-}
-
 fn glob_matches(pattern: &str, value: &str) -> bool {
     let p = pattern.as_bytes();
     let v = value.as_bytes();
-    let mut table = vec![vec![false; v.len() + 1]; p.len() + 1];
-    table[0][0] = true;
-    for i in 0..p.len() {
+    // Only the previous pattern row is needed, so memory stays bounded by the
+    // filename length even when a caller supplies a very long glob.
+    let mut previous = vec![false; v.len() + 1];
+    previous[0] = true;
+    for &token in p {
+        let mut current = vec![false; v.len() + 1];
+        if token == b'*' {
+            for j in 0..=v.len() {
+                current[j] = previous[j] || (j > 0 && current[j - 1]);
+            }
+            previous = current;
+            continue;
+        }
         for j in 0..=v.len() {
-            if !table[i][j] {
+            if !previous[j] {
                 continue;
             }
-            match p[i] {
-                b'*' => {
-                    table[i + 1][j] = true;
-                    if j < v.len() {
-                        table[i][j + 1] = true;
-                    }
-                }
-                b'?' if j < v.len() => table[i + 1][j + 1] = true,
-                c if j < v.len() && c == v[j] => table[i + 1][j + 1] = true,
+            match token {
+                b'?' if j < v.len() => current[j + 1] = true,
+                c if j < v.len() && c == v[j] => current[j + 1] = true,
                 _ => {}
             }
         }
+        previous = current;
     }
-    table[p.len()][v.len()]
+    previous[v.len()]
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -283,11 +261,35 @@ pub fn get_file_info(path: &Path, max_bytes: u64, include_hash: bool) -> Result<
         if size_bytes > max_bytes {
             return Err(format!("file_too_large: vượt trần {max_bytes} byte"));
         }
-        let bytes = std::fs::read(path).map_err(|e| format!("io_error: {e}"))?;
-        if bytes.len() as u64 > max_bytes {
-            return Err(format!("file_too_large: vượt trần {max_bytes} byte"));
+        use std::io::Read;
+        const HASH_BUFFER_SIZE: usize = 32 * 1024 * 1024;
+        const PARALLEL_THRESHOLD: usize = 128 * 1024;
+        let mut file = std::fs::File::open(path).map_err(|e| format!("io_error: {e}"))?;
+        let buffer_size = size_bytes
+            .clamp(64 * 1024, HASH_BUFFER_SIZE as u64)
+            .min(usize::MAX as u64) as usize;
+        let mut buffer = vec![0; buffer_size];
+        let mut hasher = blake3::Hasher::new();
+        let mut total = 0u64;
+        loop {
+            let bytes_read = file
+                .read(&mut buffer)
+                .map_err(|e| format!("io_error: {e}"))?;
+            if bytes_read == 0 {
+                break;
+            }
+            total = total.saturating_add(bytes_read as u64);
+            if total > max_bytes {
+                return Err(format!("file_too_large: vượt trần {max_bytes} byte"));
+            }
+            let chunk = &buffer[..bytes_read];
+            if bytes_read >= PARALLEL_THRESHOLD {
+                hasher.update_rayon(chunk);
+            } else {
+                hasher.update(chunk);
+            }
         }
-        Some(blake3::hash(&bytes).to_hex().to_string())
+        Some(hasher.finalize().to_hex().to_string())
     } else {
         None
     };
@@ -609,23 +611,20 @@ pub fn find_files_by_content(
         .case_insensitive(!case_sensitive)
         .build()
         .map_err(|e| format!("invalid_regex: {e}"))?;
-    let mut paths = Vec::new();
-    collect_files(path, recursive, &mut paths).map_err(|e| format!("io_error: {e}"))?;
-    paths.sort();
     let limit = max_results.min(1000);
     let mut files = Vec::new();
     let mut skipped_files = 0;
     let mut truncated = false;
-    for source in paths {
+    visit_files(path, recursive, &mut |source| {
         let metadata = std::fs::metadata(&source).map_err(|e| format!("io_error: {e}"))?;
         if metadata.len() > max_file_bytes {
             skipped_files += 1;
-            continue;
+            return Ok(false);
         }
         let bytes = std::fs::read(&source).map_err(|e| format!("io_error: {e}"))?;
         let Ok(content) = String::from_utf8(bytes) else {
             skipped_files += 1;
-            continue;
+            return Ok(false);
         };
         let mut matching_lines = 0;
         let mut first_line = None;
@@ -638,7 +637,7 @@ pub fn find_files_by_content(
         if let Some(first_line) = first_line {
             if files.len() == limit {
                 truncated = true;
-                break;
+                return Ok(true);
             }
             files.push(ContentFileMatch {
                 path: source.to_string_lossy().into_owned(),
@@ -646,7 +645,8 @@ pub fn find_files_by_content(
                 first_line,
             });
         }
-    }
+        Ok(false)
+    })?;
     Ok(FindFilesByContentResult {
         files,
         truncated,

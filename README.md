@@ -9,6 +9,7 @@ CSV, Excel, text and structured JSON/XML tools written in **Rust + Polars**, exp
 ## Table of contents
 
 - [Features](#features)
+- [Tác dụng thực tế](#tác-dụng-thực-tế)
 - [Build and run](#build-and-run)
 - [Connect to Codex and Claude](#connect-to-codex-and-claude)
 - [Runtime configuration](#runtime-configuration)
@@ -18,15 +19,37 @@ CSV, Excel, text and structured JSON/XML tools written in **Rust + Polars**, exp
 
 ## Features
 
-- **36 CSV and server tools** for loading, inspecting, transforming, tracking, and saving CSV sessions.
-- **18 Excel workbook and worksheet tools** for multi-sheet loading, editing, saving, export, cloning, and comparison.
-- **30 text/Markdown and file-agent tools** for text I/O, navigation, search, patching, file management, archives, tables, and document checks.
+- **55 CSV tools** for loading, inspecting, transforming, tracking, and saving CSV sessions.
+- **42 Excel workbook and worksheet tools** for multi-sheet loading, editing, saving, export, cloning, and comparison.
+- **38 text, Markdown, filesystem, and archive tools** for text I/O, navigation, search, patching, file management, archives, tables, and document checks.
 - **8 structured JSON/XML tools** for pointer/JSONPath reads, RFC 6902 patches, validation, formatting, structural diffs, and selector-based XML edits.
 - **8 PBIX package tools** for loading, inspecting, validating, extracting, patching, saving, and closing a PBIX session.
-- **32 Power BI Report Layout tools** for pages, visual creation/editing, fields, filters, themes, bookmarks, and dependencies in legacy `Report/Layout` packages.
+- **81 Power BI Report Layout tools** for pages, visuals, fields, filters, themes, bookmarks, dependencies, layout templates, and report audits in legacy `Report/Layout` packages.
+- **2 server tools** for health and capability checks.
 - **History**: snapshot after every operation, undo/redo moves exactly one step.
 - **Auto-save**: off by default; supports after-operation / periodic / hybrid × overwrite / backup / versioned / custom.
 - **Atomic writes**: shared write coordinator — per-target owner, BLAKE3 fingerprint, temp + fsync + replace, external-modification detection.
+
+## Tác dụng thực tế
+
+Các tool gom những bước thường làm thủ công thành thao tác có thể lặp lại qua MCP. Lợi ích chính là giảm thời gian chuyển giữa ứng dụng và giảm lỗi do sửa nhầm vùng, bỏ sót tham chiếu hoặc áp dụng thiết lập không đồng nhất. Kết quả vẫn cần được đối chiếu với quy tắc nghiệp vụ của báo cáo hoặc dữ liệu; tool không tự xác nhận ý nghĩa nghiệp vụ.
+
+| Nhóm tool | Giúp tiết kiệm thời gian | Giúp giảm sai sót |
+| --- | --- | --- |
+| CSV | Xem trước, profile, thống kê, lọc, nhóm và biến đổi dữ liệu trong cùng session thay vì xuất qua nhiều công cụ. | Kiểm tra schema/chất lượng, giữ kiểu dữ liệu, xem lịch sử và undo/redo để rà lại thay đổi. |
+| Excel | Đọc/ghi vùng ô, cập nhật công thức, định dạng và cấu trúc hàng/cột theo batch; so sánh hai workbook. | Kiểm tra công thức và dependency, giới hạn vùng thao tác, phát hiện khác biệt giữa workbook trước khi lưu. |
+| Power BI Report Layout | Tạo hoặc sắp xếp nhiều visual/page, áp dụng format/filter hàng loạt, tìm và thay field trên nhiều visual. | Preview các thao tác chỉnh sửa, kiểm tra tràn/chồng lấn, tham chiếu lỗi, accessibility heuristic và tính nhất quán thiết kế. |
+| PBIX package | Đọc metadata và component cần thiết, kiểm tra package, trích xuất hoặc cập nhật component văn bản được hỗ trợ. | Validate cấu trúc package và giới hạn rõ các component được patch; `DataModel` vẫn opaque và không được chỉnh sửa bằng các tool này. |
+| JSON/XML | Truy vấn subtree, tìm khác biệt cấu trúc và áp dụng JSON Patch/XML edits mà không phải viết script riêng. | Validate trước khi ghi; thao tác patch có preview và lỗi ở một operation sẽ không ghi một phần. |
+| Text, Markdown, filesystem và archive | Tìm nội dung, đọc nhiều file, sửa hàng loạt, kiểm tra link và đóng gói ZIP theo một yêu cầu. | Exact-match patch có preview, ghi file atomic, và kiểm tra đường dẫn archive để tránh áp dụng nhầm hoặc trích xuất ra ngoài thư mục đích. |
+
+### Quy trình mẫu
+
+- **Rà CSV trước khi xuất:** nạp dữ liệu → `profile_data`/`check_data_quality` → biến đổi → `preview_data` → lưu hoặc export.
+- **Cập nhật workbook:** `compare_workbooks` → sửa vùng hoặc công thức → `validate_formulas`/`get_formula_dependencies` → lưu XLSX.
+- **Rà report Power BI:** nạp PBIX → liệt kê page/visual → tìm tham chiếu field → preview batch edit → `validate_report_layout` và `render_report_wireframe` → lưu PBIX.
+
+Các thao tác ghi có hỗ trợ preview nên được xem lại trước khi áp dụng (`dry_run=false`); nhóm tool cụ thể có thể khác nhau. Xem [tool catalog đầy đủ](docs/tool-catalog.md) để biết schema, giới hạn và hành vi của từng tool.
 
 ## MCP tools
 

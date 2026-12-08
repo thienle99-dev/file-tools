@@ -34,7 +34,11 @@ impl WorkbookManager {
         let handle = self.handle(id).await?;
         let mut record = handle.write().await;
         let sheet = find_sheet_mut(&mut record.sheets, sheet_name)?;
-        let formula_count = formula_map(sheet).len();
+        let formula_count = sheet
+            .cell_metadata
+            .values()
+            .filter(|metadata| metadata.formula.is_some())
+            .count();
         let new_formulas = (area.start_row..=area.end_row)
             .flat_map(|row| (area.start_column..=area.end_column).map(move |column| (row, column)))
             .filter(|key| {
@@ -197,9 +201,8 @@ impl WorkbookManager {
         let dependents = formulas
             .iter()
             .filter_map(|(&target, formula)| {
-                formula_references(formula)
-                    .ok()
-                    .filter(|refs| refs.contains(&key))
+                formula_references_cell(formula, key)
+                    .then_some(())
                     .map(|_| json!({"cell":cell_name(target.0,target.1),"formula":formula}))
             })
             .collect::<Vec<_>>();
@@ -227,7 +230,11 @@ impl WorkbookManager {
             .ok_or_else(|| format!("formula_not_found: {}", cell_name(source.0, source.1)))?;
         let cells = (area.end_row - area.start_row + 1)
             .saturating_mul(area.end_column - area.start_column + 1);
-        let formula_count = formula_map(sheet).len();
+        let formula_count = sheet
+            .cell_metadata
+            .values()
+            .filter(|metadata| metadata.formula.is_some())
+            .count();
         let new_formulas = (area.start_row..=area.end_row)
             .flat_map(|row| (area.start_column..=area.end_column).map(move |column| (row, column)))
             .filter(|key| {
@@ -654,16 +661,85 @@ fn formula_references(formula: &str) -> Result<Vec<(usize, usize)>, String> {
     Ok(refs.into_iter().collect())
 }
 
+fn formula_references_cell(formula: &str, target: (usize, usize)) -> bool {
+    let Ok(tokens) = tokenize(formula) else {
+        return false;
+    };
+    let mut i = 0;
+    while i < tokens.len() {
+        if let Token::Cell(first) = tokens[i] {
+            if matches!(tokens.get(i + 1), Some(Token::Colon)) {
+                let Some(Token::Cell(last)) = tokens.get(i + 2) else {
+                    return false;
+                };
+                if last.row < first.row || last.column < first.column {
+                    return false;
+                }
+                let count =
+                    (last.row - first.row + 1).saturating_mul(last.column - first.column + 1);
+                if count > 100_000 {
+                    return false;
+                }
+                if (first.row..=last.row).contains(&target.0)
+                    && (first.column..=last.column).contains(&target.1)
+                {
+                    return true;
+                }
+                i += 2;
+            } else if (first.row, first.column) == target {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+fn formula_references_to_formulas(
+    formula: &str,
+    formulas: &BTreeMap<(usize, usize), String>,
+) -> Result<Vec<(usize, usize)>, String> {
+    let tokens = tokenize(formula)?;
+    let mut refs = BTreeSet::new();
+    let mut i = 0;
+    while i < tokens.len() {
+        if let Token::Cell(first) = tokens[i] {
+            if matches!(tokens.get(i + 1), Some(Token::Colon)) {
+                let Some(Token::Cell(last)) = tokens.get(i + 2) else {
+                    return Err("formula_syntax: expected cell after range separator".into());
+                };
+                if last.row < first.row || last.column < first.column {
+                    return Err("formula_syntax: reversed cell range".into());
+                }
+                let count =
+                    (last.row - first.row + 1).saturating_mul(last.column - first.column + 1);
+                if count > 100_000 {
+                    return Err("formula_range_too_large: maximum is 100000 cells".into());
+                }
+                refs.extend(
+                    formulas
+                        .range((first.row, 0)..=(last.row, usize::MAX))
+                        .filter_map(|(&cell, _)| {
+                            (first.column..=last.column)
+                                .contains(&cell.1)
+                                .then_some(cell)
+                        }),
+                );
+                i += 2;
+            } else if formulas.contains_key(&(first.row, first.column)) {
+                refs.insert((first.row, first.column));
+            }
+        }
+        i += 1;
+    }
+    Ok(refs.into_iter().collect())
+}
+
 fn find_cycles(formulas: &BTreeMap<(usize, usize), String>) -> Vec<Vec<(usize, usize)>> {
     let mut graph = HashMap::new();
     for (&cell, formula) in formulas {
-        if let Ok(refs) = formula_references(formula) {
-            graph.insert(
-                cell,
-                refs.into_iter()
-                    .filter(|r| formulas.contains_key(r))
-                    .collect::<Vec<_>>(),
-            );
+        if let Ok(refs) = formula_references_to_formulas(formula, formulas) {
+            graph.insert(cell, refs);
         }
     }
     let mut state = HashMap::<(usize, usize), u8>::new();

@@ -278,8 +278,7 @@ pub fn replace_archive_entry(
     let owner = OwnerId(format!("archive-replace:{}", uuid::Uuid::new_v4()));
     coordinator
         .write(archive_path, &owner, true, |output| {
-            let cursor = std::io::Cursor::new(Vec::new());
-            let mut writer = zip::ZipWriter::new(cursor);
+            let mut writer = zip::ZipWriter::new(&mut *output);
             for index in 0..archive.len() {
                 let mut entry = archive.by_index(index).map_err(std::io::Error::other)?;
                 let name = entry.name().map_err(std::io::Error::other)?.into_owned();
@@ -305,11 +304,11 @@ pub fn replace_archive_entry(
                     }
                 }
             }
-            let rebuilt = writer.finish().map_err(std::io::Error::other)?;
-            if rebuilt.get_ref().len() as u64 > MAX_BYTES {
+            let output = writer.finish().map_err(std::io::Error::other)?;
+            if output.metadata()?.len() > MAX_BYTES {
                 return Err(std::io::Error::other("archive_too_large"));
             }
-            output.write_all(rebuilt.get_ref())
+            Ok(())
         })
         .map_err(|e| format!("archive_write_error: {e}"))?;
     Ok(target.size_bytes)
@@ -393,7 +392,7 @@ pub fn pack_archive(
         let owner = OwnerId(format!("archive-pack:{}", uuid::Uuid::new_v4()));
         coordinator
             .write(archive_path, &owner, true, |output| {
-                let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+                let mut writer = zip::ZipWriter::new(&mut *output);
                 let options = zip::write::SimpleFileOptions::default()
                     .compression_method(zip::CompressionMethod::Deflated);
                 let mut written = 0u64;
@@ -410,11 +409,11 @@ pub fn pack_archive(
                         return Err(std::io::Error::other("archive_too_large"));
                     }
                 }
-                let result = writer.finish().map_err(std::io::Error::other)?;
-                if result.get_ref().len() as u64 > MAX_BYTES {
+                let output = writer.finish().map_err(std::io::Error::other)?;
+                if output.metadata()?.len() > MAX_BYTES {
                     return Err(std::io::Error::other("archive_too_large"));
                 }
-                output.write_all(result.get_ref())
+                Ok(())
             })
             .map_err(|e| format!("archive_write_error: {e}"))?;
     }

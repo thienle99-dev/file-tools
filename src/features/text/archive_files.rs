@@ -59,7 +59,7 @@ fn create_zip_archive(
     dry_run: bool,
     overwrite: bool,
 ) -> Result<ArchiveFilesResult, String> {
-    use std::io::{Read, Write};
+    use std::io::Read;
     if source_paths.is_empty() || source_paths.len() > MAX_ARCHIVE_ENTRIES {
         return Err("invalid_file_count: provide between 1 and 1000 source files".into());
     }
@@ -109,8 +109,7 @@ fn create_zip_archive(
                 "destination_exists",
             ));
         }
-        let cursor = std::io::Cursor::new(Vec::new());
-        let mut writer = zip::ZipWriter::new(cursor);
+        let mut writer = zip::ZipWriter::new(&mut *output);
         let options = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Deflated);
         let mut written = 0u64;
@@ -129,13 +128,13 @@ fn create_zip_archive(
                 return Err(std::io::Error::other("archive_too_large"));
             }
         }
-        let cursor = writer
+        let output = writer
             .finish()
             .map_err(|error| std::io::Error::other(error.to_string()))?;
-        if cursor.get_ref().len() as u64 > max_bytes {
+        if output.metadata()?.len() > max_bytes {
             return Err(std::io::Error::other("archive_too_large"));
         }
-        output.write_all(cursor.get_ref())
+        Ok(())
     });
     write_result.map_err(|error| format!("archive_write_error: {error}"))?;
     Ok(ArchiveFilesResult {

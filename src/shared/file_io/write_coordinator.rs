@@ -52,7 +52,13 @@ fn fingerprint_of(path: &Path) -> std::io::Result<Fingerprint> {
 
     let mut file = std::fs::File::open(path)?;
     let mut hasher = blake3::Hasher::new();
-    let mut buffer = vec![0; BUFFER_SIZE];
+    // Avoid a 32 MiB allocation for the common small-file case while retaining
+    // the large chunk size used for parallel hashing of large files.
+    let file_len = file.metadata()?.len();
+    let buffer_size = file_len
+        .clamp(64 * 1024, BUFFER_SIZE as u64)
+        .min(usize::MAX as u64) as usize;
+    let mut buffer = vec![0; buffer_size];
     loop {
         let bytes_read = file.read(&mut buffer)?;
         if bytes_read == 0 {

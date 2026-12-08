@@ -392,16 +392,30 @@ fn element_path(node: &XmlNode, sibling_index: usize) -> String {
     format!("/{}[{sibling_index}]", node.name)
 }
 
-/// Maps every element's start offset to its absolute selector.
-fn collect_paths(node: &XmlNode, path: &str, paths: &mut std::collections::HashMap<usize, String>) {
-    paths.insert(node.start, path.to_string());
+/// Maps only selected element offsets to absolute selectors, avoiding a
+/// document-sized path map for narrow reads.
+fn collect_target_paths(
+    node: &XmlNode,
+    path: &str,
+    targets: &mut std::collections::HashSet<usize>,
+    paths: &mut HashMap<usize, String>,
+) -> bool {
+    if targets.remove(&node.start) {
+        paths.insert(node.start, path.to_string());
+        if targets.is_empty() {
+            return true;
+        }
+    }
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
     for child in &node.children {
         let count = counts.entry(child.name.as_str()).or_insert(0);
         *count += 1;
         let child_path = format!("{path}/{}[{count}]", child.name);
-        collect_paths(child, &child_path, paths);
+        if collect_target_paths(child, &child_path, targets, paths) {
+            return true;
+        }
     }
+    false
 }
 
 fn build_view(node: &XmlNode, path: String, depth: usize, max_depth: usize) -> XmlNodeView {
@@ -448,9 +462,10 @@ pub fn read_xml(
             selector.unwrap_or("")
         ));
     }
-    let mut paths = HashMap::new();
+    let mut targets = matches.iter().map(|node| node.start).collect();
+    let mut paths = HashMap::with_capacity(matches.len());
     let root_path = element_path(&document.root, 1);
-    collect_paths(&document.root, &root_path, &mut paths);
+    collect_target_paths(&document.root, &root_path, &mut targets, &mut paths);
     let mut nodes = Vec::new();
     for node in &matches {
         let path = paths

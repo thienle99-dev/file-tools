@@ -185,6 +185,7 @@ pub fn get_value_counts(
             entries.push((key, value, 1));
         }
     }
+    let unique_values = entries.len();
     let total_count = frame.height();
     if sort {
         entries.sort_by(|(left_key, _, left), (right_key, _, right)| {
@@ -209,7 +210,7 @@ pub fn get_value_counts(
     Ok(json!({
         "column": column,
         "value_counts": counts,
-        "unique_values": frequencies_unique_count(frame, column)?,
+        "unique_values": unique_values,
         "null_count": null_count,
         "total_count": total_count,
         "normalized": normalize,
@@ -524,22 +525,6 @@ fn kendall_tau_b(xs: &[f64], ys: &[f64]) -> Option<f64> {
 
 fn choose_two(value: u128) -> u128 {
     value * value.saturating_sub(1) / 2
-}
-
-fn frequencies_unique_count(frame: &DataFrame, column: &str) -> Result<usize, String> {
-    let values = frame
-        .column(column)
-        .map_err(|_| format!("column_not_found: {column}"))?;
-    let mut seen = std::collections::HashSet::new();
-    for row in 0..frame.height() {
-        let value = any_to_json(
-            values
-                .get(row)
-                .map_err(|e| format!("analytics_error: {e}"))?,
-        );
-        seen.insert(serde_json::to_string(&value).unwrap_or_default());
-    }
-    Ok(seen.len())
 }
 
 #[cfg(test)]

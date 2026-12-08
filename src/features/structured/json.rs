@@ -429,32 +429,31 @@ fn evaluate_jsonpath_limited<'a>(
     steps: &[Step],
     limit: usize,
 ) -> (Vec<(String, &'a Value)>, bool) {
-    if steps.is_empty() {
-        return (vec![(String::new(), document)], false);
-    }
-    let prefix = evaluate_jsonpath(document, &steps[..steps.len() - 1]);
-    let mut matches = Vec::with_capacity(limit.saturating_add(1));
-    for (path, value) in prefix {
-        if collect_final_step(value, &path, steps.last().unwrap(), &mut matches, limit + 1) {
-            break;
-        }
-    }
+    let cap = limit.saturating_add(1);
+    let mut matches = Vec::with_capacity(cap);
+    collect_jsonpath_limited(document, "", steps, 0, &mut matches, cap);
     let truncated = matches.len() > limit;
     matches.truncate(limit);
     (matches, truncated)
 }
 
-fn collect_final_step<'a>(
+fn collect_jsonpath_limited<'a>(
     value: &'a Value,
     path: &str,
-    step: &Step,
+    steps: &[Step],
+    position: usize,
     out: &mut Vec<(String, &'a Value)>,
     cap: usize,
 ) -> bool {
-    match step {
+    if position == steps.len() {
+        out.push((path.to_string(), value));
+        return out.len() >= cap;
+    }
+    match &steps[position] {
         Step::Key(key) => {
             if let Some(child) = value.get(key.as_str()) {
-                out.push((child_pointer(path, key), child));
+                let child_path = child_pointer(path, key);
+                return collect_jsonpath_limited(child, &child_path, steps, position + 1, out, cap);
             }
         }
         Step::Index(requested) => {
@@ -466,26 +465,31 @@ fn collect_final_step<'a>(
                     *requested
                 };
                 if resolved >= 0 && resolved < len {
-                    out.push((
-                        child_pointer(path, &resolved.to_string()),
+                    let child_path = child_pointer(path, &resolved.to_string());
+                    return collect_jsonpath_limited(
                         &items[resolved as usize],
-                    ));
+                        &child_path,
+                        steps,
+                        position + 1,
+                        out,
+                        cap,
+                    );
                 }
             }
         }
         Step::Wildcard => match value {
             Value::Object(map) => {
                 for (key, child) in map {
-                    out.push((child_pointer(path, key), child));
-                    if out.len() >= cap {
+                    let child_path = child_pointer(path, key);
+                    if collect_jsonpath_limited(child, &child_path, steps, position + 1, out, cap) {
                         return true;
                     }
                 }
             }
             Value::Array(items) => {
                 for (index, child) in items.iter().enumerate() {
-                    out.push((child_pointer(path, &index.to_string()), child));
-                    if out.len() >= cap {
+                    let child_path = child_pointer(path, &index.to_string());
+                    if collect_jsonpath_limited(child, &child_path, steps, position + 1, out, cap) {
                         return true;
                     }
                 }
@@ -493,23 +497,37 @@ fn collect_final_step<'a>(
             _ => {}
         },
         Step::RecursiveKey(key) => {
-            if collect_recursive_limited(value, path, Some(key), out, cap) {
-                return true;
-            }
+            return collect_recursive_jsonpath_limited(
+                value,
+                path,
+                Some(key),
+                steps,
+                position + 1,
+                out,
+                cap,
+            );
         }
         Step::RecursiveWildcard => {
-            if collect_recursive_limited(value, path, None, out, cap) {
-                return true;
-            }
+            return collect_recursive_jsonpath_limited(
+                value,
+                path,
+                None,
+                steps,
+                position + 1,
+                out,
+                cap,
+            );
         }
     }
-    out.len() >= cap
+    false
 }
 
-fn collect_recursive_limited<'a>(
+fn collect_recursive_jsonpath_limited<'a>(
     value: &'a Value,
     path: &str,
     key: Option<&str>,
+    steps: &[Step],
+    next_position: usize,
     out: &mut Vec<(String, &'a Value)>,
     cap: usize,
 ) -> bool {
@@ -517,13 +535,20 @@ fn collect_recursive_limited<'a>(
         Value::Object(map) => {
             for (name, child) in map {
                 let child_path = child_pointer(path, name);
-                if key.is_none() || key == Some(name.as_str()) {
-                    out.push((child_path.clone(), child));
-                    if out.len() >= cap {
-                        return true;
-                    }
+                if (key.is_none() || key == Some(name.as_str()))
+                    && collect_jsonpath_limited(child, &child_path, steps, next_position, out, cap)
+                {
+                    return true;
                 }
-                if collect_recursive_limited(child, &child_path, key, out, cap) {
+                if collect_recursive_jsonpath_limited(
+                    child,
+                    &child_path,
+                    key,
+                    steps,
+                    next_position,
+                    out,
+                    cap,
+                ) {
                     return true;
                 }
             }
@@ -531,13 +556,20 @@ fn collect_recursive_limited<'a>(
         Value::Array(items) => {
             for (index, child) in items.iter().enumerate() {
                 let child_path = child_pointer(path, &index.to_string());
-                if key.is_none() {
-                    out.push((child_path.clone(), child));
-                    if out.len() >= cap {
-                        return true;
-                    }
+                if key.is_none()
+                    && collect_jsonpath_limited(child, &child_path, steps, next_position, out, cap)
+                {
+                    return true;
                 }
-                if collect_recursive_limited(child, &child_path, key, out, cap) {
+                if collect_recursive_jsonpath_limited(
+                    child,
+                    &child_path,
+                    key,
+                    steps,
+                    next_position,
+                    out,
+                    cap,
+                ) {
                     return true;
                 }
             }
@@ -545,97 +577,6 @@ fn collect_recursive_limited<'a>(
         _ => {}
     }
     false
-}
-
-fn evaluate_jsonpath<'a>(document: &'a Value, steps: &[Step]) -> Vec<(String, &'a Value)> {
-    let mut current: Vec<(String, &Value)> = vec![(String::new(), document)];
-    for step in steps {
-        let mut next = Vec::new();
-        match step {
-            Step::Key(key) => {
-                for (path, value) in current {
-                    if let Some(child) = value.get(key.as_str()) {
-                        next.push((child_pointer(&path, key), child));
-                    }
-                }
-            }
-            Step::Index(requested) => {
-                for (path, value) in current {
-                    let Some(items) = value.as_array() else {
-                        continue;
-                    };
-                    let len = items.len() as isize;
-                    let resolved = if *requested < 0 {
-                        len + *requested
-                    } else {
-                        *requested
-                    };
-                    if resolved >= 0 && resolved < len {
-                        let child = &items[resolved as usize];
-                        next.push((child_pointer(&path, &resolved.to_string()), child));
-                    }
-                }
-            }
-            Step::Wildcard => {
-                for (path, value) in current {
-                    match value {
-                        Value::Object(map) => {
-                            for (key, child) in map {
-                                next.push((child_pointer(&path, key), child));
-                            }
-                        }
-                        Value::Array(items) => {
-                            for (index, child) in items.iter().enumerate() {
-                                next.push((child_pointer(&path, &index.to_string()), child));
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            Step::RecursiveKey(key) => {
-                for (path, value) in current {
-                    collect_recursive(value, &path, Some(key), &mut next);
-                }
-            }
-            Step::RecursiveWildcard => {
-                for (path, value) in current {
-                    collect_recursive(value, &path, None, &mut next);
-                }
-            }
-        }
-        current = next;
-    }
-    current
-}
-
-fn collect_recursive<'a>(
-    value: &'a Value,
-    path: &str,
-    key: Option<&str>,
-    out: &mut Vec<(String, &'a Value)>,
-) {
-    match value {
-        Value::Object(map) => {
-            for (name, child) in map {
-                let child_path = child_pointer(path, name);
-                if key.is_none() || key == Some(name.as_str()) {
-                    out.push((child_path.clone(), child));
-                }
-                collect_recursive(child, &child_path, key, out);
-            }
-        }
-        Value::Array(items) => {
-            for (index, child) in items.iter().enumerate() {
-                let child_path = child_pointer(path, &index.to_string());
-                if key.is_none() {
-                    out.push((child_path.clone(), child));
-                }
-                collect_recursive(child, &child_path, key, out);
-            }
-        }
-        _ => {}
-    }
 }
 
 /// Applies RFC 6902 operations to a JSON file.

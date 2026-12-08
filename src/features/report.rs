@@ -972,6 +972,7 @@ fn store_filters(object: &mut Value, filters: &Value) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Debug, Clone, Copy)]
 struct VisualLocation {
     page_index: usize,
     visual_index: usize,
@@ -2446,15 +2447,48 @@ fn locate_visuals_on_page(
         return Err("invalid_visual_selection: at least two visuals are required".into());
     }
     let page_index = find_page_index(doc, page)?;
+    let section = &sections(doc)?[page_index];
+    let containers = section
+        .get("visualContainers")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    if containers.len() > MAX_VISUALS_PER_PAGE {
+        return Err(format!(
+            "too_many_visuals: page has more than {MAX_VISUALS_PER_PAGE}"
+        ));
+    }
+    let mut by_name = HashMap::<String, Vec<usize>>::new();
+    for (index, container) in containers.iter().enumerate() {
+        if let Some(name) = visual_name(container) {
+            by_name.entry(name).or_default().push(index);
+        }
+    }
     let mut indexes = Vec::with_capacity(visuals.len());
+    let mut selected = HashSet::with_capacity(visuals.len());
     for name in visuals {
-        let location = find_visual(doc, Some(page), name)?;
-        if location.page_index != page_index || indexes.contains(&location.visual_index) {
+        let index = match name.parse::<usize>() {
+            Ok(index) if index < containers.len() => index,
+            _ => {
+                let hits = by_name
+                    .get(name)
+                    .ok_or_else(|| format!("visual_not_found: no visual named '{name}'"))?;
+                if hits.len() > 1 {
+                    return Err(format!(
+                        "ambiguous_visual: '{}' appears on {} pages; pass page",
+                        name,
+                        hits.len()
+                    ));
+                }
+                hits[0]
+            }
+        };
+        if !selected.insert(index) {
             return Err(
                 "invalid_visual_selection: visuals must be unique on the target page".into(),
             );
         }
-        indexes.push(location.visual_index);
+        indexes.push(index);
     }
     Ok(indexes)
 }
@@ -2771,13 +2805,24 @@ pub fn update_properties(
         return Err("invalid_properties_path: path must stay under /singleVisual".into());
     }
     let location = find_visual(doc, page, visual)?;
+    update_properties_at(doc, location, visual, properties, &tokens, path)
+}
+
+fn update_properties_at(
+    doc: &mut Value,
+    location: VisualLocation,
+    visual: &str,
+    properties: &Value,
+    tokens: &[String],
+    path: &str,
+) -> Result<Value, String> {
     let section = &mut sections_mut(doc)?[location.page_index];
     let container = &mut section["visualContainers"][location.visual_index];
     {
         let config = ensure_visual_config(container)?;
         let mut target = Value::Object(config.clone());
         let mut cursor = &mut target;
-        for token in &tokens {
+        for token in tokens {
             if !cursor.is_object() {
                 *cursor = json!({});
             }
@@ -2851,12 +2896,22 @@ pub fn copy_visual_format(
     target_visual: &str,
 ) -> Result<Value, String> {
     let source = get_visual(doc, source_page, source_visual)?;
-    let source_format = get_visual_format(doc, source_page, source_visual)?["format"].clone();
+    let source_single = &source["config"]["singleVisual"];
+    let mut source_format = Map::new();
+    for key in ["objects", "vcObjects", "visualStyles"] {
+        if let Some(value) = source_single.get(key) {
+            source_format.insert(key.to_string(), value.clone());
+        }
+    }
+    let source_format = Value::Object(source_format);
     let target = get_visual(doc, target_page, target_visual)?;
     if source["type"] != target["type"] {
         return Err("incompatible_visual_types: formatting can only be copied between visuals of the same type".into());
     }
-    let location = find_visual(doc, target_page, target_visual)?;
+    let location = VisualLocation {
+        page_index: target["page_index"].as_u64().unwrap_or_default() as usize,
+        visual_index: target["visual_index"].as_u64().unwrap_or_default() as usize,
+    };
     let section = &mut sections_mut(doc)?[location.page_index];
     let container = &mut section["visualContainers"][location.visual_index];
     let config = ensure_visual_config(container)?;
@@ -2926,9 +2981,78 @@ pub fn batch_format_visuals(
     if !format.is_object() {
         return Err("invalid_visual_format: format must be a JSON object".into());
     }
+    let list = sections(doc)?;
+    let scoped_page = match page {
+        Some(query) => Some(find_page_index(doc, query)?),
+        None => None,
+    };
+    let page_indexes: Vec<usize> = match scoped_page {
+        Some(index) => vec![index],
+        None => (0..list.len()).collect(),
+    };
+    let mut scoped_visual_count = None;
+    let mut locations_by_name = HashMap::<String, Vec<VisualLocation>>::new();
+    for page_index in page_indexes {
+        let section = &list[page_index];
+        let containers = section
+            .get("visualContainers")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        if containers.len() > MAX_VISUALS_PER_PAGE {
+            return Err(format!(
+                "too_many_visuals: page has more than {MAX_VISUALS_PER_PAGE}"
+            ));
+        }
+        if Some(page_index) == scoped_page {
+            scoped_visual_count = Some(containers.len());
+        }
+        for (visual_index, container) in containers.iter().enumerate() {
+            if let Some(name) = visual_name(container) {
+                locations_by_name
+                    .entry(name)
+                    .or_default()
+                    .push(VisualLocation {
+                        page_index,
+                        visual_index,
+                    });
+            }
+        }
+    }
+    let tokens = parse_pointer("/singleVisual")?;
     let mut results = Vec::with_capacity(visuals.len());
     for visual in visuals {
-        results.push(set_visual_format(doc, page, visual, format)?);
+        let location = match (scoped_page, visual.parse::<usize>()) {
+            (Some(page_index), Ok(index))
+                if scoped_visual_count.is_some_and(|count| index < count) =>
+            {
+                VisualLocation {
+                    page_index,
+                    visual_index: index,
+                }
+            }
+            _ => {
+                let hits = locations_by_name
+                    .get(visual)
+                    .ok_or_else(|| format!("visual_not_found: no visual named '{visual}'"))?;
+                if hits.len() > 1 {
+                    return Err(format!(
+                        "ambiguous_visual: '{}' appears on {} pages; pass page",
+                        visual,
+                        hits.len()
+                    ));
+                }
+                hits[0]
+            }
+        };
+        results.push(update_properties_at(
+            doc,
+            location,
+            visual,
+            format,
+            &tokens,
+            "/singleVisual",
+        )?);
     }
     Ok(json!({"count": results.len(), "results": results}))
 }
@@ -3796,17 +3920,62 @@ pub fn rename_visuals_batch(doc: &mut Value, renames: &[VisualRename]) -> Result
     let mut targets = Vec::with_capacity(renames.len());
     let mut seen = HashSet::new();
     let mut destination_names = HashSet::new();
+    let mut page_indexes = HashMap::<String, usize>::new();
+    let mut visuals_by_page = HashMap::<usize, (usize, HashMap<String, Vec<usize>>)>::new();
     for rename in renames {
         let new_name = rename.new_name.trim();
         if new_name.is_empty() {
             return Err("invalid_visual_name: new_name cannot be empty".into());
         }
-        let location = find_visual(doc, Some(&rename.page), &rename.visual)?;
-        let key = (location.page_index, location.visual_index);
+        let page_index = if let Some(index) = page_indexes.get(&rename.page) {
+            *index
+        } else {
+            let index = find_page_index(doc, &rename.page)?;
+            page_indexes.insert(rename.page.clone(), index);
+            index
+        };
+        if let std::collections::hash_map::Entry::Vacant(entry) = visuals_by_page.entry(page_index)
+        {
+            let section = &sections(doc)?[page_index];
+            let containers = section
+                .get("visualContainers")
+                .and_then(Value::as_array)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            if containers.len() > MAX_VISUALS_PER_PAGE {
+                return Err(format!(
+                    "too_many_visuals: page has more than {MAX_VISUALS_PER_PAGE}"
+                ));
+            }
+            let mut names = HashMap::<String, Vec<usize>>::new();
+            for (index, container) in containers.iter().enumerate() {
+                if let Some(name) = visual_name(container) {
+                    names.entry(name).or_default().push(index);
+                }
+            }
+            entry.insert((containers.len(), names));
+        }
+        let (visual_count, names) = &visuals_by_page[&page_index];
+        let visual_index = match rename.visual.parse::<usize>() {
+            Ok(index) if index < *visual_count => index,
+            _ => {
+                let hits = names.get(&rename.visual).ok_or_else(|| {
+                    format!("visual_not_found: no visual named '{}'", rename.visual)
+                })?;
+                if hits.len() > 1 {
+                    return Err(format!(
+                        "ambiguous_visual: '{}' appears on {} pages; pass page",
+                        rename.visual,
+                        hits.len()
+                    ));
+                }
+                hits[0]
+            }
+        };
+        let key = (page_index, visual_index);
         if !seen.insert(key) {
             return Err("duplicate_visual_rename: a visual appears more than once".into());
         }
-        let page_index = find_page_index(doc, &rename.page)?;
         if !destination_names.insert((page_index, new_name.to_string())) {
             return Err(format!(
                 "duplicate_visual_name: multiple visuals would be named '{new_name}' on page '{}'",
@@ -3820,23 +3989,25 @@ pub fn rename_visuals_batch(doc: &mut Value, renames: &[VisualRename]) -> Result
             new_name.to_string(),
         ));
     }
+    let mut names_after_renames = HashMap::<usize, HashSet<String>>::new();
     for (location, page, _, new_name) in &targets {
-        let section = &sections(doc)?[location.0];
-        if section
-            .get("visualContainers")
-            .and_then(Value::as_array)
-            .is_some_and(|items| {
-                items.iter().enumerate().any(|(index, container)| {
-                    if index == location.1 {
-                        return false;
-                    }
-                    visual_name(container).as_deref() == Some(new_name)
-                        && !targets
-                            .iter()
-                            .any(|(target, _, _, _)| *target == (location.0, index))
-                })
-            })
+        if let std::collections::hash_map::Entry::Vacant(entry) =
+            names_after_renames.entry(location.0)
         {
+            let section = &sections(doc)?[location.0];
+            let mut names = HashSet::new();
+            if let Some(containers) = section.get("visualContainers").and_then(Value::as_array) {
+                for (index, container) in containers.iter().enumerate() {
+                    if !seen.contains(&(location.0, index)) {
+                        if let Some(name) = visual_name(container) {
+                            names.insert(name);
+                        }
+                    }
+                }
+            }
+            entry.insert(names);
+        }
+        if names_after_renames[&location.0].contains(new_name) {
             return Err(format!(
                 "duplicate_visual_name: '{new_name}' already exists on page '{page}'"
             ));
@@ -3947,15 +4118,48 @@ fn model_fields(
 pub fn find_broken_references(doc: &Value, model_schema: &Value) -> Result<Value, String> {
     let schema = model_fields(model_schema)?;
     let mut broken = Vec::new();
-    for section in sections(doc)? {
+    let pages = sections(doc)?;
+    for section in pages {
         let Some(containers) = section.get("visualContainers").and_then(Value::as_array) else {
             continue;
         };
+        let page = page_name(section)?;
+        let mut name_counts = HashMap::<String, usize>::new();
+        for name in containers.iter().filter_map(visual_name) {
+            *name_counts.entry(name).or_default() += 1;
+        }
+        if !name_counts.is_empty() && pages.len() > MAX_PAGES {
+            return Err(format!("too_many_pages: layout has more than {MAX_PAGES}"));
+        }
+        if !name_counts.is_empty() && containers.len() > MAX_VISUALS_PER_PAGE {
+            return Err(format!(
+                "too_many_visuals: page has more than {MAX_VISUALS_PER_PAGE}"
+            ));
+        }
         for container in containers {
             let Some(name) = visual_name(container) else {
                 continue;
             };
-            let fields = visual_fields(doc, Some(page_name(section)?), &name)?;
+            // `find_visual` treats a numeric identifier as the visual's array
+            // index on an explicit page. Preserve that precedence while
+            // avoiding a full page scan for ordinary names.
+            let indexed_container = name
+                .parse::<usize>()
+                .ok()
+                .filter(|index| *index < containers.len())
+                .map(|index| &containers[index]);
+            let field_container = if let Some(indexed) = indexed_container {
+                indexed
+            } else {
+                if let Some(count) = name_counts.get(&name).filter(|count| **count > 1) {
+                    return Err(format!(
+                        "ambiguous_visual: '{}' appears on {} pages; pass page",
+                        name, count
+                    ));
+                }
+                container
+            };
+            let fields = visual_fields_for_container(section, field_container, &name)?;
             for field in fields["fields"].as_array().into_iter().flatten() {
                 let (Some(entity), Some(property)) =
                     (field["entity"].as_str(), field["property"].as_str())
@@ -3974,8 +4178,7 @@ pub fn find_broken_references(doc: &Value, model_schema: &Value) -> Result<Value
                             && fields.contains(&(property.to_string(), "measure".into())))
                 });
                 if !exists {
-                    broken
-                        .push(json!({"page": page_name(section)?, "visual": name, "field": field}));
+                    broken.push(json!({"page": page, "visual": name, "field": field}));
                 }
             }
         }
@@ -4005,29 +4208,34 @@ pub fn find_orphan_resources(doc: &Value, resources: &[String]) -> Result<Value,
 }
 
 pub fn get_visual_dependencies(doc: &Value, page: &str, visual: &str) -> Result<Value, String> {
-    let fields = visual_fields(doc, Some(page), visual)?;
-    let info = get_visual(doc, Some(page), visual)?;
-    let canonical_name = info["name"].as_str().unwrap_or(visual);
-    let interactions = get_visual_interaction_refs(doc, page, canonical_name)?;
-    let filters = info["filters"].clone();
+    let location = find_visual(doc, Some(page), visual)?;
+    let section = &sections(doc)?[location.page_index];
+    let container = &section["visualContainers"][location.visual_index];
+    let fields = visual_fields_for_container(section, container, visual)?;
+    let canonical_name = fields["visual"].as_str().unwrap_or(visual);
+    let config = section_config(section)?;
+    let interactions = page_interactions(&config)?
+        .iter()
+        .filter(|entry| {
+            entry.get("source").and_then(Value::as_str) == Some(canonical_name)
+                || entry.get("target").and_then(Value::as_str) == Some(canonical_name)
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    let filters = visual_filters(container)?;
     Ok(
         json!({"page": fields["page"], "visual": fields["visual"], "fields": fields["fields"], "filters": filters, "interactions": interactions}),
     )
 }
 
-fn get_visual_interaction_refs(doc: &Value, page: &str, visual: &str) -> Result<Value, String> {
-    let interactions = get_visual_interactions(doc, page)?["interactions"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
-    let related: Vec<Value> = interactions
-        .into_iter()
-        .filter(|entry| {
-            entry.get("source").and_then(Value::as_str) == Some(visual)
-                || entry.get("target").and_then(Value::as_str) == Some(visual)
-        })
-        .collect();
-    Ok(json!(related))
+fn page_interactions(config: &Value) -> Result<&[Value], String> {
+    match config.get("visualInteractions") {
+        Some(Value::Array(interactions)) => Ok(interactions),
+        Some(_) => Err(
+            "invalid_visual_interactions: page config visualInteractions must be an array".into(),
+        ),
+        None => Ok(&[]),
+    }
 }
 
 pub fn get_page_dependencies(doc: &Value, page: &str) -> Result<Value, String> {
@@ -4039,12 +4247,9 @@ pub fn get_page_dependencies(doc: &Value, page: &str) -> Result<Value, String> {
         .map(Vec::as_slice)
         .unwrap_or(&[]);
     let mut interactions_by_visual = HashMap::<String, Vec<Value>>::new();
-    let interactions = get_visual_interactions(doc, page)?;
-    for interaction in interactions["interactions"]
-        .as_array()
-        .into_iter()
-        .flatten()
-    {
+    let config = section_config(section)?;
+    let interactions = page_interactions(&config)?;
+    for interaction in interactions {
         let source = interaction.get("source").and_then(Value::as_str);
         let target = interaction.get("target").and_then(Value::as_str);
         if let Some(source) = source {
@@ -5068,17 +5273,9 @@ pub fn get_visual_interactions(doc: &Value, page: &str) -> Result<Value, String>
     let index = find_page_index(doc, page)?;
     let section = &sections(doc)?[index];
     let config = section_config(section)?;
-    let interactions = config
-        .get("visualInteractions")
-        .cloned()
-        .unwrap_or_else(|| json!([]));
-    if !interactions.is_array() {
-        return Err(
-            "invalid_visual_interactions: page config visualInteractions must be an array".into(),
-        );
-    }
+    let interactions = page_interactions(&config)?.to_vec();
     Ok(
-        json!({"page": page_name(section)?, "interactions": interactions, "uses_default_behavior": interactions.as_array().is_some_and(Vec::is_empty)}),
+        json!({"page": page_name(section)?, "uses_default_behavior": interactions.is_empty(), "interactions": interactions}),
     )
 }
 

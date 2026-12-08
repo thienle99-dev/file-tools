@@ -2,7 +2,7 @@
 //! embedded Analysis Services model remains opaque and is never rewritten.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::{Cursor, Read};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -391,7 +391,7 @@ impl PbixManager {
         let mut total = 0u64;
         coordinator
             .write(output, &owner, true, |file| {
-                let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+                let mut writer = zip::ZipWriter::new(&mut *file);
                 let options = SimpleFileOptions::default()
                     .compression_method(zip::CompressionMethod::Deflated);
                 for (name, component) in entries {
@@ -406,9 +406,9 @@ impl PbixManager {
                         writer.write_all(component.bytes.as_slice())?;
                     }
                 }
-                let bytes = writer.finish().map_err(std::io::Error::other)?.into_inner();
-                total = bytes.len() as u64;
-                file.write_all(&bytes)
+                let file = writer.finish().map_err(std::io::Error::other)?;
+                total = file.metadata()?.len();
+                Ok(())
             })
             .map_err(|e| format!("pbix_save_error: {e}"))?;
         Ok(total)
