@@ -432,13 +432,13 @@ fn correlation_values(
     if pairs.len() < 2 {
         return Ok(None);
     }
+    if method == "kendall" {
+        return Ok(kendall_tau_b(pairs));
+    }
     let (mut xs, mut ys): (Vec<f64>, Vec<f64>) = pairs.into_iter().unzip();
     if method == "spearman" {
         xs = ranks(&xs);
         ys = ranks(&ys);
-    }
-    if method == "kendall" {
-        return Ok(kendall_tau_b(&xs, &ys));
     }
     Ok(pearson_values(&xs, &ys))
 }
@@ -512,12 +512,7 @@ fn ranks(values: &[f64]) -> Vec<f64> {
     result
 }
 
-fn kendall_tau_b(xs: &[f64], ys: &[f64]) -> Option<f64> {
-    let mut pairs = xs
-        .iter()
-        .copied()
-        .zip(ys.iter().copied())
-        .collect::<Vec<_>>();
+fn kendall_tau_b(mut pairs: Vec<(f64, f64)>) -> Option<f64> {
     pairs.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
     let n = pairs.len() as u128;
     let all_pairs = n * n.saturating_sub(1) / 2;
@@ -543,7 +538,7 @@ fn kendall_tau_b(xs: &[f64], ys: &[f64]) -> Option<f64> {
         start = end;
     }
 
-    let mut sorted_y = ys.to_vec();
+    let mut sorted_y = pairs.iter().map(|(_, y)| *y).collect::<Vec<_>>();
     sorted_y.sort_by(f64::total_cmp);
     let mut ties_y = 0u128;
     let mut y_start = 0;
