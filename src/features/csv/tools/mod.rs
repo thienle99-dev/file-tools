@@ -153,6 +153,11 @@ fn tool_group(name: &str) -> &'static str {
         "excel"
     } else if name.contains("pbix") {
         "pbix"
+    } else if name.starts_with("powerbi_model_")
+        || name.starts_with("powerbi_relationship_")
+        || name.starts_with("powerbi_measure_")
+    {
+        "powerbi_model"
     } else if name.contains("visual") || name.contains("report") || name.contains("bookmark") {
         "report_layout"
     } else if name.ends_with("json")
@@ -514,6 +519,7 @@ impl CsvServer {
             + crate::features::text::tools::router()
             + crate::features::structured::tools::router()
             + crate::features::pbix::tools::router()
+            + crate::features::powerbi_model::tools::router()
             + crate::features::report::tools::router()
     }
 }
@@ -604,6 +610,7 @@ impl ServerHandler for CsvServer {
                     "csv",
                     "excel",
                     "pbix",
+                    "powerbi_model",
                     "report_layout",
                     "json_xml",
                     "markdown",
