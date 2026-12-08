@@ -12,18 +12,19 @@ use super::types::{
 };
 
 pub(super) fn range_to_frame(range: &calamine::Range<Data>) -> Result<DataFrame, String> {
-    let rows = range.rows().collect::<Vec<_>>();
-    if rows.is_empty() {
+    let row_count = range.height();
+    if row_count == 0 {
         return Ok(DataFrame::empty());
     }
-    let width = rows.iter().map(|row| row.len()).max().unwrap_or(0);
+    let width = range.width();
     if width == 0 {
         return Ok(DataFrame::empty());
     }
+    let header = range.rows().next().expect("non-empty worksheet range");
     let mut names = Vec::with_capacity(width);
     let mut unique = HashSet::new();
     for column in 0..width {
-        let raw = rows[0].get(column).map(cell_to_string).unwrap_or_default();
+        let raw = header.get(column).map(cell_to_string).unwrap_or_default();
         let base = if raw.trim().is_empty() {
             format!("column_{}", column + 1)
         } else {
@@ -40,40 +41,35 @@ pub(super) fn range_to_frame(range: &calamine::Range<Data>) -> Result<DataFrame,
 
     let mut columns = Vec::with_capacity(width);
     for (column_index, name) in names.into_iter().enumerate() {
-        let values = rows
-            .iter()
-            .skip(1)
-            .map(|row| row.get(column_index).unwrap_or(&Data::Empty))
-            .collect::<Vec<_>>();
-        let non_empty = values
-            .iter()
-            .filter(|value| !matches!(value, Data::Empty))
-            .count();
-        let all_numeric = values.iter().all(|value| {
-            matches!(
+        let mut non_empty = 0;
+        let mut all_numeric = true;
+        let mut all_boolean = true;
+        let mut has_float = false;
+        for row in range.rows().skip(1) {
+            let value = row.get(column_index).unwrap_or(&Data::Empty);
+            non_empty += usize::from(!matches!(value, Data::Empty));
+            all_numeric &= matches!(
                 value,
                 Data::Empty | Data::Int(_) | Data::Float(_) | Data::DateTime(_)
-            )
-        });
-        let all_boolean = values
-            .iter()
-            .all(|value| matches!(value, Data::Empty | Data::Bool(_)));
-        let has_float = values
-            .iter()
-            .any(|value| matches!(value, Data::Float(_) | Data::DateTime(_)));
+            );
+            all_boolean &= matches!(value, Data::Empty | Data::Bool(_));
+            has_float |= matches!(value, Data::Float(_) | Data::DateTime(_));
+        }
         if all_numeric && non_empty > 0 && !has_float {
-            let typed = values
-                .iter()
-                .map(|value| match value {
+            let typed = range
+                .rows()
+                .skip(1)
+                .map(|row| match row.get(column_index).unwrap_or(&Data::Empty) {
                     Data::Int(number) => Some(*number),
                     _ => None,
                 })
                 .collect::<Vec<_>>();
             columns.push(Series::new(name.into(), typed).into());
         } else if all_numeric && non_empty > 0 {
-            let typed = values
-                .iter()
-                .map(|value| match value {
+            let typed = range
+                .rows()
+                .skip(1)
+                .map(|row| match row.get(column_index).unwrap_or(&Data::Empty) {
                     Data::Int(number) => Some(*number as f64),
                     Data::Float(number) => Some(*number),
                     Data::DateTime(number) => Some(number.as_f64()),
@@ -82,18 +78,20 @@ pub(super) fn range_to_frame(range: &calamine::Range<Data>) -> Result<DataFrame,
                 .collect::<Vec<_>>();
             columns.push(Series::new(name.into(), typed).into());
         } else if all_boolean && non_empty > 0 {
-            let typed = values
-                .iter()
-                .map(|value| match value {
+            let typed = range
+                .rows()
+                .skip(1)
+                .map(|row| match row.get(column_index).unwrap_or(&Data::Empty) {
                     Data::Bool(value) => Some(*value),
                     _ => None,
                 })
                 .collect::<Vec<_>>();
             columns.push(Series::new(name.into(), typed).into());
         } else {
-            let typed = values
-                .iter()
-                .map(|value| match value {
+            let typed = range
+                .rows()
+                .skip(1)
+                .map(|row| match row.get(column_index).unwrap_or(&Data::Empty) {
                     Data::Empty => None,
                     value => Some(cell_to_string(value)),
                 })
@@ -101,7 +99,7 @@ pub(super) fn range_to_frame(range: &calamine::Range<Data>) -> Result<DataFrame,
             columns.push(Series::new(name.into(), typed).into());
         }
     }
-    DataFrame::new(rows.len().saturating_sub(1), columns)
+    DataFrame::new(row_count.saturating_sub(1), columns)
         .map_err(|error| format!("excel_sheet_error: {error}"))
 }
 
