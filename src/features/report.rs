@@ -4190,20 +4190,38 @@ pub fn find_orphan_resources(doc: &Value, resources: &[String]) -> Result<Value,
     let serialized = serde_json::to_string(doc)
         .map_err(|error| format!("invalid_layout: {error}"))?
         .to_ascii_lowercase();
-    let mut candidates = Vec::new();
+    let mut resource_candidates = Vec::new();
+    let mut patterns = Vec::new();
     for resource in resources {
         let lower = resource.to_ascii_lowercase();
         if !lower.contains("staticresources/") {
             continue;
         }
-        let file = lower.rsplit('/').next().unwrap_or(&lower);
-        let stem = file.rsplit_once('.').map(|(stem, _)| stem).unwrap_or(file);
-        if !serialized.contains(file) && !serialized.contains(stem) {
-            candidates.push(json!({"resource": resource, "confidence": "candidate", "reason": "resource path/name was not found in Report/Layout"}));
+        let file = lower.rsplit('/').next().unwrap_or(&lower).to_string();
+        let stem = file
+            .rsplit_once('.')
+            .map(|(stem, _)| stem)
+            .unwrap_or(&file)
+            .to_string();
+        patterns.push(regex::escape(&file));
+        patterns.push(regex::escape(&stem));
+        resource_candidates.push((resource, file, stem));
+    }
+    let matcher = regex::RegexSet::new(&patterns).ok();
+    let matched_patterns = matcher.as_ref().map(|set| set.matches(&serialized));
+    let mut orphan_candidates = Vec::new();
+    for (index, (resource, file, stem)) in resource_candidates.iter().enumerate() {
+        let is_referenced = if let Some(matches) = &matched_patterns {
+            matches.matched(index * 2) || matches.matched(index * 2 + 1)
+        } else {
+            serialized.contains(file) || serialized.contains(stem)
+        };
+        if !is_referenced {
+            orphan_candidates.push(json!({"resource": resource, "confidence": "candidate", "reason": "resource path/name was not found in Report/Layout"}));
         }
     }
     Ok(
-        json!({"count": candidates.len(), "candidate_orphans": candidates, "scope": "Report/Layout references only"}),
+        json!({"count": orphan_candidates.len(), "candidate_orphans": orphan_candidates, "scope": "Report/Layout references only"}),
     )
 }
 
