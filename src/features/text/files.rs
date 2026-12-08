@@ -93,27 +93,58 @@ pub fn search_files(
             skipped_files += 1;
             return Ok(false);
         }
-        let bytes = std::fs::read(&source).map_err(|e| format!("io_error: {e}"))?;
-        let Ok(content) = String::from_utf8(bytes) else {
-            skipped_files += 1;
-            return Ok(false);
-        };
-        for (line_no, line) in content.lines().enumerate() {
-            if regex.is_match(line) {
-                if matches.len() == max_results {
-                    truncated = true;
-                    return Ok(true);
+        let file = std::fs::File::open(&source).map_err(|e| format!("io_error: {e}"))?;
+        let mut reader = std::io::BufReader::new(file);
+        let mut line_bytes = Vec::new();
+        let mut line_no = 0;
+        let mut file_matches = Vec::new();
+        let mut invalid_utf8 = false;
+        loop {
+            line_bytes.clear();
+            let bytes_read = std::io::BufRead::read_until(&mut reader, b'\n', &mut line_bytes)
+                .map_err(|e| format!("io_error: {e}"))?;
+            if bytes_read == 0 {
+                break;
+            }
+            line_no += 1;
+            if line_bytes.last() == Some(&b'\n') {
+                line_bytes.pop();
+                if line_bytes.last() == Some(&b'\r') {
+                    line_bytes.pop();
                 }
+            }
+            let Ok(line) = std::str::from_utf8(&line_bytes) else {
+                invalid_utf8 = true;
+                break;
+            };
+            if regex.is_match(line) {
+                let remaining = max_results.saturating_sub(matches.len());
                 let mut chars = line.chars();
                 let text: String = chars.by_ref().take(1000).collect();
-                matches.push(MarkdownSearchMatch {
+                file_matches.push(MarkdownSearchMatch {
                     source: source.to_string_lossy().into_owned(),
-                    line: line_no + 1,
+                    line: line_no,
                     text,
                     line_truncated: chars.next().is_some(),
                 });
+                if file_matches.len() > remaining {
+                    // One extra match is enough to report truncation. Continue
+                    // reading to validate the whole file before publishing it.
+                    file_matches.truncate(remaining + 1);
+                }
             }
         }
+        if invalid_utf8 {
+            skipped_files += 1;
+            return Ok(false);
+        }
+        let remaining = max_results.saturating_sub(matches.len());
+        if file_matches.len() > remaining {
+            matches.extend(file_matches.into_iter().take(remaining));
+            truncated = true;
+            return Ok(true);
+        }
+        matches.extend(file_matches);
         Ok(false)
     })?;
     Ok(SearchFilesResult {
