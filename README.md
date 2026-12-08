@@ -14,6 +14,34 @@ A Rust MCP server for working with CSV, Excel, text, archives, JSON/XML, and Pow
 - PBIX package and Power BI Report Layout inspection and editing.
 - Preview-first file writes, atomic replacement, and external-change detection.
 
+## Architecture
+
+```mermaid
+flowchart LR
+    C[Codex · Claude Code · Cursor · OpenCode]
+    T[stdio or Streamable HTTP]
+    M[Server startup and MCP tool registry]
+    D[Tool discovery<br/>search · schema · execute]
+    A[Feature tool adapters]
+    F[CSV · Excel · PBIX · Report Layout<br/>JSON/XML · Text/Archive]
+    S[Services and managers<br/>sessions · workbooks · PBIX]
+    X[Engines<br/>Polars · spreadsheet · file parsers]
+    W[Shared file I/O<br/>write coordinator · atomic writes]
+    FS[(Local files)]
+    CFG[CLI and runtime configuration]
+
+    C <--> T
+    T --> M
+    CFG --> M
+    M --> D
+    D --> A
+    A --> F
+    F --> S
+    S --> X
+    X --> W
+    W --> FS
+```
+
 ## MCP interface
 
 The default discovery mode exposes `search_tools`, `get_tool_schema`, and `execute_tool`. Search by group (`csv`, `excel`, `pbix`, `report_layout`, `json_xml`, `markdown`, `filesystem`, `archive`, or `server`), then fetch a tool schema and call it through `execute_tool`. Use `--tool-mode full` to expose the complete catalog.
@@ -87,7 +115,7 @@ Use `--scope project` instead of `--scope user` to limit the server to the curre
 
 ### Cursor
 
-See Cursor's [MCP setup guide](https://cursor.com/guides/coding-agent-mcp). Add the server to `~/.cursor/mcp.json` for all projects or `.cursor/mcp.json` in a project:
+See Cursor's [MCP setup guide](https://cursor.com/guides/coding-agent-mcp). Add the server in Cursor Settings → MCP, or edit `~/.cursor/mcp.json` for all projects or `.cursor/mcp.json` in a project:
 
 ```json
 {
@@ -104,7 +132,14 @@ Confirm the connection in Cursor Settings → MCP.
 
 ### OpenCode
 
-See the [OpenCode MCP guide](https://opencode.ai/docs/mcp-servers/). Add a local server to `opencode.json` or `opencode.jsonc`:
+See the [OpenCode MCP guide](https://opencode.ai/docs/mcp-servers/). Register the binary globally from the CLI:
+
+```sh
+opencode mcp add file-tools --global -- /absolute/path/to/file-tools --transport stdio
+opencode mcp list
+```
+
+To configure it for one project instead, add a local server to `opencode.json` or `opencode.jsonc`:
 
 ```json
 {
@@ -120,7 +155,7 @@ See the [OpenCode MCP guide](https://opencode.ai/docs/mcp-servers/). Add a local
 }
 ```
 
-Run `opencode mcp list` to check the connection.
+Use the project's OpenCode session to check the connection.
 
 ## Runtime configuration
 
