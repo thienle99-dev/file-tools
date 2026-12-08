@@ -4,6 +4,24 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 
 ## Unreleased
 
+### 2026-12-08 — Phase 3: `profile_data` parity, kênh audit và đối chiếu 39 tool
+
+#### Added
+
+- `profile_data` theo compatibility matrix: input `include_correlations` (mặc định true), `include_outliers` (mặc định true), `max_rows` (mặc định 100000); output `profile:{overview, columns, correlations?, outliers?, data_quality_score}`. Correlation dùng Pearson, outlier dùng IQR threshold 1.5, quality score lấy từ `check_data_quality` mặc định; các helper nội bộ không ghi audit lồng nhau.
+- Kênh audit riêng trong session (giải O-06): mỗi lời gọi cấp cao tới `get_statistics`, `get_column_statistics`, `get_correlation_matrix`, `get_value_counts`, `detect_outliers`, `profile_data`, `validate_schema`, `check_data_quality`, `find_anomalies`, `export_csv` ghi đúng một entry (`ANALYZE`, `PROFILE`, `VALIDATE`, `QUALITY_CHECK`, `ANOMALY_DETECTION`, `EXPORT`). Audit ring-buffer tối đa 100 entry, đọc qua `get_history.audit`, không tạo revision, không cắt redo, không auto-save, không ghi file; `clear_history` xoá audit hiển thị.
+- Báo cáo đối chiếu parity cho 39 tool CSV: `docs/contracts/rust-parity.md`.
+
+#### Trạng thái kiểm tra
+
+- `cargo test --lib --offline -- --test-threads=1`: 206/206 đạt (thêm unit test `profile_omits_correlations_and_outliers_when_disabled` và `profile_handles_text_only_frames`). Chạy song song mặc định thỉnh thoảng fail `uncertain_manifest_is_reconciled_before_another_mutation` — race trên thư mục checkpoint dùng chung, có từ trước, không liên quan thay đổi này.
+- `cargo test --test csv_flow --offline`: 34/37 đạt; 3 test `load_csv_from_url*` fail vì sandbox chặn bind TCP listener (`PermissionDenied`), không liên quan thay đổi.
+- `cargo test --test autosave_flow --offline`: 14/14 đạt.
+- `cargo test --test mcp_transports --offline`: 8/9 đạt; test Streamable HTTP fail vì sandbox chặn bind port.
+- `cargo clippy --all-targets --offline -- -D warnings` và `cargo fmt --all -- --check`: sạch.
+- Test mới `profile_data_and_audit_over_mcp` xác nhận: profile đủ/thiếu section theo cờ, đúng một audit entry mỗi lời gọi, không tạo revision, giữ nhánh redo, không ghi file khi auto-save bật, `clear_history` xoá audit.
+- Ghi chú môi trường sandbox: build cần `PATH` trỏ `/Library/Developer/CommandLineTools/usr/bin` và `CFLAGS=-pipe` (sandbox chặn `xcrun` cache và file tạm của clang); cargo đặt test binary dưới `target/debug/build/file-tools/<hash>/out/` nên phải symlink `target/debug/file-tools` cạnh test binary để `bin_path()` tìm thấy server.
+
 ### 2026-12-07 — Structured JSON/XML tools
 
 #### Added

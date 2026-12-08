@@ -117,8 +117,8 @@ Tham chiếu: [Plan](../csv-rust-migration-plan.md) · [Behavior contract](../co
 | O-02 | ~~Chốt grammar công thức~~ | **Đã chốt** — [formula-grammar.md](../contracts/formula-grammar.md) |
 | O-03 | Quyết định giữ hay bỏ `forward`/`backward` fill | F-23 — **đề xuất giữ**, patch đã sửa |
 | O-04 | ~~Contract cho cast `str` có null~~ | **Đã chốt** — D-11 |
-| O-05 | Ngưỡng resource data thật (10k dòng / 8 MiB chỉ là khởi điểm) | Phase 3 |
-| O-06 | Có cần kênh audit riêng không | Phase 3 |
+| O-05 | Ngưỡng resource data thật (10k dòng / 8 MiB chỉ là khởi điểm) | **Không áp dụng** — Rust không đăng ký resource (matrix §9) |
+| O-06 | Có cần kênh audit riêng không | **Đã chốt** — audit ring-buffer trong session, đọc qua `get_history.audit`, tối đa 100 entry, không revision, không persist |
 | O-07 | Chọn snapshot chia sẻ buffer hay checkpoint + operation log | Phase 1, sau khi đo |
 | O-08 | Có giữ `**` (luỹ thừa) trong grammar không | Phase 2 |
 

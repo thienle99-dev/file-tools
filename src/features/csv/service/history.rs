@@ -151,6 +151,8 @@ impl CsvService {
             .history
             .clear()
             .ok_or(ServiceError::EmptyDataFrame)?;
+        // `clear_history` also drops the displayed audit trail (behavior contract).
+        session.state.audit.clear();
         session.state.revision_seq = next_seq;
         session.state.current = Some(crate::features::csv::session::state::Revision {
             seq: next_seq,

@@ -93,6 +93,8 @@ pub struct HistoryResult {
     pub success: bool,
     pub session_id: String,
     pub revisions: Vec<crate::features::csv::history::RevisionView>,
+    /// Read-only audit trail, oldest first.
+    pub audit: Vec<crate::features::csv::session::state::AuditEntry>,
 }
 
 /// Error returned to the client.

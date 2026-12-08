@@ -205,4 +205,20 @@ impl CsvService {
             save,
         })
     }
+
+    /// Record a read-only audit entry for a high-level tool call.
+    ///
+    /// Audit never creates a revision, cuts the redo branch, triggers auto-save
+    /// or writes a file. Internal analytics helpers must not call this.
+    pub async fn record_audit(
+        &self,
+        session_id: &str,
+        operation: &str,
+        details: serde_json::Value,
+    ) -> Result<(), ServiceError> {
+        let handle = self.sessions.get(session_id).await?;
+        let mut session = handle.write().await;
+        session.state.record_audit(operation, details);
+        Ok(())
+    }
 }

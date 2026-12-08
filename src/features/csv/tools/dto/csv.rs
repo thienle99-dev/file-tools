@@ -96,6 +96,13 @@ pub struct GetUniqueValuesParams {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ProfileDataParams {
     pub session_id: String,
+    /// Include a Pearson correlation matrix. Defaults to true.
+    #[serde(default = "default_true")]
+    pub include_correlations: bool,
+    /// Include IQR outlier detection. Defaults to true.
+    #[serde(default = "default_true")]
+    pub include_outliers: bool,
+    /// Rows sampled for per-column profiling. Defaults to 100000.
     #[serde(default)]
     pub max_rows: Option<usize>,
 }

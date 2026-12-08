@@ -503,6 +503,16 @@ impl CsvServer {
     pub fn coordinator(&self) -> &Arc<WriteCoordinator> {
         &self.coordinator
     }
+
+    /// Record one read-only audit entry for a high-level analytics/validation
+    /// call. Failures are ignored: the session was readable a moment ago, and
+    /// audit must never turn a successful read into an error.
+    pub(crate) async fn record_audit(&self, session_id: &str, operation: &str, tool: &str) {
+        let _ = self
+            .service
+            .record_audit(session_id, operation, serde_json::json!({"tool": tool}))
+            .await;
+    }
 }
 
 impl CsvServer {

@@ -1495,6 +1495,92 @@ fn analytics_tools_work_over_mcp() {
 }
 
 #[test]
+fn profile_data_and_audit_over_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Server::start();
+    let loaded = s.call(
+        "load_csv_from_content",
+        json!({"content": "x,y,tag\n1,2,a\n2,4,b\n3,6,a\n4,8,\n100,200,c\n"}),
+    );
+    let sid = loaded["session_id"].as_str().unwrap().to_string();
+
+    // Default profile includes correlations, outliers and a quality score.
+    let profile = s.call("profile_data", json!({"session_id": sid}));
+    assert_eq!(profile["success"], true, "profile={profile}");
+    let body = &profile["profile"];
+    assert_eq!(body["overview"]["rows"], 5);
+    assert_eq!(body["overview"]["columns"], 3);
+    assert_eq!(body["columns"].as_array().unwrap().len(), 3);
+    assert!(body["correlations"]["x"]["y"].is_number());
+    assert!(body["outliers"]["total_outliers"].is_number());
+    assert!(body["data_quality_score"].as_f64().unwrap().is_finite());
+
+    // Disabling both optional sections drops their keys.
+    let lean = s.call(
+        "profile_data",
+        json!({"session_id": sid, "include_correlations": false, "include_outliers": false}),
+    );
+    assert_eq!(lean["success"], true, "lean={lean}");
+    assert!(lean["profile"].get("correlations").is_none());
+    assert!(lean["profile"].get("outliers").is_none());
+    assert!(lean["profile"]["data_quality_score"].is_number());
+
+    // Each high-level call records exactly one audit entry and no revision.
+    let stats = s.call("get_statistics", json!({"session_id": sid}));
+    assert_eq!(stats["success"], true, "stats={stats}");
+    let hist = s.call("get_history", json!({"session_id": sid}));
+    let audit = hist["audit"].as_array().unwrap();
+    assert_eq!(audit.len(), 3, "audit={audit:?}");
+    assert_eq!(audit[0]["operation"], "PROFILE");
+    assert_eq!(audit[1]["operation"], "PROFILE");
+    assert_eq!(audit[2]["operation"], "ANALYZE");
+    assert_eq!(audit[2]["details"]["tool"], "get_statistics");
+    assert_eq!(
+        hist["revisions"].as_array().unwrap().len(),
+        1,
+        "analytics must not create revisions"
+    );
+
+    // Analytics keeps the redo branch intact.
+    s.call(
+        "filter_rows",
+        json!({"session_id": sid, "conditions": [{"column": "x", "operator": ">", "value": 1}]}),
+    );
+    let undone = s.call("undo", json!({"session_id": sid}));
+    assert_eq!(undone["success"], true, "undo={undone}");
+    s.call("get_statistics", json!({"session_id": sid}));
+    let redone = s.call("redo", json!({"session_id": sid}));
+    assert_eq!(redone["success"], true, "redo after analytics={redone}");
+
+    // Analytics never writes a file, even with auto-save enabled.
+    let target = dir.path().join("autosave.csv");
+    let configured = s.call(
+        "configure_auto_save",
+        json!({"session_id": sid, "enabled": true, "mode": "after_operation",
+               "strategy": "custom", "custom_path": target.to_string_lossy()}),
+    );
+    assert_eq!(configured["success"], true, "configure={configured}");
+    let before = s.call("get_history", json!({"session_id": sid}))["revisions"]
+        .as_array()
+        .unwrap()
+        .len();
+    s.call("get_statistics", json!({"session_id": sid}));
+    s.call("profile_data", json!({"session_id": sid}));
+    let after = s.call("get_history", json!({"session_id": sid}))["revisions"]
+        .as_array()
+        .unwrap()
+        .len();
+    assert_eq!(before, after, "analytics must not add revisions");
+    assert!(!target.exists(), "analytics must not write files");
+
+    // clear_history drops the displayed audit trail.
+    let cleared = s.call("clear_history", json!({"session_id": sid}));
+    assert_eq!(cleared["success"], true, "clear={cleared}");
+    let hist = s.call("get_history", json!({"session_id": sid}));
+    assert!(hist["audit"].as_array().unwrap().is_empty());
+}
+
+#[test]
 fn worksheet_management_tools_work_over_mcp() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = Server::start();

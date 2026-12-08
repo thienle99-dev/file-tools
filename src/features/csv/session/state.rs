@@ -1,5 +1,6 @@
 //! State of one CSV session: DataFrame, revision and unsaved state.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 use polars::prelude::DataFrame;
@@ -7,6 +8,23 @@ use polars::prelude::DataFrame;
 use crate::features::csv::autosave::config::AutoSaveConfig;
 use crate::features::csv::autosave::scheduler::SharedScheduler;
 use crate::features::csv::history::checkpoint::Manifest;
+
+/// Maximum audit entries kept per session. Oldest entries are dropped first.
+pub const MAX_AUDIT_ENTRIES: usize = 100;
+
+/// One read-only audit entry. Audit never creates a revision, cuts the redo
+/// branch, triggers auto-save or writes a file.
+#[derive(Debug, Clone, serde::Serialize, schemars::JsonSchema)]
+pub struct AuditEntry {
+    /// Monotonic sequence number within the session.
+    pub seq: u64,
+    /// Operation class, e.g. `ANALYZE`, `PROFILE`, `VALIDATE`.
+    pub operation: String,
+    /// Tool name and normalized arguments.
+    pub details: serde_json::Value,
+    /// Wall-clock time in milliseconds since the Unix epoch.
+    pub timestamp_ms: u64,
+}
 
 /// A consistent revision of the session.
 #[derive(Debug, Clone)]
@@ -42,6 +60,10 @@ pub struct SessionState {
     pub checkpoint_durability_uncertain: bool,
     /// Maximum history size (for retention).
     pub max_history: usize,
+    /// Read-only audit trail, newest last, bounded by `MAX_AUDIT_ENTRIES`.
+    pub audit: VecDeque<AuditEntry>,
+    /// Monotonic audit sequence number.
+    pub audit_seq: u64,
 }
 
 impl SessionState {
@@ -57,7 +79,32 @@ impl SessionState {
             manifest: None,
             checkpoint_durability_uncertain: false,
             max_history,
+            audit: VecDeque::new(),
+            audit_seq: 0,
         }
+    }
+
+    /// Record a read-only audit entry, dropping the oldest when full.
+    pub fn record_audit(&mut self, operation: impl Into<String>, details: serde_json::Value) {
+        self.audit_seq += 1;
+        let timestamp_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        self.audit.push_back(AuditEntry {
+            seq: self.audit_seq,
+            operation: operation.into(),
+            details,
+            timestamp_ms,
+        });
+        while self.audit.len() > MAX_AUDIT_ENTRIES {
+            self.audit.pop_front();
+        }
+    }
+
+    /// Audit entries in insertion order.
+    pub fn audit_view(&self) -> Vec<AuditEntry> {
+        self.audit.iter().cloned().collect()
     }
 
     /// Row count and column count of the current frame.

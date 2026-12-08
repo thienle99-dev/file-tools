@@ -129,7 +129,18 @@ pub fn get_unique_values(
     }))
 }
 
-pub fn profile_data(frame: &DataFrame, max_rows: usize) -> Result<Value, String> {
+/// Profile a session: overview, per-column summaries, optional correlations and
+/// outliers, and a data-quality score.
+///
+/// `include_correlations` / `include_outliers` reuse the analytics helpers
+/// directly, so a `profile_data` call records exactly one audit entry at the
+/// tool layer and never nests audit entries.
+pub fn profile_data(
+    frame: &DataFrame,
+    max_rows: usize,
+    include_correlations: bool,
+    include_outliers: bool,
+) -> Result<Value, String> {
     let sample_rows = bounded_sample_size(frame, max_rows)?;
     let mut column_profiles = Vec::with_capacity(frame.width());
     let mut rows_with_nulls = 0usize;
@@ -165,19 +176,42 @@ pub fn profile_data(frame: &DataFrame, max_rows: usize) -> Result<Value, String>
         column_profiles.push(summary);
     }
     let total_cells = sample_rows.saturating_mul(frame.width());
-    Ok(json!({
-        "rows_total": frame.height(),
-        "rows_profiled": sample_rows,
-        "sampled": sample_rows < frame.height(),
-        "columns": column_profiles,
-        "data_quality": {
+    let mut profile = Map::new();
+    profile.insert(
+        "overview".into(),
+        json!({
+            "rows": frame.height(),
+            "columns": frame.width(),
+            "rows_profiled": sample_rows,
+            "sampled": sample_rows < frame.height(),
             "null_cells": null_cells,
             "null_cell_percent": percent(null_cells, total_cells),
             "rows_with_nulls": rows_with_nulls,
             "duplicate_rows": duplicate_rows,
             "duplicate_row_percent": percent(duplicate_rows, sample_rows),
-        }
-    }))
+        }),
+    );
+    profile.insert("columns".into(), json!(column_profiles));
+    if include_correlations {
+        let correlations = crate::features::csv::analysis::analytics::get_correlation_matrix(
+            frame, "pearson", None, None,
+        )?;
+        profile.insert(
+            "correlations".into(),
+            correlations["correlation_matrix"].clone(),
+        );
+    }
+    if include_outliers {
+        let outliers =
+            crate::features::csv::analysis::analytics::detect_outliers(frame, None, "iqr", 1.5)?;
+        profile.insert("outliers".into(), outliers);
+    }
+    let quality = crate::features::csv::analysis::validation::check_data_quality(frame, None)?;
+    profile.insert(
+        "data_quality_score".into(),
+        quality["quality_results"]["overall_score"].clone(),
+    );
+    Ok(Value::Object(profile))
 }
 
 fn select_columns(frame: &DataFrame, columns: Option<&[String]>) -> Result<DataFrame, String> {
@@ -404,9 +438,33 @@ mod tests {
             "tag" => [Some("a"), Some("a"), None]
         )
         .unwrap();
-        let profile = profile_data(&frame, 100).unwrap();
-        assert_eq!(profile["data_quality"]["null_cells"], 1);
-        assert_eq!(profile["data_quality"]["rows_with_nulls"], 1);
-        assert_eq!(profile["data_quality"]["duplicate_rows"], 1);
+        let profile = profile_data(&frame, 100, true, true).unwrap();
+        assert_eq!(profile["overview"]["null_cells"], 1);
+        assert_eq!(profile["overview"]["rows_with_nulls"], 1);
+        assert_eq!(profile["overview"]["duplicate_rows"], 1);
+        assert_eq!(profile["overview"]["rows"], 3);
+        assert_eq!(profile["overview"]["columns"], 2);
+        assert_eq!(profile["columns"].as_array().unwrap().len(), 2);
+        assert!(profile["correlations"]["id"]["id"].is_number());
+        assert!(profile["outliers"]["total_outliers"].is_number());
+        assert!(profile["data_quality_score"].as_f64().unwrap().is_finite());
+    }
+
+    #[test]
+    fn profile_omits_correlations_and_outliers_when_disabled() {
+        let frame = df!("x" => [1.0, 2.0, 3.0], "y" => [3.0, 2.0, 1.0]).unwrap();
+        let profile = profile_data(&frame, 100, false, false).unwrap();
+        assert!(profile.get("correlations").is_none());
+        assert!(profile.get("outliers").is_none());
+        assert!(profile["data_quality_score"].as_f64().unwrap().is_finite());
+    }
+
+    #[test]
+    fn profile_handles_text_only_frames() {
+        let frame = df!("tag" => ["a", "b", "a"]).unwrap();
+        let profile = profile_data(&frame, 100, true, true).unwrap();
+        assert!(profile["correlations"].as_object().unwrap().is_empty());
+        assert_eq!(profile["outliers"]["total_outliers"], 0);
+        assert!(profile["data_quality_score"].as_f64().unwrap().is_finite());
     }
 }

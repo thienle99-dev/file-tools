@@ -77,11 +77,15 @@ Khi export trùng đường dẫn file nguồn của session, chỉ `csv` đư�
 | `group_by_aggregate` | `session_id`*, `group_by`*, `aggregations`* | `{success, grouped_data:{data,shape,columns}, group_by, aggregations}` | **thay `df`** bằng bảng group; cột dạng `col_func` | `entry` GROUP_BY | none | D |
 | `get_value_counts` | `session_id`*, `column`*, `normalize=False`, `sort=True`, `ascending=False`, `top_n=None` | `{success, column, value_counts, unique_values, null_count, total_count, normalized}` | none | `entry` ANALYZE | none | A |
 | `detect_outliers` | `session_id`*, `columns=None`, `method="iqr"`, `threshold=1.5` | `{success, method, threshold, outliers, total_outliers, columns_analyzed}` | none | `entry` ANALYZE | none | A |
-| `profile_data` | `session_id`*, `include_correlations=True`, `include_outliers=True` | `{success, profile:{overview, columns, correlations?, outliers?, data_quality_score}}` | none | `entry` PROFILE + các `entry` ANALYZE lồng nhau | none | A |
+| `profile_data` | `session_id`*, `include_correlations=True`, `include_outliers=True`, `max_rows=100000` | `{success, profile:{overview, columns, correlations?, outliers?, data_quality_score}}` | none | `entry` PROFILE (audit, không revision) | none | A |
 
 `method` correlation: `pearson`, `spearman`, `kendall`. `method` outlier: `iqr`, `zscore`.
 
 `group_by_aggregate` là mutation theo plan §3: tạo revision undo được và theo auto-save.
+
+**Audit entry (Rust):** mỗi lời gọi cấp cao tới `get_statistics`, `get_column_statistics`, `get_correlation_matrix`, `get_value_counts`, `detect_outliers`, `profile_data`, `validate_schema`, `check_data_quality`, `find_anomalies` và `export_csv` ghi **đúng một** entry vào audit ring-buffer của session (`ANALYZE`, `PROFILE`, `VALIDATE`, `QUALITY_CHECK`, `ANOMALY_DETECTION`, `EXPORT`). Audit không tạo revision, không cắt nhánh redo, không kích hoạt auto-save và không ghi file. Helper nội bộ (`profile_data` gọi correlation/outlier/quality) không ghi entry lồng nhau. Entry đọc qua `get_history.audit`, giữ tối đa 100 entry gần nhất, không persist qua restart và bị `clear_history` xoá cùng undo/redo hiển thị.
+
+`profile_data` (Rust) trả `profile.overview` (`rows`, `columns`, `rows_profiled`, `sampled`, `null_cells`, `null_cell_percent`, `rows_with_nulls`, `duplicate_rows`, `duplicate_row_percent`), `profile.columns` (mỗi cột: `name`, `dtype`, `count`, `null_count`, `unique_count_lower_bound`, `unique_truncated`, `min`, `max`, `mean`, `median`, `std_dev`, `top_values`), `profile.correlations` (ma trận Pearson, chỉ khi `include_correlations`), `profile.outliers` (kết quả `detect_outliers` IQR threshold 1.5, chỉ khi `include_outliers`) và `profile.data_quality_score` (điểm `check_data_quality` mặc định).
 
 ## 6. Nhóm validation (3 tool)
 
@@ -97,7 +101,7 @@ Khi export trùng đường dẫn file nguồn của session, chỉ `csv` đư�
 
 Rust validation hiện trả lỗi có `code` cho rule không hỗ trợ, cột thiếu, schema/rule sai kiểu, regex không hợp lệ và sensitivity/method không hợp lệ. `pattern`, `min_length` và `max_length` chỉ áp dụng cho cột string; `min`/`max` chỉ áp dụng cho cột số. `find_anomalies` trả vị trí dòng 0-based theo bảng hiện tại, đếm đầy đủ trước khi cắt danh sách mẫu tối đa 1000 dòng; với `statistical`, ngưỡng z-score là `5 - 3 × sensitivity`. Bảng không có ô trả quality score hữu hạn 0 và `quality_level="No data"`.
 
-**Parity status:** Rust `get_server_info.capabilities` là danh sách tên tool callable lấy từ tool router và được test khớp `tools/list`. Resource/prompt placeholders được loại khỏi public contract theo source inventory. Năm analytics tools trong matrix đã được port; `profile_data` và đối chiếu đầy đủ schema của toàn bộ tools vẫn đang được nghiệm thu trong Phase 3.
+**Parity status:** Rust `get_server_info.capabilities` là danh sách tên tool callable lấy từ tool router và được test khớp `tools/list`. Resource/prompt placeholders được loại khỏi public contract theo source inventory. Bảy analytics tools và ba validation tools trong matrix đã được port, gồm `profile_data` với `include_correlations`/`include_outliers` và audit entry riêng. Đối chiếu schema/output cho toàn bộ 39 tool CSV nằm trong [báo cáo parity](rust-parity.md).
 
 ## 7. Nhóm autosave (4 tool)
 
@@ -145,12 +149,12 @@ Không port các placeholder này. MCP capabilities của Rust chỉ bật tools
 | **U** — điều khiển undo/redo | `undo`, `redo`, `restore_to_operation` |
 | **F** — ghi/xoá file | `export_csv`, `export_history`, `trigger_manual_save`, `configure_auto_save`, `disable_auto_save`, `close_session`, `clear_history` |
 
-Khác biệt lớn nhất so với hiện tại: 9 tool analytics/validation và `export_csv` đang tạo `entry` (cắt redo, dịch vị trí snapshot) nhưng đích là **A/F**, không tạo revision.
+Khác biệt lớn nhất so với hiện tại: 9 tool analytics/validation và `export_csv` đang tạo `entry` (cắt redo, dịch vị trí snapshot) nhưng đích là **A/F**, không tạo revision. Rust ghi các lời gọi này vào kênh audit riêng của session (đọc qua `get_history.audit`), không tạo revision và không cắt redo.
 
 ## 11. Khác biệt có chủ đích cần ghi trong hướng dẫn migrate
 
 1. **Auto-save mặc định tắt.** Hiện tại `AutoSaveConfig()` mặc định `enabled=True`, `mode=after_operation`, `strategy=overwrite`.
-2. **Audit tách khỏi revision.** Analytics/validation/export không còn tạo revision, không cắt redo, không auto-save.
+2. **Audit tách khỏi revision.** Analytics/validation/export không còn tạo revision, không cắt redo, không auto-save. Rust ghi audit vào kênh riêng trong session, đọc qua `get_history.audit` (tối đa 100 entry, không persist, `clear_history` xoá).
 3. **HTTP chỉ loopback.** Hiện tại CLI mặc định `--host 0.0.0.0`; đích là chỉ bind loopback, kiểm tra `Origin`, từ chối bind ngoài loopback.
 4. **Envelope output thống nhất.** Đích: một envelope chung cho mọi tool, giữ khoá cũ trong `data` khi cần tương thích.
 5. **`load_csv` expose đủ tham số** `header`, `na_values`, `parse_dates` hoặc ghi rõ là bỏ khỏi contract.

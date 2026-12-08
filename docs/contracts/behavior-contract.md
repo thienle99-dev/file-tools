@@ -322,6 +322,7 @@ Theo [plan §5](../csv-rust-migration-plan.md#contract-cấu-hình-runtime). Đi
 ## 7.11 `clear_history`
 
 - Xoá undo/redo và audit hiển thị của session; **giữ nguyên bảng và file nguồn**.
+- Audit hiển thị là ring-buffer trong session (tối đa 100 entry, đọc qua `get_history.audit`), không persist qua restart.
 - Lấy bảng hiện tại làm **mốc khôi phục nội bộ** cho lần sửa kế tiếp.
 - Nếu bật recovery bền vững: công bố mốc mới trước khi dọn checkpoint cũ.
 - `get_history`, thống kê history và `export_history` đọc **cùng** trạng thái.

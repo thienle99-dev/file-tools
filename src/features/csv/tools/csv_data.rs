@@ -340,9 +340,13 @@ impl CsvServer {
             p.columns.as_deref(),
             p.include_percentiles,
         ) {
-            Ok(result) => Json(
-                serde_json::json!({"success": true, "session_id": p.session_id, "statistics": result["statistics"], "columns_analyzed": result["columns_analyzed"], "total_rows": result["total_rows"]}),
-            ),
+            Ok(result) => {
+                self.record_audit(&p.session_id, "ANALYZE", "get_statistics")
+                    .await;
+                Json(
+                    serde_json::json!({"success": true, "session_id": p.session_id, "statistics": result["statistics"], "columns_analyzed": result["columns_analyzed"], "total_rows": result["total_rows"]}),
+                )
+            }
             Err(error) => Json(validation_error(error)),
         }
     }
@@ -357,9 +361,13 @@ impl CsvServer {
             Err(error) => return Json(err(error)),
         };
         match crate::features::csv::analysis::analytics::get_column_statistics(&frame, &p.column) {
-            Ok(result) => Json(
-                serde_json::json!({"success": true, "session_id": p.session_id, "statistics": result["statistics"]}),
-            ),
+            Ok(result) => {
+                self.record_audit(&p.session_id, "ANALYZE", "get_column_statistics")
+                    .await;
+                Json(
+                    serde_json::json!({"success": true, "session_id": p.session_id, "statistics": result["statistics"]}),
+                )
+            }
             Err(error) => Json(validation_error(error)),
         }
     }
@@ -381,9 +389,13 @@ impl CsvServer {
             p.columns.as_deref(),
             p.min_correlation,
         ) {
-            Ok(result) => Json(
-                serde_json::json!({"success": true, "session_id": p.session_id, "method": result["method"], "correlation_matrix": result["correlation_matrix"], "high_correlations": result["high_correlations"], "columns_analyzed": result["columns_analyzed"]}),
-            ),
+            Ok(result) => {
+                self.record_audit(&p.session_id, "ANALYZE", "get_correlation_matrix")
+                    .await;
+                Json(
+                    serde_json::json!({"success": true, "session_id": p.session_id, "method": result["method"], "correlation_matrix": result["correlation_matrix"], "high_correlations": result["high_correlations"], "columns_analyzed": result["columns_analyzed"]}),
+                )
+            }
             Err(error) => Json(validation_error(error)),
         }
     }
@@ -405,9 +417,13 @@ impl CsvServer {
             p.ascending,
             p.top_n,
         ) {
-            Ok(result) => Json(
-                serde_json::json!({"success": true, "session_id": p.session_id, "column": result["column"], "value_counts": result["value_counts"], "unique_values": result["unique_values"], "null_count": result["null_count"], "total_count": result["total_count"], "normalized": result["normalized"]}),
-            ),
+            Ok(result) => {
+                self.record_audit(&p.session_id, "ANALYZE", "get_value_counts")
+                    .await;
+                Json(
+                    serde_json::json!({"success": true, "session_id": p.session_id, "column": result["column"], "value_counts": result["value_counts"], "unique_values": result["unique_values"], "null_count": result["null_count"], "total_count": result["total_count"], "normalized": result["normalized"]}),
+                )
+            }
             Err(error) => Json(validation_error(error)),
         }
     }
@@ -427,9 +443,13 @@ impl CsvServer {
             &p.method,
             p.threshold,
         ) {
-            Ok(result) => Json(
-                serde_json::json!({"success": true, "session_id": p.session_id, "method": result["method"], "threshold": result["threshold"], "outliers": result["outliers"], "total_outliers": result["total_outliers"], "columns_analyzed": result["columns_analyzed"]}),
-            ),
+            Ok(result) => {
+                self.record_audit(&p.session_id, "ANALYZE", "detect_outliers")
+                    .await;
+                Json(
+                    serde_json::json!({"success": true, "session_id": p.session_id, "method": result["method"], "threshold": result["threshold"], "outliers": result["outliers"], "total_outliers": result["total_outliers"], "columns_analyzed": result["columns_analyzed"]}),
+                )
+            }
             Err(error) => Json(validation_error(error)),
         }
     }
@@ -448,12 +468,18 @@ impl CsvServer {
         match crate::features::csv::analysis::inspection::profile_data(
             &frame,
             p.max_rows.unwrap_or(100_000),
+            p.include_correlations,
+            p.include_outliers,
         ) {
-            Ok(profile) => Json(serde_json::json!({
-                "success": true,
-                "session_id": p.session_id,
-                "profile": profile,
-            })),
+            Ok(profile) => {
+                self.record_audit(&p.session_id, "PROFILE", "profile_data")
+                    .await;
+                Json(serde_json::json!({
+                    "success": true,
+                    "session_id": p.session_id,
+                    "profile": profile,
+                }))
+            }
             Err(error) => Json(serde_json::json!({
                 "success": false,
                 "error": error,
@@ -472,9 +498,13 @@ impl CsvServer {
             Err(error) => return Json(err(error)),
         };
         match crate::features::csv::analysis::validation::validate_schema(&frame, &p.schema) {
-            Ok(result) => Json(
-                serde_json::json!({"success": true, "session_id": p.session_id, "is_valid": result["is_valid"], "summary": result["summary"], "validation_errors": result["validation_errors"]}),
-            ),
+            Ok(result) => {
+                self.record_audit(&p.session_id, "VALIDATE", "validate_schema")
+                    .await;
+                Json(
+                    serde_json::json!({"success": true, "session_id": p.session_id, "is_valid": result["is_valid"], "summary": result["summary"], "validation_errors": result["validation_errors"]}),
+                )
+            }
             Err(error) => Json(validation_error(error)),
         }
     }
@@ -492,9 +522,13 @@ impl CsvServer {
             &frame,
             p.rules.as_deref(),
         ) {
-            Ok(result) => Json(
-                serde_json::json!({"success": true, "session_id": p.session_id, "quality_results": result["quality_results"]}),
-            ),
+            Ok(result) => {
+                self.record_audit(&p.session_id, "QUALITY_CHECK", "check_data_quality")
+                    .await;
+                Json(
+                    serde_json::json!({"success": true, "session_id": p.session_id, "quality_results": result["quality_results"]}),
+                )
+            }
             Err(error) => Json(validation_error(error)),
         }
     }
@@ -516,9 +550,13 @@ impl CsvServer {
             p.sensitivity.unwrap_or(0.95),
             p.methods.as_deref(),
         ) {
-            Ok(result) => Json(
-                serde_json::json!({"success": true, "session_id": p.session_id, "anomalies": result["anomalies"], "columns_analyzed": result["columns_analyzed"], "methods_used": result["methods_used"], "sensitivity": result["sensitivity"]}),
-            ),
+            Ok(result) => {
+                self.record_audit(&p.session_id, "ANOMALY_DETECTION", "find_anomalies")
+                    .await;
+                Json(
+                    serde_json::json!({"success": true, "session_id": p.session_id, "anomalies": result["anomalies"], "columns_analyzed": result["columns_analyzed"], "methods_used": result["methods_used"], "sensitivity": result["sensitivity"]}),
+                )
+            }
             Err(error) => Json(validation_error(error)),
         }
     }

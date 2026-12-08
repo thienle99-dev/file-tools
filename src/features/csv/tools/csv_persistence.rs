@@ -58,6 +58,8 @@ impl CsvServer {
         {
             Ok(key) => {
                 let bytes = std::fs::metadata(&key).map(|m| m.len()).unwrap_or(0);
+                self.record_audit(&p.session_id, "EXPORT", "export_csv")
+                    .await;
                 Json(serde_json::json!({
                     "success": true,
                     "session_id": p.session_id,

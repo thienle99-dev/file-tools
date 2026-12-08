@@ -51,6 +51,7 @@ impl CsvServer {
             success: true,
             session_id: p.session_id,
             revisions: s.history.list(None),
+            audit: s.state.audit_view(),
         }))
     }
 
