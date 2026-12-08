@@ -4067,9 +4067,7 @@ pub fn find_duplicate_visuals(doc: &Value, page: Option<&str>) -> Result<Value, 
     Ok(json!({"count": duplicates.len(), "duplicate_groups": duplicates}))
 }
 
-fn model_fields(
-    model_schema: &Value,
-) -> Result<HashMap<String, HashSet<(String, String)>>, String> {
+fn model_fields(model_schema: &Value) -> Result<HashMap<String, HashMap<String, u8>>, String> {
     let tables = model_schema
         .get("tables")
         .ok_or("invalid_model_schema: expected a tables property")?;
@@ -4082,13 +4080,14 @@ fn model_fields(
                     .or_else(|| table.get("Name"))
                     .and_then(Value::as_str)
                     .ok_or("invalid_model_schema: every table needs a name")?;
-                let mut fields = HashSet::new();
+                let mut fields = HashMap::<String, u8>::new();
                 for (key, kind) in [("columns", "column"), ("measures", "measure")] {
                     if let Some(items) = table.get(key).and_then(Value::as_array) {
                         for item in items {
                             let field = item.as_str().or_else(|| item.get("name").and_then(Value::as_str))
                                 .ok_or("invalid_model_schema: fields must be strings or objects with name")?;
-                            fields.insert((field.to_string(), kind.to_string()));
+                            *fields.entry(field.to_string()).or_default() |=
+                                if kind == "column" { 1 } else { 2 };
                         }
                     }
                 }
@@ -4097,13 +4096,14 @@ fn model_fields(
         }
         Value::Object(tables) => {
             for (name, table) in tables {
-                let mut fields = HashSet::new();
+                let mut fields = HashMap::<String, u8>::new();
                 for (key, kind) in [("columns", "column"), ("measures", "measure")] {
                     if let Some(items) = table.get(key).and_then(Value::as_array) {
                         for item in items {
                             let field = item.as_str().or_else(|| item.get("name").and_then(Value::as_str))
                                 .ok_or("invalid_model_schema: fields must be strings or objects with name")?;
-                            fields.insert((field.to_string(), kind.to_string()));
+                            *fields.entry(field.to_string()).or_default() |=
+                                if kind == "column" { 1 } else { 2 };
                         }
                     }
                 }
@@ -4167,15 +4167,11 @@ pub fn find_broken_references(doc: &Value, model_schema: &Value) -> Result<Value
                     continue;
                 };
                 let kind = field["kind"].as_str().unwrap_or("column");
-                let expected_kind = if kind == "measure" {
-                    "measure"
-                } else {
-                    "column"
-                };
+                let expected_kind = if kind == "measure" { 2 } else { 3 };
                 let exists = schema.get(entity).is_some_and(|fields| {
-                    fields.contains(&(property.to_string(), expected_kind.to_string()))
-                        || (expected_kind == "column"
-                            && fields.contains(&(property.to_string(), "measure".into())))
+                    fields
+                        .get(property)
+                        .is_some_and(|available_kinds| available_kinds & expected_kind != 0)
                 });
                 if !exists {
                     broken.push(json!({"page": page, "visual": name, "field": field}));
