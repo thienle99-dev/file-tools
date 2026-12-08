@@ -3421,18 +3421,15 @@ pub fn dependencies(doc: &Value) -> Result<Value, String> {
     for section in list {
         let name = page_name(section).unwrap_or("");
         let display = page_display_name(section);
-        let containers = section
-            .get("visualContainers")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        visual_count += containers.len();
+        let containers = section.get("visualContainers").and_then(Value::as_array);
+        let page_visual_count = containers.map_or(0, Vec::len);
+        visual_count += page_visual_count;
         pages.push(json!({
             "name": name,
             "display_name": display,
-            "visual_count": containers.len(),
+            "visual_count": page_visual_count,
         }));
-        for container in &containers {
+        for container in containers.into_iter().flatten() {
             let config = match visual_config(container) {
                 Ok(config) => config,
                 Err(_) => continue,
