@@ -18,7 +18,7 @@ A Rust MCP server for working with CSV, Excel, text, archives, JSON/XML, and Pow
 
 ```mermaid
 flowchart LR
-    C[Codex · Claude Code · Cursor · OpenCode]
+    C[Codex · Claude Code · Grok Build · OpenCode]
     T[stdio or Streamable HTTP]
     M[Server startup and MCP tool registry]
     D[Tool discovery<br/>search · schema · execute]
@@ -113,9 +113,18 @@ claude mcp list
 
 Use `--scope project` instead of `--scope user` to limit the server to the current project. Project-scoped servers may require approval.
 
-### Cursor
+### Grok Build
 
-See Cursor's [MCP setup guide](https://cursor.com/guides/coding-agent-mcp). Add the server in Cursor Settings → MCP, or edit `~/.cursor/mcp.json` for all projects or `.cursor/mcp.json` in a project:
+Grok Build offers a CLI for its Terminal UI and configuration files for the Agents Window. See the [Terminal UI MCP guide](https://docs.grok.com/build/features/mcp-servers) and [Agents Window MCP guide](https://docs.grok.com/build/agents-window/mcp).
+
+For the Terminal UI, register the binary with the CLI:
+
+```sh
+grok mcp add file-tools -- /absolute/path/to/file-tools --transport stdio
+grok mcp list
+```
+
+For the Agents Window, add it in Customize → MCP, or edit `~/.cursor/mcp.json` for all projects or `.cursor/mcp.json` in a project:
 
 ```json
 {
@@ -128,7 +137,7 @@ See Cursor's [MCP setup guide](https://cursor.com/guides/coding-agent-mcp). Add 
 }
 ```
 
-Confirm the connection in Cursor Settings → MCP.
+The Agents Window still uses the `.cursor/mcp.json` filenames for compatibility. Confirm the connection in Customize → MCP.
 
 ### OpenCode
 
