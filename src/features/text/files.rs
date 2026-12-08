@@ -632,7 +632,12 @@ pub fn read_file_bytes(
         .map_err(|e| format!("io_error: {e}"))?;
     bytes.truncate(read);
     let next_offset = offset + read as u64;
-    let hex = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut hex = String::with_capacity(bytes.len() * 2);
+    for byte in &bytes {
+        hex.push(HEX[(byte >> 4) as usize] as char);
+        hex.push(HEX[(byte & 0x0f) as usize] as char);
+    }
     Ok(FileBytesResult {
         offset,
         total_bytes: metadata.len(),
