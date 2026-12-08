@@ -137,7 +137,7 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn tick_can_break_loop() {
         let counter = Arc::new(AtomicUsize::new(0));
         let s = Scheduler::new();
@@ -154,7 +154,14 @@ mod tests {
             }
         })
         .await;
-        tokio::time::sleep(Duration::from_millis(80)).await;
+        // Let the spawned task consume interval's immediate first tick before
+        // advancing virtual time; then advance one period at a time so the
+        // scheduler's Delay policy does not coalesce missed ticks.
+        tokio::task::yield_now().await;
+        for _ in 0..3 {
+            tokio::time::advance(Duration::from_millis(5)).await;
+            tokio::task::yield_now().await;
+        }
         assert_eq!(counter.load(Ordering::SeqCst), 3, "dừng sau tick thứ ba");
     }
 }
