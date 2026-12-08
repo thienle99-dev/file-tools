@@ -123,7 +123,7 @@ pub fn search_files(
     })
 }
 
-fn visit_files(
+pub(super) fn visit_files(
     path: &Path,
     recursive: bool,
     visit: &mut impl FnMut(std::path::PathBuf) -> Result<bool, String>,

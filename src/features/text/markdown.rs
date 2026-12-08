@@ -276,12 +276,17 @@ pub fn search_markdown(
     }
     let max_results = max_results.min(1000);
     let query_folded = query.to_lowercase();
-    let mut files = Vec::new();
-    collect_markdown_files(path, &mut files).map_err(|e| format!("io_error: {e}"))?;
-    files.sort();
+    let direct_file = path.is_file();
     let mut matches = Vec::new();
     let mut truncated = false;
-    'files: for source in files {
+    super::files::visit_files(path, true, &mut |source| {
+        if !direct_file
+            && !source
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
+        {
+            return Ok(false);
+        }
         let content = read(&source, max_file_bytes)?;
         for (line_no, line) in content.lines().enumerate() {
             let matched = if case_sensitive {
@@ -292,7 +297,7 @@ pub fn search_markdown(
             if matched {
                 if matches.len() == max_results {
                     truncated = true;
-                    break 'files;
+                    return Ok(true);
                 }
                 let mut chars = line.chars();
                 let text: String = chars.by_ref().take(1000).collect();
@@ -304,7 +309,8 @@ pub fn search_markdown(
                 });
             }
         }
-    }
+        Ok(false)
+    })?;
     Ok(MarkdownSearchResult { matches, truncated })
 }
 
