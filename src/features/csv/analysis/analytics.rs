@@ -29,25 +29,18 @@ pub fn get_statistics(
     };
     let mut statistics = Map::new();
     for column in selected.columns() {
-        let values = numeric_values(column, frame.height())?;
+        let mut values = numeric_values(column, frame.height())?;
         let count = values.len();
-        let mean =
-            (count > 0).then(|| values.iter().map(|(_, value)| *value).sum::<f64>() / count as f64);
+        let mean = (count > 0).then(|| values.iter().sum::<f64>() / count as f64);
         let variance = mean.map(|mean| {
             values
                 .iter()
-                .map(|(_, value)| (value - mean).powi(2))
+                .map(|value| (value - mean).powi(2))
                 .sum::<f64>()
                 / count as f64
         });
-        let min = values
-            .iter()
-            .map(|(_, value)| *value)
-            .min_by(f64::total_cmp);
-        let max = values
-            .iter()
-            .map(|(_, value)| *value)
-            .max_by(f64::total_cmp);
+        let min = values.iter().copied().min_by(f64::total_cmp);
+        let max = values.iter().copied().max_by(f64::total_cmp);
         let mut result = json!({
             "count": count,
             "null_count": column.null_count(),
@@ -57,7 +50,7 @@ pub fn get_statistics(
             "max": max,
         });
         if include_percentiles {
-            let mut sorted = values.iter().map(|(_, value)| *value).collect::<Vec<_>>();
+            let mut sorted = std::mem::take(&mut values);
             sorted.sort_by(f64::total_cmp);
             result["percentiles"] = json!({
                 "25": percentile(&sorted, 0.25),
@@ -239,7 +232,7 @@ pub fn detect_outliers(
         .filter(|column| column.dtype().is_numeric())
     {
         analyzed.push(column.name().to_string());
-        let values = numeric_values(column, frame.height())?;
+        let values = numeric_values_with_rows(column, frame.height())?;
         let mean = if values.is_empty() {
             0.0
         } else {
@@ -314,7 +307,34 @@ fn select_columns(frame: &DataFrame, columns: Option<&[String]>) -> Result<DataF
         .map_err(|e| format!("analytics_error: {e}"))
 }
 
-fn numeric_values(
+fn numeric_values(column: &polars::prelude::Column, rows: usize) -> Result<Vec<f64>, String> {
+    if !column.dtype().is_numeric() {
+        return Err(format!("non_numeric_column: {}", column.name()));
+    }
+    let mut values = Vec::new();
+    for row in 0..rows {
+        match column
+            .get(row)
+            .map_err(|error| format!("analytics_error: {error}"))?
+        {
+            AnyValue::Null => {}
+            value => {
+                let number = to_f64(value).ok_or_else(|| {
+                    format!(
+                        "analytics_error: non-numeric value in {} row {row}",
+                        column.name()
+                    )
+                })?;
+                if number.is_finite() {
+                    values.push(number);
+                }
+            }
+        }
+    }
+    Ok(values)
+}
+
+fn numeric_values_with_rows(
     column: &polars::prelude::Column,
     rows: usize,
 ) -> Result<Vec<(usize, f64)>, String> {
