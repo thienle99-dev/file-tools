@@ -17,6 +17,20 @@ fn column<'a>(df: &'a DataFrame, name: &str) -> Result<&'a Column, ServiceError>
         .map_err(|_| ServiceError::ColumnNotFound(name.to_string()))
 }
 
+fn duplicate_names_in_order(names: &[String]) -> Vec<String> {
+    let mut counts = std::collections::HashMap::<&str, usize>::new();
+    for name in names {
+        *counts.entry(name).or_default() += 1;
+    }
+    let mut emitted = std::collections::HashSet::new();
+    names
+        .iter()
+        .filter(|name| counts.get(name.as_str()).is_some_and(|count| *count > 1))
+        .filter(|name| emitted.insert(name.as_str()))
+        .cloned()
+        .collect()
+}
+
 /// Expr for one filter condition.
 fn condition_expr(
     df: &DataFrame,
@@ -194,16 +208,8 @@ pub fn select_columns(df: &DataFrame, names: &[String]) -> Result<DataFrame, Ser
     for n in names {
         column(df, n)?;
     }
-    let unique: std::collections::HashSet<&String> = names.iter().collect();
-    if unique.len() != names.len() {
-        let mut duplicates = Vec::new();
-        for name in names {
-            if names.iter().filter(|candidate| *candidate == name).count() > 1
-                && !duplicates.contains(name)
-            {
-                duplicates.push(name.clone());
-            }
-        }
+    let duplicates = duplicate_names_in_order(names);
+    if !duplicates.is_empty() {
         return Err(ServiceError::DuplicateColumnNames(duplicates));
     }
     df.select(names.iter().map(|s| s.as_str()))
@@ -228,14 +234,8 @@ pub fn rename_columns(
                 .unwrap_or_else(|| c.to_string())
         })
         .collect();
-    let unique: std::collections::HashSet<&String> = new_names.iter().collect();
-    if unique.len() != new_names.len() {
-        let mut dupes: Vec<String> = Vec::new();
-        for n in &new_names {
-            if new_names.iter().filter(|x| *x == n).count() > 1 && !dupes.contains(n) {
-                dupes.push(n.clone());
-            }
-        }
+    let dupes = duplicate_names_in_order(&new_names);
+    if !dupes.is_empty() {
         return Err(ServiceError::DuplicateColumnNames(dupes));
     }
     let mut out = df.clone();
