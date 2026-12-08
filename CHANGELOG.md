@@ -4,6 +4,21 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 
 ## Unreleased
 
+### 2026-12-08 — Phase 3: hủy yêu cầu (cancellation)
+
+#### Added
+
+- Hủy yêu cầu qua MCP `notifications/cancelled`: `tools/call` chạy trong scope mang `CancellationToken` của request (`service::REQUEST_CANCELLATION`), mutation kiểm tra hủy trước khi lấy khóa session và sau khi engine tính xong nhưng trước khối commit. Khối commit (persist checkpoint → history → state) không có await point nên hoặc commit đủ, hoặc không commit gì.
+- Hủy trước commit trả lỗi `cancelled` và giữ nguyên bảng, history, revision_seq. Hủy sau commit không rollback: revision vẫn bền vững, đọc được qua `get_history`, auto-save vẫn chạy để file khớp revision đã commit.
+- Thêm dependency trực tiếp `tokio-util` (feature `rt`) cho `CancellationToken`.
+
+#### Trạng thái kiểm tra
+
+- `cargo test --lib --offline -- --test-threads=1`: 209/209 đạt, gồm `cancelled_before_commit_leaves_session_unchanged`, `cancelled_during_apply_leaves_session_unchanged`, `cancellation_after_commit_does_not_roll_back`.
+- `cargo test --test csv_flow --offline`: 35/38 đạt; 3 test `load_csv_from_url*` fail vì sandbox chặn bind TCP listener (`PermissionDenied`), không liên quan thay đổi. Test mới `cancelled_load_keeps_previous_session_data` xác nhận load bị hủy giữ nguyên dữ liệu session cũ.
+- `cargo test --test autosave_flow --offline`: 14/14 đạt. `cargo test --test mcp_transports --offline`: 8/9 đạt; test Streamable HTTP fail vì sandbox chặn bind port.
+- `cargo clippy --all-targets --offline -- -D warnings` và `cargo fmt --all -- --check`: sạch.
+
 ### 2026-12-08 — Phase 3: `profile_data` parity, kênh audit và đối chiếu 39 tool
 
 #### Added

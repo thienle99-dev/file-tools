@@ -216,6 +216,9 @@ Grammar đầy đủ, danh sách hàm và mã lỗi: [Grammar công thức](form
 
 - Hủy yêu cầu không để session/history ở trạng thái cập nhật dở.
 - Định nghĩa rõ kết quả nếu hủy xảy ra **sau** commit mutation: mutation đã commit, phản hồi có thể không tới client, revision vẫn bền vững.
+- Cơ chế (Rust): `tools/call` chạy trong scope mang `CancellationToken` của request. Mutation kiểm tra hủy tại hai điểm an toàn — trước khi lấy khóa session và sau khi engine tính xong nhưng **trước** khối commit. Khối commit (persist checkpoint → ghi history → cập nhật state) không có await point nên chạy trọn vẹn: hoặc commit đủ, hoặc không commit gì.
+- Hủy trước commit trả lỗi `cancelled` và giữ nguyên bảng, history, revision_seq. Hủy sau commit không rollback; revision vẫn đọc được qua `get_history`, auto-save vẫn chạy để file khớp revision đã commit.
+- Hủy không làm hỏng file: mọi lượt ghi đi qua atomic write (temp → fsync → replace), nên không có file dở dang kể cả khi client hủy giữa lúc ghi.
 - Stdout của stdio chỉ chứa dữ liệu protocol; log ra stderr.
 
 ## 7. Envelope output
@@ -236,7 +239,7 @@ Grammar đầy đủ, danh sách hàm và mã lỗi: [Grammar công thức](form
 
 - Giữ khoá cũ trong `data` khi cần tương thích.
 - `revision_id` chỉ có với thao tác **D**/**U**.
-- Lỗi dùng mã ổn định: `invalid_session`, `column_not_found`, `file_conflict`, `unsupported_expression`, `no_operations_to_undo`, `no_operations_to_redo`, `save_failed`, `durability_unknown`.
+- Lỗi dùng mã ổn định: `invalid_session`, `column_not_found`, `file_conflict`, `unsupported_expression`, `no_operations_to_undo`, `no_operations_to_redo`, `save_failed`, `durability_unknown`, `cancelled`.
 
 ## 7.1 JSON và số không hữu hạn
 

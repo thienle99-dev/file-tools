@@ -38,6 +38,8 @@ tokio = { version = "1.54", features = [
     "fs",
     "signal",
 ] }
+# Request cancellation token shared with rmcp's RequestContext.
+tokio-util = { version = "0.7", features = ["rt"] }
 
 polars = { version = "0.55", default-features = false, features = [
     "lazy",

@@ -25,6 +25,8 @@ pub mod codes {
     pub const UNKNOWN_FUNCTION: &str = "unknown_function";
     pub const UNKNOWN_COLUMN: &str = "unknown_column";
     pub const TYPE_MISMATCH: &str = "type_mismatch";
+    /// The MCP client cancelled the request before the mutation committed.
+    pub const CANCELLED: &str = "cancelled";
 }
 
 /// Shared error.

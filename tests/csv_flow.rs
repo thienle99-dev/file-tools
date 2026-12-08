@@ -92,6 +92,17 @@ impl Server {
         serde_json::from_str(&line).unwrap_or_else(|e| panic!("JSON lỗi: {e}\n{line}"))
     }
 
+    /// Read messages until the response for `id` arrives, skipping notifications
+    /// and responses to other requests (for example a cancelled one).
+    fn recv_response(&mut self, id: u64) -> Value {
+        loop {
+            let msg = self.recv();
+            if msg.get("id").and_then(Value::as_u64) == Some(id) {
+                return msg;
+            }
+        }
+    }
+
     fn initialize(&mut self) {
         self.send(json!({
             "jsonrpc": "2.0", "id": 0, "method": "initialize",
@@ -1578,6 +1589,54 @@ fn profile_data_and_audit_over_mcp() {
     assert_eq!(cleared["success"], true, "clear={cleared}");
     let hist = s.call("get_history", json!({"session_id": sid}));
     assert!(hist["audit"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn cancelled_load_keeps_previous_session_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let csv = write_csv(dir.path(), "d.csv", SAMPLE);
+    let mut s = Server::start();
+    let sid = s.call("load_csv", json!({"file_path": csv.to_string_lossy()}))["session_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // A load large enough that the parser is still working when the
+    // cancellation notification arrives.
+    let mut content = String::from("id,value\n");
+    for i in 0..500_000u32 {
+        content.push_str(&format!("{i},{i}\n"));
+    }
+    let load_id = s.next_id;
+    s.next_id += 1;
+    s.send(json!({
+        "jsonrpc": "2.0", "id": load_id, "method": "tools/call",
+        "params": {"name": "load_csv_from_content", "arguments": {
+            "content": content, "session_id": sid
+        }}
+    }));
+    s.send(json!({
+        "jsonrpc": "2.0", "method": "notifications/cancelled",
+        "params": {"requestId": load_id, "reason": "test"}
+    }));
+
+    // Give the cancelled load time to finish so the next read sees the final
+    // session state, not a snapshot taken while the parser was still running.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+
+    // The cancelled response may be dropped; read until the next response.
+    let info_id = s.next_id;
+    s.next_id += 1;
+    s.send(json!({
+        "jsonrpc": "2.0", "id": info_id, "method": "tools/call",
+        "params": {"name": "get_session_info", "arguments": {"session_id": sid}}
+    }));
+    let info = s.recv_response(info_id);
+    let body = &info["result"]["structuredContent"];
+    // The cancelled load never replaced the frame: the session keeps SAMPLE.
+    assert_eq!(body["rows"].as_u64().unwrap(), 4, "info={body}");
+    assert_eq!(body["revisions"].as_u64().unwrap(), 1, "info={body}");
+    assert_eq!(body["column_names"], json!(["name", "dept", "salary"]));
 }
 
 #[test]

@@ -22,6 +22,27 @@ use crate::shared::file_io::write_coordinator::{
     Fingerprint, OwnerId, WriteCoordinator, WriteTiming,
 };
 
+tokio::task_local! {
+    /// Cancellation token of the MCP request currently being handled.
+    ///
+    /// The tool dispatcher enters this scope for every `tools/call`, so a
+    /// mutation can stop at a safe point when the client sends
+    /// `notifications/cancelled`. Direct service calls (tests, benchmarks) run
+    /// outside the scope and are never treated as cancelled.
+    pub static REQUEST_CANCELLATION: tokio_util::sync::CancellationToken;
+}
+
+/// True when the MCP request currently being handled has been cancelled.
+///
+/// Cancellation is cooperative: it is only observed before a mutation commits.
+/// Once the commit block starts it runs to completion, so a cancellation that
+/// arrives after the commit never rolls the revision back.
+pub fn request_cancelled() -> bool {
+    REQUEST_CANCELLATION
+        .try_with(|ct| ct.is_cancelled())
+        .unwrap_or(false)
+}
+
 /// CSV service error.
 #[derive(Debug, thiserror::Error)]
 pub enum ServiceError {
@@ -47,6 +68,8 @@ pub enum ServiceError {
     NoUndo,
     #[error("no_operations_to_redo")]
     NoRedo,
+    #[error("cancelled")]
+    Cancelled,
     #[error("engine: {0}")]
     Engine(String),
 }
@@ -69,6 +92,7 @@ impl ServiceError {
             ServiceError::CheckpointDurabilityUncertain(_) => "checkpoint_durability_uncertain",
             ServiceError::NoUndo => crate::error::codes::NO_OPERATIONS_TO_UNDO,
             ServiceError::NoRedo => crate::error::codes::NO_OPERATIONS_TO_REDO,
+            ServiceError::Cancelled => crate::error::codes::CANCELLED,
             ServiceError::Engine(_) => "engine_error",
         }
     }
@@ -187,6 +211,101 @@ mod tests {
         );
         fast_commit.unwrap().unwrap();
         slow.await.unwrap().unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn cancelled_before_commit_leaves_session_unchanged() {
+        let (service, sessions) = service();
+        let id = sessions.create().await.unwrap();
+        service.load(&id, frame(&[1, 2]), None).await.unwrap();
+        let before = service.frame(&id).await.unwrap();
+
+        let ct = tokio_util::sync::CancellationToken::new();
+        ct.cancel();
+        let result = REQUEST_CANCELLATION
+            .scope(ct, service.commit(&id, "add_one", |df| Ok(df.clone())))
+            .await;
+
+        assert!(matches!(result, Err(ServiceError::Cancelled)));
+        assert_eq!(before, service.frame(&id).await.unwrap());
+        let handle = sessions.get(&id).await.unwrap();
+        let session = handle.read().await;
+        assert_eq!(session.history.len(), 1, "only the load revision");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn cancelled_during_apply_leaves_session_unchanged() {
+        let (service, sessions) = service();
+        let id = sessions.create().await.unwrap();
+        service.load(&id, frame(&[1]), None).await.unwrap();
+        let before = service.frame(&id).await.unwrap();
+
+        let ct = tokio_util::sync::CancellationToken::new();
+        let cancel_from_engine = ct.clone();
+        let result = REQUEST_CANCELLATION
+            .scope(
+                ct,
+                service.commit(&id, "add_one", move |df| {
+                    // The client cancels while the engine is still working.
+                    cancel_from_engine.cancel();
+                    Ok(df.clone())
+                }),
+            )
+            .await;
+
+        assert!(matches!(result, Err(ServiceError::Cancelled)));
+        assert_eq!(before, service.frame(&id).await.unwrap());
+        let handle = sessions.get(&id).await.unwrap();
+        let session = handle.read().await;
+        assert_eq!(session.history.len(), 1, "only the load revision");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn cancellation_after_commit_does_not_roll_back() {
+        let (service, sessions) = service();
+        let id = sessions.create().await.unwrap();
+        service.load(&id, frame(&[1]), None).await.unwrap();
+
+        let ct = tokio_util::sync::CancellationToken::new();
+        let result = REQUEST_CANCELLATION
+            .scope(
+                ct.clone(),
+                service.commit(&id, "add_one", |df| {
+                    let values: Vec<i64> = df
+                        .column("a")
+                        .unwrap()
+                        .i64()
+                        .unwrap()
+                        .into_no_null_iter()
+                        .map(|value| value + 1)
+                        .collect();
+                    let mut next = df.clone();
+                    next.with_column(Series::new("a".into(), values).into())
+                        .unwrap();
+                    Ok(next)
+                }),
+            )
+            .await
+            .unwrap();
+
+        // A cancellation that arrives after the commit is too late: the
+        // revision stays durable and is visible in history.
+        ct.cancel();
+        assert_eq!(result.rows, 1);
+        let handle = sessions.get(&id).await.unwrap();
+        let session = handle.read().await;
+        assert_eq!(session.history.len(), 2, "load + committed mutation");
+        assert_eq!(
+            session
+                .frame()
+                .unwrap()
+                .column("a")
+                .unwrap()
+                .i64()
+                .unwrap()
+                .get(0),
+            Some(2)
+        );
     }
 
     #[test]

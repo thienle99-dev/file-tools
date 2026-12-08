@@ -32,6 +32,9 @@ impl CsvService {
         file_path: Option<PathBuf>,
         known_fingerprint: Option<Fingerprint>,
     ) -> Result<(CommitResult, LoadTiming), ServiceError> {
+        if request_cancelled() {
+            return Err(ServiceError::Cancelled);
+        }
         let started = Instant::now();
         let handle = self.sessions.get(session_id).await?;
         let lock = {
@@ -40,6 +43,11 @@ impl CsvService {
         };
         let _guard = lock.lock().await;
         let mut session = handle.write().await;
+        // A cancellation that arrived while waiting for the lock must not
+        // replace the session frame.
+        if request_cancelled() {
+            return Err(ServiceError::Cancelled);
+        }
         self.reconcile_checkpoint_durability(&mut session)?;
 
         let frame = Arc::new(frame);
@@ -143,6 +151,9 @@ impl CsvService {
     where
         F: FnOnce(&DataFrame) -> Result<DataFrame, ServiceError> + Send + 'static,
     {
+        if request_cancelled() {
+            return Err(ServiceError::Cancelled);
+        }
         let handle = self.sessions.get(session_id).await?;
         let lock = {
             let s = handle.read().await;
@@ -159,6 +170,12 @@ impl CsvService {
         let next = tokio::task::spawn_blocking(move || apply(&current))
             .await
             .map_err(|error| ServiceError::Engine(format!("mutation_worker_failed: {error}")))??;
+        // Cancellation is observed before the commit block. From here on the
+        // commit runs without an await point, so the revision is either fully
+        // recorded or not recorded at all.
+        if request_cancelled() {
+            return Err(ServiceError::Cancelled);
+        }
         let frame = Arc::new(next);
         let (rows, columns) = frame.shape();
 

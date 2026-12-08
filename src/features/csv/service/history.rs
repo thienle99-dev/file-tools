@@ -17,6 +17,9 @@ impl CsvService {
         };
         let _guard = lock.lock().await;
         let mut session = handle.write().await;
+        if request_cancelled() {
+            return Err(ServiceError::Cancelled);
+        }
         self.reconcile_checkpoint_durability(&mut session)?;
 
         let target_id = session
@@ -50,6 +53,9 @@ impl CsvService {
         };
         let _guard = lock.lock().await;
         let mut session = handle.write().await;
+        if request_cancelled() {
+            return Err(ServiceError::Cancelled);
+        }
         self.reconcile_checkpoint_durability(&mut session)?;
 
         let target_id = session
@@ -89,6 +95,9 @@ impl CsvService {
         };
         let _guard = lock.lock().await;
         let mut session = handle.write().await;
+        if request_cancelled() {
+            return Err(ServiceError::Cancelled);
+        }
         self.reconcile_checkpoint_durability(&mut session)?;
 
         if !session.history.contains_revision(operation_id) {
@@ -126,6 +135,9 @@ impl CsvService {
         };
         let _guard = lock.lock().await;
         let mut session = handle.write().await;
+        if request_cancelled() {
+            return Err(ServiceError::Cancelled);
+        }
         self.reconcile_checkpoint_durability(&mut session)?;
 
         let frame = session.frame().ok_or(ServiceError::EmptyDataFrame)?;

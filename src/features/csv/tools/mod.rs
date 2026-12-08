@@ -593,10 +593,16 @@ impl ServerHandler for CsvServer {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, rmcp::ErrorData> {
         if self.mode == ToolMode::Full {
-            return self
-                .registry
-                .router
-                .call(ToolCallContext::new(self, request, context))
+            // Expose the request's cancellation token to the CSV service so a
+            // mutation can stop before it commits when the client cancels.
+            let ct = context.ct.clone();
+            return crate::features::csv::service::REQUEST_CANCELLATION
+                .scope(
+                    ct,
+                    self.registry
+                        .router
+                        .call(ToolCallContext::new(self, request, context)),
+                )
                 .await;
         }
         let name = request.name.to_string();
@@ -779,13 +785,16 @@ impl ServerHandler for CsvServer {
                 let arguments = p.arguments.as_object().cloned().ok_or_else(|| {
                     rmcp::ErrorData::invalid_params("arguments must be an object", None)
                 })?;
-                self.registry
-                    .router
-                    .call(ToolCallContext::new(
-                        self,
-                        CallToolRequestParams::new(p.name).with_arguments(arguments),
-                        context,
-                    ))
+                let ct = context.ct.clone();
+                crate::features::csv::service::REQUEST_CANCELLATION
+                    .scope(
+                        ct,
+                        self.registry.router.call(ToolCallContext::new(
+                            self,
+                            CallToolRequestParams::new(p.name).with_arguments(arguments),
+                            context,
+                        )),
+                    )
                     .await
             }
             _ => Err(rmcp::ErrorData::invalid_params("tool not found", None)),
