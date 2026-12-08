@@ -379,11 +379,8 @@ pub fn validate_markdown_images(
     path: &Path,
     max_bytes: u64,
 ) -> Result<Vec<MarkdownImageIssue>, String> {
-    let mut files = Vec::new();
-    collect_markdown_files(path, &mut files).map_err(|e| format!("io_error: {e}"))?;
-    files.sort();
     let mut issues = Vec::new();
-    for source in files {
+    visit_markdown_files(path, &mut |source| {
         let content = read(&source, max_bytes)?;
         for (line_no, line) in markdown_source_lines(&content) {
             for (alt, destination) in inline_images(line) {
@@ -407,7 +404,8 @@ pub fn validate_markdown_images(
                 }
             }
         }
-    }
+        Ok(())
+    })?;
     Ok(issues)
 }
 
@@ -479,11 +477,8 @@ fn inline_images(line: &str) -> Vec<(String, String)> {
 }
 
 pub fn extract_markdown_tables(path: &Path, max_bytes: u64) -> Result<Vec<MarkdownTable>, String> {
-    let mut files = Vec::new();
-    collect_markdown_files(path, &mut files).map_err(|e| format!("io_error: {e}"))?;
-    files.sort();
     let mut tables = Vec::new();
-    for source in files {
+    visit_markdown_files(path, &mut |source| {
         let content = read(&source, max_bytes)?;
         let lines = markdown_source_lines(&content);
         let mut i = 0;
@@ -518,7 +513,8 @@ pub fn extract_markdown_tables(path: &Path, max_bytes: u64) -> Result<Vec<Markdo
             }
             i += 1;
         }
-    }
+        Ok(())
+    })?;
     Ok(tables)
 }
 
@@ -566,13 +562,10 @@ pub fn get_markdown_references(
     path: &Path,
     max_bytes: u64,
 ) -> Result<MarkdownReferenceReport, String> {
-    let mut files = Vec::new();
-    collect_markdown_files(path, &mut files).map_err(|e| format!("io_error: {e}"))?;
-    files.sort();
     let mut definitions = Vec::new();
     let mut uses = Vec::new();
     let mut known = std::collections::HashSet::new();
-    for source in files {
+    visit_markdown_files(path, &mut |source| {
         let content = read(&source, max_bytes)?;
         for (line_no, line) in markdown_source_lines(&content) {
             if let Some((identifier, destination)) = parse_reference_definition(line) {
@@ -593,7 +586,8 @@ pub fn get_markdown_references(
                 }
             }
         }
-    }
+        Ok(())
+    })?;
     let unresolved = uses
         .into_iter()
         .filter(|u| !known.contains(&normalize_reference_id(&u.identifier)))
@@ -672,11 +666,8 @@ fn reference_uses(line: &str) -> Vec<String> {
 }
 
 pub fn markdown_links(path: &Path, max_bytes: u64) -> Result<Vec<MarkdownLink>, String> {
-    let mut files = Vec::new();
-    collect_markdown_files(path, &mut files).map_err(|e| format!("io_error: {e}"))?;
-    files.sort();
     let mut links = Vec::new();
-    for source in files {
+    visit_markdown_files(path, &mut |source| {
         let content = read(&source, max_bytes)?;
         for (line_no, destination) in markdown_link_destinations(&content) {
             links.push(MarkdownLink {
@@ -685,7 +676,8 @@ pub fn markdown_links(path: &Path, max_bytes: u64) -> Result<Vec<MarkdownLink>, 
                 destination,
             });
         }
-    }
+        Ok(())
+    })?;
     Ok(links)
 }
 
@@ -693,11 +685,8 @@ pub fn check_markdown_links(
     path: &Path,
     max_bytes: u64,
 ) -> Result<Vec<BrokenMarkdownLink>, String> {
-    let mut files = Vec::new();
-    collect_markdown_files(path, &mut files).map_err(|e| format!("io_error: {e}"))?;
-    files.sort();
     let mut broken = Vec::new();
-    for source in files {
+    visit_markdown_files(path, &mut |source| {
         let content = read(&source, max_bytes)?;
         for (line_no, destination) in markdown_link_destinations(&content) {
             if is_external_link(&destination)
@@ -722,7 +711,8 @@ pub fn check_markdown_links(
                 });
             }
         }
-    }
+        Ok(())
+    })?;
     Ok(broken)
 }
 
@@ -753,31 +743,23 @@ fn markdown_link_destinations(content: &str) -> Vec<(usize, String)> {
     links
 }
 
-fn collect_markdown_files(path: &Path, files: &mut Vec<std::path::PathBuf>) -> std::io::Result<()> {
-    if path.is_file() {
-        files.push(path.to_path_buf());
-    } else if path.is_dir() {
-        for entry in std::fs::read_dir(path)? {
-            let entry = entry?;
-            let kind = entry.file_type()?;
-            if kind.is_dir() {
-                collect_markdown_files(&entry.path(), files)?;
-            } else if kind.is_file()
-                && entry
-                    .path()
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("md"))
-            {
-                files.push(entry.path());
-            }
+fn visit_markdown_files(
+    path: &Path,
+    visit: &mut impl FnMut(std::path::PathBuf) -> Result<(), String>,
+) -> Result<(), String> {
+    let direct_file = path.is_file();
+    super::files::visit_files(path, true, &mut |source| {
+        if !direct_file
+            && !source
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
+        {
+            return Ok(false);
         }
-    } else {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            "path not found",
-        ));
-    }
-    Ok(())
+        visit(source)?;
+        Ok(false)
+    })
+    .map(|_| ())
 }
 
 fn is_external_link(destination: &str) -> bool {
