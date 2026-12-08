@@ -697,12 +697,15 @@ fn numeric_outlier_count(frame: &DataFrame) -> usize {
             let mut values = (0..frame.height())
                 .filter_map(|row| column.get(row).ok().and_then(value_as_f64))
                 .collect::<Vec<_>>();
-            values.sort_by(f64::total_cmp);
             if values.len() < 4 {
                 return 0;
             }
-            let q1 = values[values.len() / 4];
-            let q3 = values[values.len() * 3 / 4];
+            let q1_index = values.len() / 4;
+            let q3_index = values.len() * 3 / 4;
+            values.select_nth_unstable_by(q1_index, f64::total_cmp);
+            let q1 = values[q1_index];
+            values.select_nth_unstable_by(q3_index, f64::total_cmp);
+            let q3 = values[q3_index];
             let spread = q3 - q1;
             values
                 .iter()
