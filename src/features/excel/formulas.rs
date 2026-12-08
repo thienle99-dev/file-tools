@@ -196,24 +196,32 @@ impl WorkbookManager {
             .iter()
             .find(|s| s.name.eq_ignore_ascii_case(sheet_name))
             .ok_or_else(|| format!("sheet_not_found: {sheet_name}"))?;
-        let formulas = formula_map(sheet);
-        let formula = formulas.get(&key);
+        let formula_cells = sheet
+            .cell_metadata
+            .iter()
+            .filter_map(|(&cell, metadata)| metadata.formula.as_ref().map(|_| cell))
+            .collect::<std::collections::HashSet<_>>();
+        let formula = sheet
+            .cell_metadata
+            .get(&key)
+            .and_then(|metadata| metadata.formula.as_deref());
         let references = formula
-            .map(|formula| formula_references(formula))
+            .map(formula_references)
             .transpose()?
             .unwrap_or_default();
         let dependencies = references
             .iter()
-            .map(
-                |&(r, c)| json!({"cell":cell_name(r,c),"is_formula":formulas.contains_key(&(r,c))}),
-            )
+            .map(|&(r, c)| {
+                json!({"cell":cell_name(r,c),"is_formula":formula_cells.contains(&(r,c))})
+            })
             .collect::<Vec<_>>();
-        let dependents = formulas
+        let dependents = sheet
+            .cell_metadata
             .iter()
-            .filter_map(|(&target, formula)| {
+            .filter_map(|(&target, metadata)| {
+                let formula = metadata.formula.as_deref()?;
                 formula_references_cell(formula, key)
-                    .then_some(())
-                    .map(|_| json!({"cell":cell_name(target.0,target.1),"formula":formula}))
+                    .then(|| json!({"cell":cell_name(target.0,target.1),"formula":formula}))
             })
             .collect::<Vec<_>>();
         Ok(
