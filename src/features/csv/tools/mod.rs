@@ -159,6 +159,8 @@ fn tool_group(name: &str) -> &'static str {
         || name.starts_with("powerbi_dax_")
     {
         "powerbi_model"
+    } else if name.starts_with("powerbi_report_") || name.starts_with("powerbi_theme_") {
+        "powerbi_report"
     } else if name.contains("visual") || name.contains("report") || name.contains("bookmark") {
         "report_layout"
     } else if name.ends_with("json")
@@ -612,6 +614,7 @@ impl ServerHandler for CsvServer {
                     "excel",
                     "pbix",
                     "powerbi_model",
+                    "powerbi_report",
                     "report_layout",
                     "json_xml",
                     "markdown",

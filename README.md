@@ -44,7 +44,7 @@ flowchart LR
 
 ## MCP interface
 
-The default discovery mode exposes `search_tools`, `get_tool_schema`, and `execute_tool`. Search by group (`csv`, `excel`, `pbix`, `powerbi_model`, `report_layout`, `json_xml`, `markdown`, `filesystem`, `archive`, or `server`), then fetch a tool schema and call it through `execute_tool`. Use `--tool-mode full` to expose the complete catalog.
+The default discovery mode exposes `search_tools`, `get_tool_schema`, and `execute_tool`. Search by group (`csv`, `excel`, `pbix`, `powerbi_model`, `powerbi_report`, `report_layout`, `json_xml`, `markdown`, `filesystem`, `archive`, or `server`), then fetch a tool schema and call it through `execute_tool`. Use `--tool-mode full` to expose the complete catalog.
 
 Local clients should use stdio. The server also supports Streamable HTTP at `/mcp`, bound to loopback:
 

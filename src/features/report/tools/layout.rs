@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 
 /// Match the PBIX component read guard; report layouts grow with the report.
 const MAX_LAYOUT_BYTES: u64 = 16 * 1024 * 1024;
-const MAX_THEME_BYTES: u64 = 1024 * 1024;
+pub(super) const MAX_THEME_BYTES: u64 = 1024 * 1024;
 const MAX_THEMES: usize = 200;
 
 fn layout_bytes(pbix: &PbixManager, session_id: &str) -> Result<Vec<u8>, String> {
@@ -34,7 +34,7 @@ fn layout_bytes(pbix: &PbixManager, session_id: &str) -> Result<Vec<u8>, String>
         })
 }
 
-fn layout_doc(pbix: &PbixManager, session_id: &str) -> Result<Value, String> {
+pub(super) fn layout_doc(pbix: &PbixManager, session_id: &str) -> Result<Value, String> {
     parse_layout(&layout_bytes(pbix, session_id)?)
 }
 
@@ -62,7 +62,7 @@ fn mutate_report<T: Serialize>(
     })
 }
 
-fn available_themes(pbix: &PbixManager, session_id: &str) -> Result<Vec<Value>, String> {
+pub(super) fn available_themes(pbix: &PbixManager, session_id: &str) -> Result<Vec<Value>, String> {
     let mut themes = Vec::new();
     for name in pbix.components(session_id)? {
         if themes.len() >= MAX_THEMES {

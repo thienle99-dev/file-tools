@@ -159,6 +159,9 @@ Run `file-tools --command catalog` to regenerate this file.
 | `powerbi_model_explorer` | `powerbi_model` | Explore tables, columns, measures, relationships, and parser diagnostics in a TMDL, TMSL/model.bim, or PBIP semantic model. |
 | `powerbi_model_linter` | `powerbi_model` | Run heuristic static checks for disconnected tables, duplicate column names, and iterator usage; findings include evidence and limitations. |
 | `powerbi_relationship_analyzer` | `powerbi_model` | Analyze relationship endpoints, cardinality and filter direction, and identify tables without relationships. Static checks flag possible ambiguity for review. |
+| `powerbi_report_consistency` | `powerbi_report` | Audit report layout plus color, font-family, font-size, and visual-spacing consistency signals. Findings are heuristic; palette variation can be intentional. |
+| `powerbi_report_documenter` | `powerbi_report` | Generate a Markdown report document covering pages, visuals, field mappings, filters, bookmarks, theme, and summary dependencies. Writes only when output_path is provided. |
+| `powerbi_theme_manager` | `powerbi_report` | Read, validate, create, or edit a Power BI theme JSON. New themes are returned or written only to output_path; editing an embedded theme previews by default and applies to the PBIX only with dry_run=false. |
 | `preview_data` | `csv` | Preview CSV rows with head, tail, pagination, and optional column selection. |
 | `profile_data` | `filesystem` | Profile nulls, duplicate rows, distinct counts, and common values on a bounded sample. |
 | `protect_sheet` | `excel` | Protect a worksheet with an optional password. Worksheet protection does not encrypt workbook data. |
