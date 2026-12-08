@@ -615,6 +615,21 @@ impl ServerHandler for CsvServer {
                     return Err(rmcp::ErrorData::invalid_params("unknown group", None));
                 }
                 let group = p.group.as_deref();
+                let terms = query.split_whitespace().collect::<Vec<_>>();
+                let mut idf_by_term = std::collections::HashMap::<&str, f64>::new();
+                for term in &terms {
+                    idf_by_term.entry(term).or_insert_with(|| {
+                        ((self.registry.tools.len() as f64 + 1.0)
+                            / (1.0
+                                + self
+                                    .registry
+                                    .tools
+                                    .iter()
+                                    .filter(|(_, _, words)| words.iter().any(|word| word == term))
+                                    .count() as f64))
+                            .ln()
+                    });
+                }
                 let mut rows = self
                     .registry
                     .tools
@@ -629,24 +644,15 @@ impl ServerHandler for CsvServer {
                             || (query == "power bi" && (*g == "pbix" || *g == "report_layout"))
                             || (query == "workbook" && *g == "excel")
                             || (query == "dataframe" && *g == "csv");
-                        let term_hits = query
-                            .split_whitespace()
-                            .filter(|q| words.iter().any(|w| w == q || w.contains(q)))
+                        let term_hits = terms
+                            .iter()
+                            .filter(|q| words.iter().any(|w| w == *q || w.contains(*q)))
                             .count();
-                        let bm25 = query
-                            .split_whitespace()
+                        let bm25 = terms
+                            .iter()
                             .map(|q| {
-                                let tf = words.iter().filter(|w| w.as_str() == q).count() as f64;
-                                let idf = ((self.registry.tools.len() as f64 + 1.0)
-                                    / (1.0
-                                        + self
-                                            .registry
-                                            .tools
-                                            .iter()
-                                            .filter(|(_, _, ws)| ws.iter().any(|w| w == q))
-                                            .count()
-                                            as f64))
-                                    .ln();
+                                let tf = words.iter().filter(|w| w.as_str() == *q).count() as f64;
+                                let idf = idf_by_term.get(*q).copied().unwrap_or_default();
                                 if tf > 0.0 {
                                     idf * (tf * 2.2 / (tf + 1.2))
                                 } else {
