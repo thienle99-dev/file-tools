@@ -393,6 +393,9 @@ fn correlation_values(
     right: &[Option<f64>],
     method: &str,
 ) -> Result<Option<f64>, String> {
+    if method == "pearson" {
+        return Ok(pearson_pairwise(left, right));
+    }
     let pairs = left
         .iter()
         .zip(right)
@@ -409,19 +412,56 @@ fn correlation_values(
     if method == "kendall" {
         return Ok(kendall_tau_b(&xs, &ys));
     }
+    Ok(pearson_values(&xs, &ys))
+}
+
+fn pearson_pairwise(left: &[Option<f64>], right: &[Option<f64>]) -> Option<f64> {
+    let mut count = 0usize;
+    let (mut sum_x, mut sum_y) = (0.0, 0.0);
+    for (left, right) in left.iter().zip(right) {
+        if let Some((x, y)) = left.zip(*right) {
+            count += 1;
+            sum_x += x;
+            sum_y += y;
+        }
+    }
+    if count < 2 {
+        return None;
+    }
+    let mean_x = sum_x / count as f64;
+    let mean_y = sum_y / count as f64;
+    let (mut covariance, mut var_x, mut var_y) = (0.0, 0.0, 0.0);
+    for (left, right) in left.iter().zip(right) {
+        if let Some((x, y)) = left.zip(*right) {
+            covariance += (x - mean_x) * (y - mean_y);
+            var_x += (x - mean_x).powi(2);
+            var_y += (y - mean_y).powi(2);
+        }
+    }
+    if var_x == 0.0 || var_y == 0.0 {
+        None
+    } else {
+        Some((covariance / (var_x * var_y).sqrt()).clamp(-1.0, 1.0))
+    }
+}
+
+fn pearson_values(xs: &[f64], ys: &[f64]) -> Option<f64> {
+    if xs.len() < 2 {
+        return None;
+    }
     let mean_x = xs.iter().sum::<f64>() / xs.len() as f64;
     let mean_y = ys.iter().sum::<f64>() / ys.len() as f64;
     let covariance = xs
         .iter()
-        .zip(&ys)
+        .zip(ys)
         .map(|(x, y)| (x - mean_x) * (y - mean_y))
         .sum::<f64>();
     let var_x = xs.iter().map(|x| (x - mean_x).powi(2)).sum::<f64>();
     let var_y = ys.iter().map(|y| (y - mean_y).powi(2)).sum::<f64>();
     if var_x == 0.0 || var_y == 0.0 {
-        Ok(None)
+        None
     } else {
-        Ok(Some((covariance / (var_x * var_y).sqrt()).clamp(-1.0, 1.0)))
+        Some((covariance / (var_x * var_y).sqrt()).clamp(-1.0, 1.0))
     }
 }
 
