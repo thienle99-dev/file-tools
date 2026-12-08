@@ -208,30 +208,58 @@ pub fn read_file_lines(
     start_line: usize,
     line_count: usize,
 ) -> Result<FileLinesResult, String> {
+    use std::io::BufRead;
+
     if start_line == 0 {
         return Err("invalid_start_line: must be at least 1".into());
     }
     if line_count == 0 || line_count > 10_000 {
         return Err("invalid_line_count: must be between 1 and 10000".into());
     }
-    let content = read(path, max_bytes)?;
-    let all: Vec<_> = content.lines().collect();
     let start = start_line - 1;
-    let end = start.saturating_add(line_count).min(all.len());
-    let lines = all
-        .iter()
-        .enumerate()
-        .skip(start)
-        .take(end.saturating_sub(start))
-        .map(|(i, text)| FileLine {
-            line: i + 1,
-            text: (*text).to_string(),
-        })
-        .collect();
+    let end = start.saturating_add(line_count);
+    let metadata = std::fs::metadata(path).map_err(|error| format!("io_error: {error}"))?;
+    if metadata.len() > max_bytes {
+        return Err(format!("file_too_large: vượt trần {max_bytes} byte"));
+    }
+    let file = std::fs::File::open(path).map_err(|error| format!("io_error: {error}"))?;
+    let mut reader = std::io::BufReader::new(file);
+    let mut total_bytes = 0u64;
+    let mut total_lines = 0usize;
+    let mut lines = Vec::with_capacity(line_count.min(256));
+    let mut buffer = Vec::new();
+    loop {
+        buffer.clear();
+        let bytes_read = reader
+            .read_until(b'\n', &mut buffer)
+            .map_err(|error| format!("io_error: {error}"))?;
+        if bytes_read == 0 {
+            break;
+        }
+        total_bytes = total_bytes.saturating_add(bytes_read as u64);
+        if total_bytes > max_bytes {
+            return Err(format!("file_too_large: vượt trần {max_bytes} byte"));
+        }
+        if buffer.last() == Some(&b'\n') {
+            buffer.pop();
+            if buffer.last() == Some(&b'\r') {
+                buffer.pop();
+            }
+        }
+        let text =
+            std::str::from_utf8(&buffer).map_err(|error| format!("invalid_utf8: {error}"))?;
+        if (start..end).contains(&total_lines) {
+            lines.push(FileLine {
+                line: total_lines + 1,
+                text: text.to_string(),
+            });
+        }
+        total_lines += 1;
+    }
     Ok(FileLinesResult {
         lines,
-        next_line: (end < all.len()).then_some(end + 1),
-        total_lines: all.len(),
+        next_line: (end < total_lines).then_some(end + 1),
+        total_lines,
     })
 }
 
