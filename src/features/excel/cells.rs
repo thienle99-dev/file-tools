@@ -710,6 +710,7 @@ impl WorkbookManager {
         } else {
             None
         };
+        let query_lower = query.to_lowercase();
         let mut matches = Vec::new();
         let grid = frame_grid(&sheet.frame);
         let area = range.map(parse_range).transpose()?.unwrap_or(CellRange {
@@ -737,7 +738,7 @@ impl WorkbookManager {
                     } else if case_sensitive {
                         hay.contains(query)
                     } else {
-                        hay.to_lowercase().contains(&query.to_lowercase())
+                        hay.to_lowercase().contains(&query_lower)
                     }
                 };
                 let found =
@@ -775,9 +776,14 @@ impl WorkbookManager {
         let mut record = handle.write().await;
         let sheet = find_sheet_mut(&mut record.sheets, sheet_name)?;
         let mut grid = frame_grid(&sheet.frame);
-        let re = if regex {
+        let re = if regex || !case_sensitive {
+            let pattern = if regex {
+                query.to_string()
+            } else {
+                regex::escape(query)
+            };
             Some(
-                regex::RegexBuilder::new(query)
+                regex::RegexBuilder::new(&pattern)
                     .case_insensitive(!case_sensitive)
                     .build()
                     .map_err(|e| format!("invalid_regex: {e}"))?,
@@ -810,15 +816,8 @@ impl WorkbookManager {
                     {
                         let updated = if let Some(re) = &re {
                             re.replace_all(formula, replacement).into_owned()
-                        } else if case_sensitive {
-                            formula.replace(query, replacement)
                         } else {
-                            regex::RegexBuilder::new(&regex::escape(query))
-                                .case_insensitive(true)
-                                .build()
-                                .map_err(|e| format!("invalid_regex: {e}"))?
-                                .replace_all(formula, replacement)
-                                .into_owned()
+                            formula.replace(query, replacement)
                         };
                         if updated != formula {
                             sheet.cell_metadata.entry(key).or_default().formula = Some(updated);
@@ -833,15 +832,8 @@ impl WorkbookManager {
                     .unwrap_or_else(|| value.to_string());
                 let replaced = if let Some(re) = &re {
                     re.replace_all(&text, replacement).into_owned()
-                } else if case_sensitive {
-                    text.replace(query, replacement)
                 } else {
-                    regex::RegexBuilder::new(&regex::escape(query))
-                        .case_insensitive(true)
-                        .build()
-                        .map_err(|e| format!("invalid_regex: {e}"))?
-                        .replace_all(&text, replacement)
-                        .into_owned()
+                    text.replace(query, replacement)
                 };
                 if replaced != text {
                     *value = Value::String(replaced);
