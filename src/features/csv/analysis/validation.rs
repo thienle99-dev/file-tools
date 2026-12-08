@@ -8,6 +8,24 @@ use serde_json::{json, Map, Value};
 use crate::features::csv::engine::transformations::any_to_json;
 
 const MAX_RETURNED_ROWS: usize = 1_000;
+
+#[derive(Hash, PartialEq, Eq)]
+enum JsonScalarKey {
+    Null,
+    Bool(bool),
+    Number(serde_json::Number),
+    String(String),
+}
+
+fn json_scalar_key(value: &Value) -> Option<JsonScalarKey> {
+    match value {
+        Value::Null => Some(JsonScalarKey::Null),
+        Value::Bool(value) => Some(JsonScalarKey::Bool(*value)),
+        Value::Number(value) => Some(JsonScalarKey::Number(value.clone())),
+        Value::String(value) => Some(JsonScalarKey::String(value.clone())),
+        Value::Array(_) | Value::Object(_) => None,
+    }
+}
 const DEFAULT_QUALITY_RULES: &[&str] = &[
     "completeness",
     "duplicates",
@@ -200,9 +218,15 @@ pub fn validate_schema(frame: &DataFrame, schema: &Value) -> Result<Value, Strin
                 ));
                 continue;
             };
+            let allowed = allowed
+                .iter()
+                .filter_map(json_scalar_key)
+                .collect::<HashSet<_>>();
             for row in 0..frame.height() {
                 let value = column.get(row).map(any_to_json).unwrap_or(Value::Null);
-                if !value.is_null() && !allowed.contains(&value) {
+                if !value.is_null()
+                    && json_scalar_key(&value).is_none_or(|key| !allowed.contains(&key))
+                {
                     errors.push(schema_error(
                         column_name,
                         Some(row),
