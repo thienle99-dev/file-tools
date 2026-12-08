@@ -1,6 +1,7 @@
 //! Bounded formula storage, validation, dependency inspection, and calculation.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::LazyLock;
 
 use serde_json::{json, Value};
 
@@ -13,6 +14,10 @@ use super::types::{CellRange, WorkbookSheet};
 const MAX_FORMULAS: usize = 10_000;
 const MAX_FORMULA_BYTES: usize = 8_192;
 const MAX_FORMULA_DEPTH: usize = 512;
+static CELL_REFERENCE_REGEX: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(r"\$?[A-Za-z]{1,3}\$?[1-9][0-9]*")
+        .expect("static formula cell reference regex")
+});
 
 impl WorkbookManager {
     pub async fn set_formula(
@@ -829,10 +834,9 @@ fn translate_formula(
     target_row: usize,
     target_column: usize,
 ) -> Result<String, String> {
-    let re = regex::Regex::new(r"\$?[A-Za-z]{1,3}\$?[1-9][0-9]*").expect("static reference regex");
     let mut output = String::with_capacity(formula.len());
     let mut last = 0;
-    for m in re.find_iter(formula) {
+    for m in CELL_REFERENCE_REGEX.find_iter(formula) {
         let before = m
             .start()
             .checked_sub(1)
