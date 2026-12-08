@@ -61,8 +61,8 @@ impl WorkbookManager {
             })
             .collect::<Result<Vec<_>, _>>()?;
         let mut grid = frame_grid(&sheet.frame);
+        grow_grid(&mut grid, area.end_row, area.end_column);
         for (row, column, formula) in translated {
-            grow_grid(&mut grid, row, column);
             grid[row - 1][column - 1] = Value::Null;
             sheet
                 .cell_metadata
@@ -157,9 +157,14 @@ impl WorkbookManager {
             let mut cache = HashMap::new();
             let mut visiting = Vec::new();
             let keys = formulas.keys().copied().collect::<Vec<_>>();
+            if let (Some(max_row), Some(max_column)) = (
+                keys.iter().map(|(row, _)| *row).max(),
+                keys.iter().map(|(_, column)| *column).max(),
+            ) {
+                grow_grid(&mut grid, max_row, max_column);
+            }
             for key in keys {
                 let value = eval_cell(key, &formulas, &grid, &mut cache, &mut visiting)?;
-                grow_grid(&mut grid, key.0, key.1);
                 grid[key.0 - 1][key.1 - 1] = json!(value);
             }
             total += formulas.len();
@@ -257,8 +262,8 @@ impl WorkbookManager {
             })
             .collect::<Result<Vec<_>, _>>()?;
         let mut grid = frame_grid(&sheet.frame);
+        grow_grid(&mut grid, area.end_row, area.end_column);
         for (row, column, formula) in translated {
-            grow_grid(&mut grid, row, column);
             grid[row - 1][column - 1] = Value::Null;
             sheet
                 .cell_metadata

@@ -86,9 +86,9 @@ impl WorkbookManager {
         let mut record = handle.write().await;
         let sheet = find_sheet_mut(&mut record.sheets, sheet_name)?;
         let mut grid = frame_grid(&sheet.frame);
+        grow_grid(&mut grid, area.end_row, area.end_column);
         for row in area.start_row..=area.end_row {
             for column in area.start_column..=area.end_column {
-                grow_grid(&mut grid, row, column);
                 let format = sheet
                     .cell_metadata
                     .entry((row, column))
@@ -143,9 +143,9 @@ impl WorkbookManager {
         let mut record = handle.write().await;
         let sheet = find_sheet_mut(&mut record.sheets, sheet_name)?;
         let mut grid = frame_grid(&sheet.frame);
+        grow_grid(&mut grid, area.end_row, area.end_column);
         for row in area.start_row..=area.end_row {
             for column in area.start_column..=area.end_column {
-                grow_grid(&mut grid, row, column);
                 let meta = sheet.cell_metadata.entry((row, column)).or_default();
                 meta.format
                     .get_or_insert_with(CellFormat::default)
@@ -519,11 +519,15 @@ impl WorkbookManager {
         let mut record = handle.write().await;
         let sheet = find_sheet_mut(&mut record.sheets, sheet_name)?;
         let mut grid = frame_grid(&sheet.frame);
+        grow_grid(
+            &mut grid,
+            start_row + values.len() - 1,
+            start_column + width - 1,
+        );
         for (r, values_row) in values.iter().enumerate() {
             for (c, value) in values_row.iter().enumerate() {
                 let row = start_row + r;
                 let column = start_column + c;
-                grow_grid(&mut grid, row, column);
                 grid[row - 1][column - 1] = value.clone();
                 sheet.cell_metadata.remove(&(row, column));
             }
@@ -552,10 +556,12 @@ impl WorkbookManager {
         let mut record = handle.write().await;
         let sheet = find_sheet_mut(&mut record.sheets, sheet_name)?;
         let mut grid = frame_grid(&sheet.frame);
+        if clear_values {
+            grow_grid(&mut grid, area.end_row, area.end_column);
+        }
         for row in area.start_row..=area.end_row {
             for column in area.start_column..=area.end_column {
                 if clear_values {
-                    grow_grid(&mut grid, row, column);
                     grid[row - 1][column - 1] = Value::Null;
                 }
                 if let Some(meta) = sheet.cell_metadata.get_mut(&(row, column)) {
@@ -612,11 +618,15 @@ impl WorkbookManager {
             })
             .collect::<Vec<_>>();
         let mut grid = frame_grid(&sheet.frame);
+        grow_grid(
+            &mut grid,
+            dest_row + snapshot.len() - 1,
+            dest_col + snapshot[0].len() - 1,
+        );
         for (r, row) in snapshot.iter().enumerate() {
             for (c, (cell, metadata)) in row.iter().enumerate() {
                 let rr = dest_row + r;
                 let cc = dest_col + c;
-                grow_grid(&mut grid, rr, cc);
                 grid[rr - 1][cc - 1] = cell["value"].clone();
                 let key = (rr, cc);
                 if let Some(metadata) = metadata {
@@ -658,6 +668,7 @@ impl WorkbookManager {
             })
             .collect::<Vec<_>>();
         let mut grid = frame_grid(&sheet.frame);
+        grow_grid(&mut grid, dest_row + height - 1, dest_col + width - 1);
         for row in src.start_row..=src.end_row {
             for column in src.start_column..=src.end_column {
                 if row <= grid.len() && column <= grid[row - 1].len() {
@@ -670,7 +681,6 @@ impl WorkbookManager {
             for (c, (cell, metadata)) in row.iter().enumerate() {
                 let rr = dest_row + r;
                 let cc = dest_col + c;
-                grow_grid(&mut grid, rr, cc);
                 grid[rr - 1][cc - 1] = cell["value"].clone();
                 if let Some(metadata) = metadata {
                     sheet.cell_metadata.insert((rr, cc), metadata.clone());
@@ -983,14 +993,16 @@ async fn shift_axis(
         }
         if rows_axis {
             let width = grid.iter().map(Vec::len).max().unwrap_or(0);
-            for _ in 0..count {
-                grid.insert(start - 1, vec![Value::Null; width]);
-            }
+            grid.splice(
+                start - 1..start - 1,
+                std::iter::repeat_with(|| vec![Value::Null; width]).take(count),
+            );
         } else {
             for row in &mut grid {
-                for _ in 0..count {
-                    row.insert(start - 1, Value::Null);
-                }
+                row.splice(
+                    start - 1..start - 1,
+                    std::iter::repeat_n(Value::Null, count),
+                );
             }
         }
     } else {
