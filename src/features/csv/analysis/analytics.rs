@@ -180,8 +180,9 @@ pub fn get_value_counts(
     }
     let unique_values = entries.len();
     let total_count = frame.height();
-    if sort {
-        entries.sort_by(|(left_key, _, left), (right_key, _, right)| {
+    let compare_entries =
+        |(left_key, _, left): &(String, Value, usize),
+         (right_key, _, right): &(String, Value, usize)| {
             let count_order = left.cmp(right);
             let count_order = if ascending {
                 count_order
@@ -189,9 +190,16 @@ pub fn get_value_counts(
                 count_order.reverse()
             };
             count_order.then_with(|| left_key.cmp(right_key))
-        });
-    }
-    if let Some(limit) = top_n {
+        };
+    if sort {
+        if let Some(limit) = top_n.map(|limit| limit.min(1_000)) {
+            if entries.len() > limit {
+                entries.select_nth_unstable_by(limit, compare_entries);
+                entries.truncate(limit);
+            }
+        }
+        entries.sort_by(compare_entries);
+    } else if let Some(limit) = top_n {
         entries.truncate(limit.min(1_000));
     }
     let counts = entries.iter().map(|(_, value, count)| json!({
