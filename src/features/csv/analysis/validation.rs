@@ -569,16 +569,18 @@ pub fn find_anomalies(
                     }
                 }
                 "pattern" if matches!(column.dtype(), DataType::String) => {
-                    let lengths = (0..frame.height())
+                    let mut lengths = (0..frame.height())
                         .filter_map(|row| match column.get(row) {
                             Ok(AnyValue::String(s)) => Some((row, s.chars().count())),
                             _ => None,
                         })
                         .collect::<Vec<_>>();
                     if !lengths.is_empty() {
-                        let mut sorted = lengths.iter().map(|(_, n)| *n).collect::<Vec<_>>();
-                        sorted.sort_unstable();
-                        let median = sorted[sorted.len() / 2].max(1);
+                        let median_index = lengths.len() / 2;
+                        lengths.select_nth_unstable_by(median_index, |left, right| {
+                            left.1.cmp(&right.1)
+                        });
+                        let median = lengths[median_index].1.max(1);
                         rows.extend(lengths.iter().filter(|(row, n)| *n > median.saturating_mul(4).max(256) || matches!(column.get(*row), Ok(AnyValue::String(s)) if s.chars().any(char::is_control))).map(|(row, _)| *row));
                     }
                 }
