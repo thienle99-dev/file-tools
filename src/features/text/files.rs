@@ -938,16 +938,21 @@ pub fn get_directory_tree(
     let mut pending = vec![(directory.to_path_buf(), 0usize)];
     let mut truncated = false;
     while let Some((current, depth)) = pending.pop() {
-        let mut children = std::fs::read_dir(&current)
-            .map_err(|e| format!("io_error: {e}"))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| format!("io_error: {e}"))?;
-        children.sort_by_key(|entry| entry.path());
-        for child in children.into_iter().rev() {
-            if entries.len() == max_entries {
-                truncated = true;
-                break;
+        let remaining = max_entries - entries.len();
+        let mut children = std::collections::BTreeMap::new();
+        let mut child_count = 0usize;
+        for child in std::fs::read_dir(&current).map_err(|e| format!("io_error: {e}"))? {
+            let child = child.map_err(|e| format!("io_error: {e}"))?;
+            child_count += 1;
+            if remaining > 0 {
+                children.insert(child.path(), child);
+                if children.len() > remaining {
+                    children.pop_first();
+                }
             }
+        }
+        let current_directory_truncated = child_count > remaining;
+        for (_, child) in children.into_iter().rev() {
             let kind = child.file_type().map_err(|e| format!("io_error: {e}"))?;
             let path = child.path();
             let child_depth = depth + 1;
@@ -978,7 +983,8 @@ pub fn get_directory_tree(
             }
             entries.push(entry);
         }
-        if truncated {
+        if current_directory_truncated {
+            truncated = true;
             break;
         }
     }
