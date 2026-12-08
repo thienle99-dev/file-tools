@@ -213,5 +213,5 @@ impl CsvServer {
     }
 }
 pub(crate) fn router() -> rmcp::handler::server::router::tool::ToolRouter<CsvServer> {
-    CsvServer::tool_router_powerbi_model()
+    CsvServer::tool_router_powerbi_model() + super::dax_tools::router()
 }

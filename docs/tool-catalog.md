@@ -145,6 +145,20 @@ Run `file-tools --command catalog` to regenerate this file.
 | `patch_json` | `json_xml` | Apply RFC 6902 JSON Patch operations to a file; dry_run defaults to true and a failed operation writes nothing. |
 | `patch_pbix_component` | `pbix` | Replace the full contents of an existing UTF-8 Report, Metadata, or DiagramLayout component. Binary and DataModel components cannot be patched. |
 | `patch_xml` | `json_xml` | Edit XML by selector using set_text, set_attribute, remove_attribute, remove_element, insert_child or replace_element; dry_run defaults to true. |
+| `powerbi_dax_dependency` | `powerbi_model` | Build a measure dependency graph by matching bracket references to measures in a static semantic model. |
+| `powerbi_dax_explainer` | `powerbi_model` | Return a structured, heuristic explanation of a measure's DAX expression, functions, and referenced measures. |
+| `powerbi_dax_generator` | `powerbi_model` | Infer a simple DAX measure template from a business requirement when the operation and model objects are unambiguous; returns clarification questions when inference is uncertain. |
+| `powerbi_dax_optimizer` | `powerbi_model` | Suggest cautious optimization checks for measures using iterators, FILTER, ADDCOLUMNS, or nested CALCULATE; does not claim unproven rewrites are equivalent. |
+| `powerbi_dax_query_runner` | `powerbi_model` | Run a read-only DAX query against Power BI Service Execute Queries API. Configure POWERBI_ACCESS_TOKEN; optionally provide before/after queries to compare elapsed time and results. |
+| `powerbi_dax_reviewer` | `powerbi_model` | Review DAX measures for structural errors and logic/performance patterns that need inspection; findings include evidence and are heuristic. |
+| `powerbi_dax_test_generator` | `powerbi_model` | Generate DAX query templates to test a measure's current value, blank behavior, and consistency across evaluation contexts; expected business values must be supplied separately. |
+| `powerbi_dax_to_sql` | `powerbi_model` | Translate only a conservative subset of native DAX aggregations to SQL; reports unsupported expressions without guessing. |
+| `powerbi_measure_analyzer` | `powerbi_model` | List measures and infer static report usage from PBIR or PBIR-Legacy definitions when available. |
+| `powerbi_model_diff` | `powerbi_model` | Compare supported semantic model structures and report table, column, measure, and relationship changes. |
+| `powerbi_model_documenter` | `powerbi_model` | Generate a Markdown data dictionary; writes atomically only when output_path is provided. |
+| `powerbi_model_explorer` | `powerbi_model` | Explore tables, columns, measures, relationships, and parser diagnostics in a TMDL, TMSL/model.bim, or PBIP semantic model. |
+| `powerbi_model_linter` | `powerbi_model` | Run heuristic static checks for disconnected tables, duplicate column names, and iterator usage; findings include evidence and limitations. |
+| `powerbi_relationship_analyzer` | `powerbi_model` | Analyze relationship endpoints, cardinality and filter direction, and identify tables without relationships. Static checks flag possible ambiguity for review. |
 | `preview_data` | `csv` | Preview CSV rows with head, tail, pagination, and optional column selection. |
 | `profile_data` | `filesystem` | Profile nulls, duplicate rows, distinct counts, and common values on a bounded sample. |
 | `protect_sheet` | `excel` | Protect a worksheet with an optional password. Worksheet protection does not encrypt workbook data. |

@@ -5,6 +5,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub mod dax;
+pub mod dax_tools;
 pub mod tools;
 
 pub fn registrations() -> Vec<crate::server::ToolRegistration> {
@@ -68,6 +70,7 @@ fn tmdl(path: &Path) -> Result<Value, String> {
     for f in files {
         let src = fs::read_to_string(&f).map_err(|e| format!("{}: {e}", f.display()))?;
         let mut current: Option<Value> = None;
+        let mut current_measure: Option<usize> = None;
         let mut relationship: Option<Value> = None;
         for (i, line) in src.lines().enumerate() {
             let x = line.trim();
@@ -106,7 +109,9 @@ fn tmdl(path: &Path) -> Result<Value, String> {
                     tables.push(t)
                 }
                 current = Some(json!({"name":unquote(n),"columns":[],"measures":[]}));
+                current_measure = None;
             } else if let Some(n) = x.strip_prefix("column ") {
+                current_measure = None;
                 if let Some(t) = current.as_mut() {
                     t["columns"]
                         .as_array_mut()
@@ -120,6 +125,7 @@ fn tmdl(path: &Path) -> Result<Value, String> {
                         .as_array_mut()
                         .unwrap()
                         .push(json!({"name":unquote(name),"expression":expr.trim()}));
+                    current_measure = Some(t["measures"].as_array().unwrap().len() - 1);
                 }
             } else if [
                 "partition ",
@@ -133,7 +139,21 @@ fn tmdl(path: &Path) -> Result<Value, String> {
             .iter()
             .any(|p| x.starts_with(p))
             {
+                current_measure = None;
                 diagnostics.push(json!({"file":f,"line":i+1,"message":"TMDL construct is outside core table, column, measure, or relationship coverage","text":x}));
+            } else if !x.is_empty() && !x.contains(':') {
+                if let (Some(t), Some(index)) = (current.as_mut(), current_measure) {
+                    if let Some(expression) = t["measures"][index]["expression"]
+                        .as_str()
+                        .map(str::to_owned)
+                    {
+                        t["measures"][index]["expression"] = json!(if expression.is_empty() {
+                            x.to_string()
+                        } else {
+                            format!("{expression}\n{x}")
+                        });
+                    }
+                }
             }
         }
         if let Some(t) = current {
@@ -296,10 +316,14 @@ mod tests {
     #[test]
     fn loads_tmdl_and_reports_unknown_constructs() {
         let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("Sales.tmdl"), "table Sales\n    column Amount\n    measure Total = SUM(Sales[Amount])\n    partition Sales = m\n").unwrap();
+        fs::write(dir.path().join("Sales.tmdl"), "table Sales\n    column Amount\n    measure Total =\n        SUM(Sales[Amount])\n        formatString: #,##0\n    partition Sales = m\n").unwrap();
         let model = tmdl(dir.path()).unwrap();
         assert_eq!(model["tables"][0]["name"], "Sales");
         assert_eq!(model["tables"][0]["measures"][0]["name"], "Total");
+        assert!(model["tables"][0]["measures"][0]["expression"]
+            .as_str()
+            .unwrap()
+            .contains("SUM(Sales[Amount])"));
         assert_eq!(model["diagnostics"].as_array().unwrap().len(), 1);
     }
 

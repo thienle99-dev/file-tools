@@ -156,6 +156,7 @@ fn tool_group(name: &str) -> &'static str {
     } else if name.starts_with("powerbi_model_")
         || name.starts_with("powerbi_relationship_")
         || name.starts_with("powerbi_measure_")
+        || name.starts_with("powerbi_dax_")
     {
         "powerbi_model"
     } else if name.contains("visual") || name.contains("report") || name.contains("bookmark") {

@@ -1,6 +1,6 @@
 # File Tools
 
-A Rust MCP server for working with CSV, Excel, text, archives, JSON/XML, and Power BI files (PBIX and Report Layout).
+A Rust MCP server for working with CSV, Excel, text, archives, JSON/XML, and Power BI semantic models and reports.
 
 - Full documentation: [`docs/README.md`](docs/README.md)
 - Tool catalog: [`docs/tool-catalog.md`](docs/tool-catalog.md)
@@ -11,7 +11,7 @@ A Rust MCP server for working with CSV, Excel, text, archives, JSON/XML, and Pow
 - CSV and Excel inspection, editing, validation, history, and export.
 - Text, Markdown, filesystem, and ZIP archive tools.
 - JSON Pointer/JSONPath queries, JSON Patch, XML inspection, and edits.
-- PBIX package and Power BI Report Layout inspection and editing.
+- Power BI semantic model inspection, DAX analysis, and Report Layout tools.
 - Preview-first file writes, atomic replacement, and external-change detection.
 
 ## Architecture
@@ -23,7 +23,7 @@ flowchart LR
     M[Server startup and MCP tool registry]
     D[Tool discovery<br/>search · schema · execute]
     A[Feature tool adapters]
-    F[CSV · Excel · PBIX · Report Layout<br/>JSON/XML · Text/Archive]
+    F[CSV · Excel · Power BI Model/DAX<br/>PBIX · Report Layout · JSON/XML · Text/Archive]
     S[Services and managers<br/>sessions · workbooks · PBIX]
     X[Engines<br/>Polars · spreadsheet · file parsers]
     W[Shared file I/O<br/>write coordinator · atomic writes]
@@ -44,7 +44,7 @@ flowchart LR
 
 ## MCP interface
 
-The default discovery mode exposes `search_tools`, `get_tool_schema`, and `execute_tool`. Search by group (`csv`, `excel`, `pbix`, `report_layout`, `json_xml`, `markdown`, `filesystem`, `archive`, or `server`), then fetch a tool schema and call it through `execute_tool`. Use `--tool-mode full` to expose the complete catalog.
+The default discovery mode exposes `search_tools`, `get_tool_schema`, and `execute_tool`. Search by group (`csv`, `excel`, `pbix`, `powerbi_model`, `report_layout`, `json_xml`, `markdown`, `filesystem`, `archive`, or `server`), then fetch a tool schema and call it through `execute_tool`. Use `--tool-mode full` to expose the complete catalog.
 
 Local clients should use stdio. The server also supports Streamable HTTP at `/mcp`, bound to loopback:
 
@@ -175,6 +175,8 @@ Values are read at startup. Invalid values make the server exit before accepting
 | `CSV_MAX_FILE_SIZE` | `1024` MiB | Maximum CSV input size |
 | `CSV_SESSION_TIMEOUT` | `60` minutes | Idle session timeout |
 | `CSV_MAX_SESSIONS` | `100` | Maximum concurrent sessions |
+
+The `powerbi_dax_query_runner` also reads `POWERBI_ACCESS_TOKEN` when called. Set it in the MCP server process environment to a Power BI access token with dataset read/build access and the Execute Queries tenant setting enabled. The token is not accepted as a tool argument or persisted by the server. This runner targets Power BI Service; Azure Analysis Services and direct XMLA connections are not supported. See the [Power BI Execute Queries API](https://learn.microsoft.com/en-us/rest/api/power-bi/datasets/execute-queries) for API permissions and limits.
 
 ## Development
 
