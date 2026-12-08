@@ -391,6 +391,21 @@ mod tests {
     }
 
     #[test]
+    fn streamed_search_discards_files_with_invalid_utf8_after_a_match() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("invalid-after-match.bin");
+        std::fs::write(&path, b"fn must_not_escape() {}\n\xff").unwrap();
+
+        let matches = search_files(dir.path(), 100, r"^fn ", true, false, 10).unwrap();
+        assert_eq!(matches.matches.len(), 0);
+        assert_eq!(matches.skipped_files, 1);
+
+        let content = find_files_by_content(dir.path(), 100, r"^fn ", true, false, 10).unwrap();
+        assert!(content.files.is_empty());
+        assert_eq!(content.skipped_files, 1);
+    }
+
+    #[test]
     fn patch_rejects_ambiguous_expected_text() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("duplicate.rs");
@@ -485,6 +500,17 @@ mod tests {
         let limited = get_directory_tree(dir.path(), 5, 1).unwrap();
         assert_eq!(limited.entries.len(), 1);
         assert!(limited.truncated);
+
+        let ordered = dir.path().join("ordered");
+        std::fs::create_dir(&ordered).unwrap();
+        for name in ["a.txt", "b.txt", "c.txt"] {
+            std::fs::write(ordered.join(name), name).unwrap();
+        }
+        let selected = get_directory_tree(&ordered, 1, 2).unwrap();
+        assert_eq!(selected.entries.len(), 2);
+        assert!(selected.entries[0].path.ends_with("b.txt"));
+        assert!(selected.entries[1].path.ends_with("c.txt"));
+        assert!(selected.truncated);
     }
 
     #[test]

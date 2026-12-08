@@ -378,6 +378,26 @@ mod tests {
     }
 
     #[test]
+    fn partial_top_value_selection_preserves_count_and_lexical_tie_order() {
+        let frame = df!("v" => ["b", "a", "c", "b", "a", "b", "d", "d", "d", "c"]).unwrap();
+        let unique = get_unique_values(&frame, "v", 2, true).unwrap();
+        assert_eq!(unique["unique_count_lower_bound"], 4);
+        assert_eq!(unique["values"].as_array().unwrap().len(), 2);
+        assert_eq!(unique["values"][0], json!({"value":"b", "count":3}));
+        assert_eq!(unique["values"][1], json!({"value":"d", "count":3}));
+
+        let labels = (0..12)
+            .map(|value| format!("{value:02}"))
+            .collect::<Vec<_>>();
+        let frame = df!("label" => labels).unwrap();
+        let summary = describe_data(&frame, 100).unwrap();
+        let top = summary["columns"][0]["top_values"].as_array().unwrap();
+        assert_eq!(top.len(), 10);
+        assert_eq!(top[0]["value"], "00");
+        assert_eq!(top[9]["value"], "09");
+    }
+
+    #[test]
     fn profile_counts_null_cells_and_duplicate_rows() {
         let frame = df!(
             "id" => [Some(1i64), Some(1), Some(2)],

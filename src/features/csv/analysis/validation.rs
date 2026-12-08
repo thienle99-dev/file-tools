@@ -569,18 +569,20 @@ pub fn find_anomalies(
                     }
                 }
                 "pattern" if matches!(column.dtype(), DataType::String) => {
-                    let mut lengths = (0..frame.height())
+                    let lengths = (0..frame.height())
                         .filter_map(|row| match column.get(row) {
                             Ok(AnyValue::String(s)) => Some((row, s.chars().count())),
                             _ => None,
                         })
                         .collect::<Vec<_>>();
                     if !lengths.is_empty() {
-                        let median_index = lengths.len() / 2;
-                        lengths.select_nth_unstable_by(median_index, |left, right| {
-                            left.1.cmp(&right.1)
-                        });
-                        let median = lengths[median_index].1.max(1);
+                        let mut sorted_lengths = lengths
+                            .iter()
+                            .map(|(_, length)| *length)
+                            .collect::<Vec<_>>();
+                        let median_index = sorted_lengths.len() / 2;
+                        sorted_lengths.select_nth_unstable(median_index);
+                        let median = sorted_lengths[median_index].max(1);
                         rows.extend(lengths.iter().filter(|(row, n)| *n > median.saturating_mul(4).max(256) || matches!(column.get(*row), Ok(AnyValue::String(s)) if s.chars().any(char::is_control))).map(|(row, _)| *row));
                     }
                 }
@@ -767,5 +769,23 @@ mod tests {
             .as_array()
             .unwrap()
             .contains(&json!(20)));
+    }
+
+    #[test]
+    fn pattern_anomalies_keep_source_row_order_after_median_selection() {
+        let values = vec![
+            "a".to_string(),
+            "b".to_string(),
+            "c".to_string(),
+            "d".to_string(),
+            "x".repeat(257),
+            "a\u{1}".to_string(),
+        ];
+        let frame = df!("text" => values).unwrap();
+        let result = find_anomalies(&frame, None, 0.5, Some(&["pattern".into()])).unwrap();
+        assert_eq!(
+            result["anomalies"]["by_column"]["text"]["by_method"]["pattern"]["rows"],
+            json!([4, 5])
+        );
     }
 }

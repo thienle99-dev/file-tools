@@ -5469,7 +5469,9 @@ pub fn set_drillthrough_fields(
         if !filter_names.contains(bound)
             || !parameter.get("fieldExpr").is_some_and(Value::is_object)
         {
-            return Err(format!("invalid_drillthrough_pod: parameter '{bound}' must reference a supplied field and include fieldExpr"));
+            return Err(format!(
+                "invalid_drillthrough_pod: parameter '{bound}' must reference a supplied field and include fieldExpr"
+            ));
         }
     }
     let section = &mut sections_mut(doc)?[page_index];
@@ -6055,6 +6057,51 @@ mod tests {
             .unwrap()
             .iter()
             .any(|field| field["field"] == "Sum(Sales.Amount)"));
+    }
+
+    #[test]
+    fn validates_model_references_for_array_and_object_schema_shapes() {
+        let doc = layout();
+        let schema = json!({
+            "tables": {
+                "Sales": {
+                    "columns": ["Amount", "Quantity", "Country"],
+                    "measures": ["Total"]
+                }
+            }
+        });
+        assert_eq!(find_broken_references(&doc, &schema).unwrap()["count"], 0);
+
+        let missing = json!({
+            "tables": [{
+                "name": "Sales",
+                "columns": ["Amount", "Country"],
+                "measures": []
+            }]
+        });
+        let result = find_broken_references(&doc, &missing).unwrap();
+        assert_eq!(result["count"], 1);
+        assert_eq!(
+            result["broken_references"][0]["field"]["property"],
+            "Quantity"
+        );
+    }
+
+    #[test]
+    fn reports_only_unreferenced_static_resources_as_candidates() {
+        let doc = json!({
+            "sections": [{"config": r#"{"image":"staticResources/logo.png"}"#}]
+        });
+        let resources = vec![
+            "StaticResources/logo.png".to_string(),
+            "StaticResources/unused.svg".to_string(),
+        ];
+        let result = find_orphan_resources(&doc, &resources).unwrap();
+        assert_eq!(result["count"], 1);
+        assert_eq!(
+            result["candidate_orphans"][0]["resource"],
+            "StaticResources/unused.svg"
+        );
     }
 
     #[test]

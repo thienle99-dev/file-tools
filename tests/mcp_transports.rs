@@ -485,6 +485,14 @@ fn tools_list_contains_registered_tools() {
         "set_report_theme",
         "list_report_bookmarks",
         "get_report_dependencies",
+        "powerbi_dax_explainer",
+        "powerbi_dax_reviewer",
+        "powerbi_dax_optimizer",
+        "powerbi_dax_generator",
+        "powerbi_dax_dependency",
+        "powerbi_dax_to_sql",
+        "powerbi_dax_query_runner",
+        "powerbi_dax_test_generator",
     ] {
         assert!(
             names.iter().any(|registered| registered == name),
@@ -526,6 +534,8 @@ fn tools_list_contains_registered_tools() {
         ("read_json", "structured"),
         ("read_text_file", "text"),
         ("load_pbix", "pbix"),
+        ("powerbi_model_explorer", "powerbi_model"),
+        ("powerbi_dax_explainer", "powerbi_model"),
         ("list_report_pages", "report"),
     ] {
         assert!(
@@ -545,6 +555,183 @@ fn tools_list_contains_registered_tools() {
     assert_eq!(
         startup_names, listed_names,
         "startup duplicate-check registry must match tools/list"
+    );
+}
+
+#[test]
+fn powerbi_model_tools_cover_model_analysis_documentation_and_diff() {
+    let temp = tempfile::tempdir().unwrap();
+    let model_path = temp.path().join("model.bim");
+    let changed_path = temp.path().join("changed.bim");
+    let dictionary_path = temp.path().join("dictionary.md");
+    std::fs::write(
+        &model_path,
+        r#"{"model":{"tables":[{"name":"Sales","columns":[{"name":"Amount","dataType":"double"},{"name":"AMOUNT","dataType":"string"}],"measures":[{"name":"Total","expression":"SUM(Sales[Amount])"}]}],"relationships":[]}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        &changed_path,
+        r#"{"model":{"tables":[{"name":"Sales","columns":[{"name":"Amount","dataType":"double"}],"measures":[{"name":"Total","expression":"SUM(Sales[Amount])"}]}],"relationships":[]}}"#,
+    )
+    .unwrap();
+
+    let mut server = Server::start();
+    server.initialize();
+    let explorer = server.call(
+        40,
+        "powerbi_model_explorer",
+        json!({"model_path": model_path}),
+    );
+    assert_eq!(explorer["result"]["structuredContent"]["success"], true);
+    assert_eq!(
+        explorer["result"]["structuredContent"]["result"]["tables"][0]["name"],
+        "Sales"
+    );
+
+    let relationships = server.call(
+        41,
+        "powerbi_relationship_analyzer",
+        json!({"model_path": model_path}),
+    );
+    assert_eq!(
+        relationships["result"]["structuredContent"]["result"]["disconnected_tables"][0]["name"],
+        "Sales"
+    );
+
+    let measures = server.call(
+        42,
+        "powerbi_measure_analyzer",
+        json!({"model_path": model_path}),
+    );
+    assert_eq!(
+        measures["result"]["structuredContent"]["result"]["measures"][0]["usage"],
+        "unknown"
+    );
+
+    let document = server.call(
+        43,
+        "powerbi_model_documenter",
+        json!({"model_path": model_path, "output_path": dictionary_path}),
+    );
+    assert_eq!(document["result"]["structuredContent"]["success"], true);
+    assert!(std::fs::read_to_string(&dictionary_path)
+        .unwrap()
+        .contains("Sales["));
+
+    let lint = server.call(
+        44,
+        "powerbi_model_linter",
+        json!({"model_path": model_path}),
+    );
+    let findings = lint["result"]["structuredContent"]["result"]["findings"]
+        .as_array()
+        .unwrap();
+    assert!(findings
+        .iter()
+        .any(|finding| finding["rule"] == "disconnected_table"));
+    assert!(findings
+        .iter()
+        .any(|finding| finding["rule"] == "duplicate_column_name"));
+
+    let diff = server.call(
+        45,
+        "powerbi_model_diff",
+        json!({"left_path": model_path, "right_path": changed_path}),
+    );
+    let changes = diff["result"]["structuredContent"]["result"]["changes"]
+        .as_array()
+        .unwrap();
+    assert!(!changes.is_empty());
+
+    let explain = server.call(
+        46,
+        "powerbi_dax_explainer",
+        json!({"model_path": model_path, "measure": "Total"}),
+    );
+    assert_eq!(
+        explain["result"]["structuredContent"]["result"]["measures"][0]["measure"], "Total",
+        "response={explain}"
+    );
+
+    let review = server.call(
+        47,
+        "powerbi_dax_reviewer",
+        json!({"model_path": model_path, "measure": "Total"}),
+    );
+    assert!(
+        review["result"]["structuredContent"]["result"]["findings"].is_array(),
+        "response={review}"
+    );
+
+    let optimize = server.call(
+        48,
+        "powerbi_dax_optimizer",
+        json!({"model_path": model_path, "measure": "Total"}),
+    );
+    assert!(
+        optimize["result"]["structuredContent"]["result"]["suggestions"].is_array(),
+        "response={optimize}"
+    );
+
+    let generated = server.call(
+        49,
+        "powerbi_dax_generator",
+        json!({
+            "model_path": model_path,
+            "business_requirement": "Total Amount",
+            "operation": "SUM",
+            "table": "Sales",
+            "column": "Amount",
+            "measure_name": "Revenue"
+        }),
+    );
+    assert_eq!(
+        generated["result"]["structuredContent"]["result"]["expression"], "SUM('Sales'[Amount])",
+        "response={generated}"
+    );
+
+    let dependencies = server.call(
+        50,
+        "powerbi_dax_dependency",
+        json!({"model_path": model_path}),
+    );
+    assert_eq!(
+        dependencies["result"]["structuredContent"]["result"]["nodes"][0], "Sales[Total]",
+        "response={dependencies}"
+    );
+
+    let sql = server.call(
+        51,
+        "powerbi_dax_to_sql",
+        json!({"expression": "SUM('Sales'[Amount])"}),
+    );
+    assert_eq!(
+        sql["result"]["structuredContent"]["supported"], true,
+        "response={sql}"
+    );
+
+    let query_runner = server.call(
+        52,
+        "powerbi_dax_query_runner",
+        json!({"dataset_id": "invalid", "query": "EVALUATE ROW(\"x\", 1)"}),
+    );
+    assert_eq!(
+        query_runner["result"]["structuredContent"]["error"], "invalid_dataset_id: expected a UUID",
+        "invalid ID must be rejected before credentials or network access: {query_runner}"
+    );
+
+    let test_cases = server.call(
+        53,
+        "powerbi_dax_test_generator",
+        json!({"model_path": model_path, "measure": "Total"}),
+    );
+    assert_eq!(
+        test_cases["result"]["structuredContent"]["result"]["test_cases"][0]["tests"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3,
+        "response={test_cases}"
     );
 }
 

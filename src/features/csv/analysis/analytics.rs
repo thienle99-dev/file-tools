@@ -650,6 +650,23 @@ mod tests {
     }
 
     #[test]
+    fn value_counts_top_n_keeps_sorted_prefix_and_full_totals() {
+        let frame = df!("v" => ["b", "a", "c", "b", "a", "b", "d", "d", "d", "c"]).unwrap();
+
+        let top = get_value_counts(&frame, "v", false, true, false, Some(2)).unwrap();
+        assert_eq!(top["unique_values"], 4);
+        assert_eq!(top["value_counts"][0]["value"], "b");
+        assert_eq!(top["value_counts"][0]["count"], 3);
+        assert_eq!(top["value_counts"][1]["value"], "d");
+        assert_eq!(top["value_counts"][1]["count"], 3);
+
+        let ascending = get_value_counts(&frame, "v", false, true, true, Some(2)).unwrap();
+        assert_eq!(ascending["value_counts"][0]["value"], "a");
+        assert_eq!(ascending["value_counts"][0]["count"], 2);
+        assert_eq!(ascending["value_counts"][1]["value"], "c");
+    }
+
+    #[test]
     fn rank_correlations_handle_ties_and_invalid_methods() {
         let frame = df!("x" => [1, 1, 2, 3], "y" => [2, 2, 4, 6]).unwrap();
         for method in ["spearman", "kendall"] {
@@ -662,5 +679,26 @@ mod tests {
         assert!(get_correlation_matrix(&frame, "bad", None, None)
             .unwrap_err()
             .starts_with("unsupported_correlation_method"));
+    }
+
+    #[test]
+    fn kendall_handles_pairwise_nulls_and_non_perfect_ties() {
+        let descending = df!(
+            "x" => [Some(1i64), Some(2), None, Some(4)],
+            "y" => [Some(4i64), Some(3), Some(2), Some(1)]
+        )
+        .unwrap();
+        assert_eq!(
+            get_correlation_matrix(&descending, "kendall", None, None).unwrap()
+                ["correlation_matrix"]["x"]["y"],
+            -1.0
+        );
+
+        let tied = df!("x" => [1, 1, 2, 2], "y" => [1, 2, 1, 2]).unwrap();
+        assert_eq!(
+            get_correlation_matrix(&tied, "kendall", None, None).unwrap()["correlation_matrix"]
+                ["x"]["y"],
+            0.0
+        );
     }
 }

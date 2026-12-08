@@ -35,6 +35,10 @@ async fn manages_multi_sheet_workbooks_and_round_trips_xlsx() {
     let manager = WorkbookManager::new(10, Arc::new(WriteCoordinator::new()));
     let left = manager.load(&source, 1_000_000).await.unwrap();
     let right = manager.load(&different, 1_000_000).await.unwrap();
+    let loaded = manager.get(&left.workbook_id).await.unwrap();
+    let ids = loaded.sheets[0].frame.column("id").unwrap();
+    assert!(ids.dtype().is_float());
+    assert_eq!(ids.get(0).unwrap().try_extract::<f64>().unwrap(), 1.0);
     let info = manager.info(&left.workbook_id).await.unwrap();
     assert_eq!(info["sheet_count"], 2);
     assert_eq!(info["sheets"][0]["name"], "Data");
@@ -73,6 +77,29 @@ async fn manages_multi_sheet_workbooks_and_round_trips_xlsx() {
     assert_eq!(reloaded.sheets.len(), 2);
     assert!(manager.close(&clone.workbook_id).await);
     assert!(!manager.close("missing").await);
+}
+
+#[tokio::test]
+async fn formula_dependencies_report_pairwise_references_and_dependents() {
+    let manager = WorkbookManager::new(2, Arc::new(WriteCoordinator::new()));
+    let workbook = manager.create(Vec::new()).await.unwrap();
+    manager
+        .set_formula(&workbook.workbook_id, "Sheet1", "B1", "=A1+1")
+        .await
+        .unwrap();
+    manager
+        .set_formula(&workbook.workbook_id, "Sheet1", "C1", "=B1+1")
+        .await
+        .unwrap();
+
+    let result = manager
+        .get_formula_dependencies(&workbook.workbook_id, "Sheet1", "B1")
+        .await
+        .unwrap();
+    assert_eq!(result["dependencies"][0]["cell"], "A1");
+    assert_eq!(result["dependencies"][0]["is_formula"], false);
+    assert_eq!(result["dependents"][0]["cell"], "C1");
+    assert_eq!(result["dependents"][0]["formula"], "=B1+1");
 }
 
 #[tokio::test]
