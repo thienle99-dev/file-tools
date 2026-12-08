@@ -712,17 +712,31 @@ impl WorkbookManager {
         };
         let query_lower = query.to_lowercase();
         let mut matches = Vec::new();
-        let grid = frame_grid(&sheet.frame);
+        let frame = &sheet.frame;
+        let row_count = if frame.width() == 0 {
+            0
+        } else {
+            frame.height() + 1
+        };
         let area = range.map(parse_range).transpose()?.unwrap_or(CellRange {
             start_row: 1,
             start_column: 1,
-            end_row: grid.len().max(1),
-            end_column: grid.iter().map(Vec::len).max().unwrap_or(1),
+            end_row: row_count.max(1),
+            end_column: frame.width().max(1),
         });
-        for r in area.start_row.saturating_sub(1)..area.end_row.min(grid.len()) {
-            for c in area.start_column.saturating_sub(1)..area.end_column {
-                let Some(value) = grid.get(r).and_then(|row| row.get(c)) else {
+        for r in area.start_row.saturating_sub(1)..area.end_row.min(row_count) {
+            for c in area.start_column.saturating_sub(1)..area.end_column.min(frame.width()) {
+                let Some(column) = frame.columns().get(c) else {
                     continue;
+                };
+                let value = if r == 0 {
+                    json!(column.name())
+                } else {
+                    column
+                        .get(r - 1)
+                        .ok()
+                        .map(any_to_json)
+                        .unwrap_or(Value::Null)
                 };
                 let text = value
                     .as_str()
