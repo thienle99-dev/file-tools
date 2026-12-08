@@ -560,8 +560,6 @@ pub fn find_anomalies(
                 }
                 _ => {}
             }
-            rows.sort_unstable();
-            rows.dedup();
             method_cells += rows.len();
             method_rows.extend(rows.iter().copied());
             all_rows.extend(rows.iter().copied());
