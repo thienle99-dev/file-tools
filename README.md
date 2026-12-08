@@ -11,7 +11,7 @@ CSV, Excel, text and structured JSON/XML tools written in **Rust + Polars**, exp
 - [Features](#features)
 - [Tác dụng thực tế](#tác-dụng-thực-tế)
 - [Build and run](#build-and-run)
-- [Connect to Codex and Claude](#connect-to-codex-and-claude)
+- [Install and connect MCP clients](#install-and-connect-mcp-clients)
 - [Runtime configuration](#runtime-configuration)
 - [CSV benchmark](#csv-benchmark)
 - [Reproducing the benchmark](#reproducing-the-benchmark)
@@ -294,58 +294,129 @@ Generate the complete catalog from the same route registry used at runtime with 
 | `--port` | port number | `8000` |
 | `--log-level` | log level | `info` |
 
-## Connect to Codex and Claude
+## Install and connect MCP clients
 
-Build the server first from the repository root:
+The server uses the MCP `stdio` transport for local clients. Install a binary or build it from source, then configure the client to launch that executable. Use an absolute path; paths below are examples and must be replaced with the path on your machine.
+
+### Option 1: Download a release
+
+[Release v0.1.0](https://github.com/thienle99-dev/file-tools/releases/tag/v0.1.0) currently provides a Linux x86_64 archive and SHA-256 file. macOS and Windows release binaries are not available yet; use the source build below on those systems.
+
+On Linux x86_64, download and install the release binary:
 
 ```sh
-cargo build --release
+mkdir -p "$HOME/.local/bin"
+cd /tmp
+curl -L "https://github.com/thienle99-dev/file-tools/releases/download/v0.1.0/file-tools-v0.1.0-x86_64-unknown-linux-gnu.tar.gz" -o file-tools-v0.1.0-x86_64-unknown-linux-gnu.tar.gz
+curl -L "https://github.com/thienle99-dev/file-tools/releases/download/v0.1.0/file-tools-v0.1.0-x86_64-unknown-linux-gnu.tar.gz.sha256" -o file-tools-v0.1.0-x86_64-unknown-linux-gnu.tar.gz.sha256
+sha256sum -c file-tools-v0.1.0-x86_64-unknown-linux-gnu.tar.gz.sha256
+tar -xzf file-tools-v0.1.0-x86_64-unknown-linux-gnu.tar.gz -C /tmp
+install -m 755 /tmp/file-tools "$HOME/.local/bin/file-tools"
 ```
 
-Use the absolute path to the built executable in each client configuration. Replace `/absolute/path/to/file-tools` below with this repository's path.
+The executable path is `$HOME/.local/bin/file-tools` on Linux. If your shell does not include `~/.local/bin` in `PATH`, use the full path in the client setup.
+
+### Option 2: Build from source
+
+Install Git and [rustup](https://rustup.rs/) for your OS, then run these commands. The repository pins Rust 1.99.1 in `rust-toolchain.toml`; rustup installs that toolchain automatically on the first Cargo command.
+
+```sh
+git clone https://github.com/thienle99-dev/file-tools.git
+cd file-tools
+cargo build --locked --release
+```
+
+The executable is `target/release/file-tools` on macOS/Linux and `target\release\file-tools.exe` on Windows. `rustup` reads the pinned toolchain from `rust-toolchain.toml` and installs it when needed.
 
 ### Codex
 
-Add the server to Codex:
+See the [Codex MCP guide](https://developers.openai.com/codex/mcp/) for other configuration options.
+
+Codex CLI, its IDE extension, and the ChatGPT desktop app share the same MCP configuration. Add the server from a terminal, replacing the path with the executable you installed or built:
 
 ```sh
-codex mcp add file-tools -- /Users/thienlvc/Documents/mcp/file-tools/target/release/file-tools --transport stdio
+codex mcp add file-tools -- "/absolute/path/to/file-tools" --transport stdio
+codex mcp list
 ```
 
-Alternatively, add this entry to `~/.codex/config.toml`:
+On Windows, use the quoted full `.exe` path, for example `"C:\Users\you\file-tools\target\release\file-tools.exe"`. Alternatively, add this to `~/.codex/config.toml` (on Windows, escape backslashes in TOML or use a single-quoted literal path):
 
 ```toml
 [mcp_servers.file-tools]
-command = "/absolute/path/to/file-tools/target/release/file-tools"
+command = "/absolute/path/to/file-tools"
 args = ["--transport", "stdio"]
 ```
 
-Restart Codex or start a new session after changing the configuration.
+Restart Codex or start a new session, then check the MCP list in Codex.
 
 ### Claude Code
 
-From the repository root, register the server for this project:
+See the [Claude Code MCP guide](https://code.claude.com/docs/en/mcp) for scopes and troubleshooting.
+
+Add the server for your user so it is available in all projects:
 
 ```sh
-claude mcp add --transport stdio file-tools -- /absolute/path/to/file-tools/target/release/file-tools --transport stdio
+claude mcp add --scope user --transport stdio file-tools -- "/absolute/path/to/file-tools" --transport stdio
+claude mcp list
 ```
 
-To register it in the project's `.mcp.json` manually, use:
+For a project-only server, run the command from the project directory and replace `--scope user` with `--scope project`. Claude Code may ask you to approve a project-scoped server the first time. You can also add a project server in the repository's `.mcp.json`:
 
 ```json
 {
   "mcpServers": {
     "file-tools": {
-      "command": "/absolute/path/to/file-tools/target/release/file-tools",
+      "command": "/absolute/path/to/file-tools",
       "args": ["--transport", "stdio"]
     }
   }
 }
 ```
 
-Claude Code may ask you to approve the project MCP server the first time it starts. To use the server in Claude Desktop instead, add the same `mcpServers` entry to Claude Desktop's `claude_desktop_config.json` and restart Claude Desktop.
+On Windows, set `command` to the full `.exe` path and escape backslashes as `\\` in JSON.
 
-The server communicates over stdio; keep stdout reserved for MCP messages. Diagnostics are written to stderr. The default runtime limits can be changed with `CSV_MAX_FILE_SIZE`, `CSV_SESSION_TIMEOUT`, and `CSV_MAX_SESSIONS` in the client environment.
+### Cursor
+
+See Cursor's [MCP setup guide](https://cursor.com/guides/coding-agent-mcp) for client settings and project/global configuration.
+
+For all projects, create or edit `~/.cursor/mcp.json` (on Windows, `%USERPROFILE%\.cursor\mcp.json`). For one project, use `.cursor/mcp.json` in that project's root. Add:
+
+```json
+{
+  "mcpServers": {
+    "file-tools": {
+      "command": "/absolute/path/to/file-tools",
+      "args": ["--transport", "stdio"]
+    }
+  }
+}
+```
+
+On Windows, use a full path such as `"C:\Users\you\file-tools\target\release\file-tools.exe"`. Open Cursor Settings → MCP and confirm `file-tools` is connected; restart Cursor if it does not appear.
+
+### OpenCode
+
+See the [OpenCode MCP guide](https://opencode.ai/docs/mcp-servers/) for global configuration and server management.
+
+Add a local server in the project's `opencode.json` or `opencode.jsonc` (or in your global OpenCode configuration to share it across projects):
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "file-tools": {
+        "type": "local",
+        "command": ["/absolute/path/to/file-tools", "--transport", "stdio"]
+      }
+    }
+  }
+}
+```
+
+For Windows, put the full `.exe` path as the first item in `command`, using JSON-escaped backslashes. Start OpenCode and run `opencode mcp list` to confirm the server is available.
+
+The server keeps stdout reserved for MCP messages and writes diagnostics to stderr. Set `CSV_MAX_FILE_SIZE`, `CSV_SESSION_TIMEOUT`, or `CSV_MAX_SESSIONS` in the server process environment to change the default runtime limits.
 
 ## Runtime configuration
 
