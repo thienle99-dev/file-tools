@@ -597,24 +597,47 @@ fn number(value: EvalValue) -> Result<f64, String> {
     }
 }
 fn function(name: &str, args: Vec<EvalValue>) -> Result<EvalValue, String> {
-    let values = args
-        .into_iter()
-        .flat_map(|arg| match arg {
-            EvalValue::Number(n) => vec![Some(n)],
-            EvalValue::Range(values) => values,
-        })
-        .flatten()
-        .collect::<Vec<_>>();
+    if !matches!(
+        name,
+        "SUM" | "COUNT" | "AVERAGE" | "MIN" | "MAX" | "ABS" | "ROUND"
+    ) {
+        return Err(format!("formula_unsupported_function: {name}"));
+    }
+    let (mut count, mut sum, mut min, mut max) = (0usize, 0.0, f64::INFINITY, f64::NEG_INFINITY);
+    let (mut first, mut second) = (None, None);
+    let mut consume = |value: f64| {
+        count += 1;
+        sum += value;
+        min = min.min(value);
+        max = max.max(value);
+        match count {
+            1 => first = Some(value),
+            2 => second = Some(value),
+            _ => {}
+        }
+    };
+    for argument in args {
+        match argument {
+            EvalValue::Number(value) => consume(value),
+            EvalValue::Range(values) => {
+                for value in values.into_iter().flatten() {
+                    consume(value);
+                }
+            }
+        }
+    }
     let result = match name {
-        "SUM" => values.iter().sum(),
-        "COUNT" => values.len() as f64,
-        "AVERAGE" if !values.is_empty() => values.iter().sum::<f64>() / values.len() as f64,
-        "MIN" if !values.is_empty() => values.iter().copied().fold(f64::INFINITY, f64::min),
-        "MAX" if !values.is_empty() => values.iter().copied().fold(f64::NEG_INFINITY, f64::max),
-        "ABS" if values.len() == 1 => values[0].abs(),
-        "ROUND" if values.len() == 2 => {
-            let scale = 10_f64.powf(values[1].trunc().clamp(-12.0, 12.0));
-            (values[0] * scale).round() / scale
+        "SUM" => sum,
+        "COUNT" => count as f64,
+        "AVERAGE" if count > 0 => sum / count as f64,
+        "MIN" if count > 0 => min,
+        "MAX" if count > 0 => max,
+        "ABS" if count == 1 => first.expect("one value was consumed").abs(),
+        "ROUND" if count == 2 => {
+            let value = first.expect("first value was consumed");
+            let digits = second.expect("second value was consumed");
+            let scale = 10_f64.powf(digits.trunc().clamp(-12.0, 12.0));
+            (value * scale).round() / scale
         }
         "AVERAGE" | "MIN" | "MAX" => {
             return Err(format!("formula_error: {name} requires numeric arguments"));
