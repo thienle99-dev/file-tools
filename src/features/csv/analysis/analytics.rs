@@ -265,21 +265,28 @@ pub fn detect_outliers(
         } else {
             (None, None)
         };
-        let found = values
-            .iter()
-            .filter(|(_, value)| {
-                if method == "zscore" {
-                    stddev > 0.0 && ((*value - mean) / stddev).abs() > threshold
-                } else if let (Some(lower), Some(upper)) = (lower, upper) {
-                    *value < lower || *value > upper
-                } else {
-                    false
+        let mut found_count = 0;
+        let mut samples = Vec::with_capacity(MAX_SAMPLE_ROWS.min(values.len()));
+        for &(row, value) in &values {
+            let is_outlier = if method == "zscore" {
+                stddev > 0.0 && ((value - mean) / stddev).abs() > threshold
+            } else if let (Some(lower), Some(upper)) = (lower, upper) {
+                value < lower || value > upper
+            } else {
+                false
+            };
+            if is_outlier {
+                found_count += 1;
+                if samples.len() < MAX_SAMPLE_ROWS {
+                    samples.push(json!({"row": row, "value": value}));
                 }
-            })
-            .map(|(row, value)| json!({"row": row, "value": value}))
-            .collect::<Vec<_>>();
-        total += found.len();
-        outliers.insert(column.name().to_string(), json!({"count": found.len(), "rows": found.iter().take(MAX_SAMPLE_ROWS).cloned().collect::<Vec<_>>()}));
+            }
+        }
+        total += found_count;
+        outliers.insert(
+            column.name().to_string(),
+            json!({"count": found_count, "rows": samples}),
+        );
     }
     Ok(
         json!({"method": method, "threshold": threshold, "outliers": outliers, "total_outliers": total, "columns_analyzed": analyzed}),
