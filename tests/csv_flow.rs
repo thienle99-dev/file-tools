@@ -2232,3 +2232,108 @@ fn structured_json_and_xml_tools_work_over_mcp() {
         .unwrap()
         .contains(">Updated<"));
 }
+
+#[test]
+fn filesystem_tools_work_over_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    // The server's working directory is the temp dir, so the default allowlist
+    // (the working directory) covers it.
+    let mut s = Server::start_in(Some(dir.path()));
+    let root = dir.path().to_string_lossy().to_string();
+
+    // write_file creates a new file and reports the byte count.
+    let note = dir.path().join("note.txt");
+    let note_arg = note.to_string_lossy().to_string();
+    let written = s.call(
+        "write_file",
+        json!({"path": note_arg, "content": "Xin chào\n"}),
+    );
+    assert_eq!(written["success"], true, "write={written}");
+    assert_eq!(written["bytes"], 10);
+
+    // A second write without overwrite is refused.
+    let refused = s.call("write_file", json!({"path": note_arg, "content": "again"}));
+    assert_eq!(refused["code"], "already_exists", "refused={refused}");
+    let overwritten = s.call(
+        "write_file",
+        json!({"path": note_arg, "content": "again", "overwrite": true}),
+    );
+    assert_eq!(overwritten["success"], true, "overwrite={overwritten}");
+
+    // read_file returns the content.
+    let read = s.call("read_file", json!({"path": note_arg}));
+    assert_eq!(read["success"], true, "read={read}");
+    assert_eq!(read["content"], "again");
+
+    // get_file_info reports metadata without content.
+    let info = s.call("get_file_info", json!({"path": note_arg}));
+    assert_eq!(info["success"], true, "info={info}");
+    assert_eq!(info["info"]["kind"], "file");
+    assert_eq!(info["info"]["size_bytes"], 5);
+
+    // create_directory creates a nested tree.
+    let nested = dir.path().join("a").join("b");
+    let created = s.call(
+        "create_directory",
+        json!({"path": nested.to_string_lossy()}),
+    );
+    assert_eq!(created["success"], true, "create={created}");
+    assert_eq!(created["created"], true);
+
+    // copy_file then move_file (rename) inside the same directory.
+    let copy = dir.path().join("copy.txt");
+    let copied = s.call(
+        "copy_file",
+        json!({"source_path": note_arg, "destination_path": copy.to_string_lossy()}),
+    );
+    assert_eq!(copied["success"], true, "copy={copied}");
+    assert_eq!(copied["bytes"], 5);
+    let renamed = dir.path().join("renamed.txt");
+    let moved = s.call(
+        "move_file",
+        json!({"source_path": copy.to_string_lossy(), "destination_path": renamed.to_string_lossy()}),
+    );
+    assert_eq!(moved["success"], true, "move={moved}");
+    assert!(!copy.exists());
+    assert!(renamed.exists());
+
+    // list_files and search_files see the entries.
+    let listed = s.call("list_files", json!({"path": root}));
+    assert_eq!(listed["success"], true, "list={listed}");
+    let names: Vec<String> = listed["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["name"].as_str().unwrap().to_string())
+        .collect();
+    assert!(names.contains(&"note.txt".to_string()), "names={names:?}");
+    assert!(
+        names.contains(&"renamed.txt".to_string()),
+        "names={names:?}"
+    );
+    let found = s.call("search_files", json!({"path": root, "query": "renamed"}));
+    assert_eq!(found["success"], true, "search={found}");
+    assert_eq!(found["entries"].as_array().unwrap().len(), 1);
+
+    // delete_file requires confirm and refuses directories.
+    let unconfirmed = s.call("delete_file", json!({"path": renamed.to_string_lossy()}));
+    assert_eq!(unconfirmed["code"], "confirmation_required");
+    let directory_delete = s.call(
+        "delete_file",
+        json!({"path": nested.to_string_lossy(), "confirm": true}),
+    );
+    assert_eq!(directory_delete["code"], "not_a_file");
+    let deleted = s.call(
+        "delete_file",
+        json!({"path": renamed.to_string_lossy(), "confirm": true}),
+    );
+    assert_eq!(deleted["success"], true, "delete={deleted}");
+    assert!(!renamed.exists());
+
+    // Paths outside the allowlist are rejected.
+    let outside = tempfile::tempdir().unwrap();
+    let outside_file = outside.path().join("secret.txt");
+    std::fs::write(&outside_file, "no").unwrap();
+    let denied = s.call("read_file", json!({"path": outside_file.to_string_lossy()}));
+    assert_eq!(denied["code"], "path_not_allowed", "denied={denied}");
+}

@@ -1,5 +1,7 @@
 # Kế hoạch bổ sung MCP tools quản lý file
 
+Trạng thái: đã triển khai (2026-12-09). Module `src/features/filesystem/` cung cấp 9 tool với allowlist `FILE_ALLOWED_ROOTS`; 7 tool file cũ trong feature `text` đã được chuyển sang đây.
+
 ## Mục tiêu
 
 Bổ sung bộ MCP tools thao tác filesystem dùng chung, bên cạnh các CSV tools. Người dùng có thể khám phá, đọc, tạo và tổ chức file văn bản trong các thư mục được cho phép. Thiết kế giữ module filesystem độc lập với CSV service và dùng chung server MCP hiện tại.

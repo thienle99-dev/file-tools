@@ -9,7 +9,8 @@ A Rust MCP server for working with CSV, Excel, text, archives, JSON/XML, and Pow
 ## Features
 
 - CSV and Excel inspection, editing, validation, history, and export.
-- Text, Markdown, filesystem, and ZIP archive tools.
+- Text, Markdown, and ZIP archive tools.
+- Filesystem tools (list, search, read, write, create, copy, move, delete) guarded by an allowlist of root directories.
 - JSON Pointer/JSONPath queries, JSON Patch, XML inspection, and edits.
 - Power BI semantic model inspection, DAX analysis, and Report Layout tools.
 - Preview-first file writes, atomic replacement, and external-change detection.
@@ -23,7 +24,7 @@ flowchart LR
     M[Server startup and MCP tool registry]
     D[Tool discovery<br/>search · schema · execute]
     A[Feature tool adapters]
-    F[CSV · Excel · Power BI Model/DAX<br/>PBIX · Report Layout · JSON/XML · Text/Archive]
+    F[CSV · Excel · Power BI Model/DAX<br/>PBIX · Report Layout · JSON/XML · Text/Archive · Filesystem]
     S[Services and managers<br/>sessions · workbooks · PBIX]
     X[Engines<br/>Polars · spreadsheet · file parsers]
     W[Shared file I/O<br/>write coordinator · atomic writes]
@@ -175,6 +176,36 @@ Values are read at startup. Invalid values make the server exit before accepting
 | `CSV_MAX_FILE_SIZE` | `1024` MiB | Maximum CSV input size |
 | `CSV_SESSION_TIMEOUT` | `60` minutes | Idle session timeout |
 | `CSV_MAX_SESSIONS` | `100` | Maximum concurrent sessions |
+| `FILE_ALLOWED_ROOTS` | working directory | Root directories the filesystem tools may touch |
+
+`FILE_ALLOWED_ROOTS` is a list separated by `:` on Unix and `;` on Windows. Relative entries are resolved from the working directory at startup, and every entry must be an existing directory. When the variable is absent or empty, only the working directory at startup is allowed. Filesystem tools reject any path whose canonical form (after following symlinks) is outside every allowed root.
+
+## Filesystem tools
+
+The `filesystem` group works on UTF-8 text files and directories inside the allowlist. All paths are absolute or resolved from the working directory; every path is checked against `FILE_ALLOWED_ROOTS` before touching the disk.
+
+| Tool | Parameters | Behaviour |
+| --- | --- | --- |
+| `list_files` | `path`, `recursive`, `include_hidden`, `limit` | List entries (direct by default). `limit` defaults to 500, capped at 5000; `truncated` marks a cut result. |
+| `search_files` | `path`, `query`, `recursive`, `include_hidden`, `limit` | Match entry names by case-insensitive substring; never reads file content. |
+| `get_file_info` | `path` | Return canonical path, kind, size, modified time and flags. No content. |
+| `read_file` | `path`, `max_bytes` | Read UTF-8 text. `max_bytes` defaults to 10 MiB, capped at 50 MiB; rejects invalid UTF-8 and oversized files. |
+| `write_file` | `path`, `content`, `create_parents`, `overwrite` | Write UTF-8 text atomically. Refuses to replace an existing file unless `overwrite: true`. |
+| `create_directory` | `path`, `create_parents` | Create a directory; parents are created by default. |
+| `copy_file` | `source_path`, `destination_path`, `overwrite` | Copy one regular file atomically. Refuses an existing destination unless `overwrite: true`. |
+| `move_file` | `source_path`, `destination_path`, `overwrite` | Move or rename one regular file. Refuses an existing destination unless `overwrite: true`. |
+| `delete_file` | `path`, `confirm` | Delete one regular file. Requires `confirm: true`; directories and symlinks are refused. |
+
+`rename_file` is not a separate tool: call `move_file` with a destination in the same directory. Recursive listing never follows symlinks, and no tool deletes directories or content recursively. Errors use stable codes: `invalid_path`, `invalid_query`, `path_not_allowed`, `not_found`, `already_exists`, `not_a_file`, `not_a_directory`, `invalid_utf8`, `file_too_large`, `confirmation_required`, `io_error`.
+
+To allow more directories, set `FILE_ALLOWED_ROOTS` in the MCP server process environment, for example an `env` block in the Codex/Claude configuration:
+
+```toml
+[mcp_servers.file-tools]
+command = "/absolute/path/to/file-tools"
+args = ["--transport", "stdio"]
+env = { FILE_ALLOWED_ROOTS = "/home/me/projects:/home/me/notes" }
+```
 
 The `powerbi_dax_query_runner` also reads `POWERBI_ACCESS_TOKEN` when called. Set it in the MCP server process environment to a Power BI access token with dataset read/build access and the Execute Queries tenant setting enabled. The token is not accepted as a tool argument or persisted by the server. This runner targets Power BI Service; Azure Analysis Services and direct XMLA connections are not supported. See the [Power BI Execute Queries API](https://learn.microsoft.com/en-us/rest/api/power-bi/datasets/execute-queries) for API permissions and limits.
 

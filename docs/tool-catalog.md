@@ -33,19 +33,19 @@ Run `file-tools --command catalog` to regenerate this file.
 | `compare_archives` | `archive` | Compare two bounded archives by entry name, size and CRC. |
 | `compare_workbooks` | `excel` | Compare worksheet names, dimensions, and cell values between workbook sessions. |
 | `configure_auto_save` | `csv` | Configure auto-save settings for a session. |
-| `copy_file` | `filesystem` | Copy a regular file atomically; overwrite is disabled by default. |
+| `copy_file` | `filesystem` | Copy one regular file atomically. Refuses to replace an existing destination unless overwrite is true. |
 | `copy_range` | `excel` | Copy a worksheet range to another A1-style cell. |
 | `copy_sheet` | `excel` | Copy a worksheet, including its cell data, visibility, and protection settings. |
 | `copy_visual_format` | `report_layout` | Copy formatting between visuals of the same visual type. Previews unless dry_run=false. |
 | `copy_visual_to_page` | `report_layout` | Copy a visual to a target page, preserving its fields, filters and formatting while giving it a unique name. Previews unless dry_run=false. |
-| `create_directory` | `filesystem` | Create a directory; parent directories are created by default. |
+| `create_directory` | `filesystem` | Create a directory inside an allowed root; parent directories are created by default. |
 | `create_excel` | `excel` | Create an in-memory workbook session with one or more empty sheets. |
 | `create_layout_template` | `csv` | Create a portable JSON layout template from a page's canvas size and visual geometry. Save the returned template and pass it to apply_layout_template. |
 | `create_sheet` | `excel` | Create an empty worksheet in a workbook. |
 | `create_visual` | `report_layout` | Create a visual from a complete compatible legacy visual-container template on a report page. Previews unless dry_run=false. |
 | `delete_excel_columns` | `excel` | Delete columns at a one-based worksheet column index; shifts following cells and metadata left. |
 | `delete_excel_rows` | `excel` | Delete rows at a one-based worksheet row index; shifts following cells and metadata up. |
-| `delete_file` | `filesystem` | Preview or delete one regular file; dry_run defaults to true. |
+| `delete_file` | `filesystem` | Delete one regular file inside an allowed root. Requires confirm: true; directories and symlinks are refused. |
 | `delete_report_page` | `report_layout` | Delete a report page, renumber the remaining pages and remove pods bound to it. The last page cannot be deleted. Previews unless dry_run=false. |
 | `delete_sheet` | `excel` | Delete a worksheet; at least one worksheet must remain and one must be visible. |
 | `delete_visual` | `report_layout` | Delete one visual from a report page. Previews unless dry_run=false. |
@@ -88,7 +88,7 @@ Run `file-tools --command catalog` to regenerate this file.
 | `get_column_statistics` | `csv` | Compute descriptive statistics for one column. |
 | `get_correlation_matrix` | `csv` | Compute Pearson, Spearman, or Kendall tau-b correlations for numeric columns. |
 | `get_directory_tree` | `filesystem` | List a directory tree with depth and entry caps; symbolic links are not followed. |
-| `get_file_info` | `filesystem` | Get regular file metadata; optionally include a BLAKE3 hash for bounded files. |
+| `get_file_info` | `filesystem` | Get metadata for a file or directory without returning its content. |
 | `get_formula_dependencies` | `excel` | Show direct cell references and formulas that depend on the selected cell. |
 | `get_formulas` | `excel` | List formulas, optionally filtered by worksheet and A1 range. |
 | `get_history` | `csv` | Get operation history for a session. |
@@ -124,7 +124,7 @@ Run `file-tools --command catalog` to regenerate this file.
 | `insert_excel_rows` | `excel` | Insert one or more rows at a one-based worksheet row index; shifts cells and metadata down. |
 | `inspect_archive` | `archive` | Inspect a bounded ZIP or Office package archive and infer its format. |
 | `list_archive_entries` | `archive` | List validated entries in a bounded ZIP or Office package archive. |
-| `list_files` | `filesystem` | List files in a directory, optionally recursively and filtered by a basename glob (* and ?). Results are capped. |
+| `list_files` | `filesystem` | List files and directories inside an allowed root, optionally recursively. Results are capped and report truncated. |
 | `list_report_bookmarks` | `report_layout` | List report bookmarks as a flat tree with parent/depth, target page, hidden visuals and visual override counts. |
 | `list_report_pages` | `report_layout` | List report pages in a loaded PBIX session, including internal name, display name, ordinal, active flag and visual/filter counts. |
 | `list_report_visuals` | `report_layout` | List visuals across a loaded PBIX report, or only one page when page is provided. Includes type, title, position and field roles. |
@@ -137,7 +137,7 @@ Run `file-tools --command catalog` to regenerate this file.
 | `load_pbix` | `pbix` | Load a PBIX ZIP package into a session. Package and uncompressed contents are bounded by the configured file size limit. |
 | `lock_visuals` | `report_layout` | Lock or unlock selected visuals only when an existing boolean lock field is present in the layout schema. Previews unless dry_run=false. |
 | `merge_cells` | `excel` | Merge a worksheet range. |
-| `move_file` | `filesystem` | Move a regular file without overwriting an existing destination. |
+| `move_file` | `filesystem` | Move or rename one regular file. Refuses to replace an existing destination unless overwrite is true. |
 | `move_range` | `excel` | Move a worksheet range to another A1-style cell. |
 | `move_sheet` | `excel` | Move a worksheet to a one-based position in the workbook. |
 | `optimize_report_layout` | `report_layout` | Reflow every visual on one page into a uniform grid fitted to its canvas. Preview unless dry_run=false. |
@@ -168,13 +168,13 @@ Run `file-tools --command catalog` to regenerate this file.
 | `query_json` | `json_xml` | Query a JSON file with a JSON Pointer or a JSONPath subset ($, .key, ['key'], [n], [*], ..key, ..*). |
 | `read_archive_entry` | `archive` | Read one archive entry; UTF-8 is returned as text and binary data as hex, capped at 4 MiB. |
 | `read_cell` | `excel` | Read a cell value and its formula and format metadata. |
+| `read_file` | `filesystem` | Read a UTF-8 text file inside an allowed root. Rejects files over the byte limit or invalid UTF-8. |
 | `read_file_bytes` | `filesystem` | Read a bounded byte range from any regular file and return hexadecimal data. |
 | `read_file_lines` | `filesystem` | Read a bounded range of UTF-8 text lines from a file. |
 | `read_json` | `json_xml` | Read a JSON file, optionally a subtree selected by an RFC 6901 JSON Pointer. |
 | `read_markdown_section` | `markdown` | Read the body under a Markdown heading, up to the next heading of the same or higher level. |
 | `read_pbix_component` | `pbix` | Read a PBIX component as UTF-8 text or base64, limited to 4 MiB. |
 | `read_range` | `excel` | Read a bounded A1-style worksheet range. |
-| `read_text_file` | `filesystem` | Read a UTF-8 text file, including Markdown files. |
 | `read_xml` | `json_xml` | Read an XML file as a nested tree, optionally narrowed by an element selector such as /root/item[2] or //item. |
 | `recommend_visual_types` | `report_layout` | Recommend Power BI visual types deterministically from column names, data_type values, and an optional analytical intent. |
 | `redo` | `csv` | Redo a previously undone operation. |
@@ -199,7 +199,7 @@ Run `file-tools --command catalog` to regenerate this file.
 | `save_csv` | `csv` | Save session data to a CSV file. |
 | `save_excel` | `excel` | Save every sheet in a workbook session to an XLSX file. |
 | `save_pbix` | `pbix` | Save the session as a new PBIX file. The source path cannot be overwritten and existing output files are refused. |
-| `search_files` | `filesystem` | Search files by regex in a file or directory, recursively by default; skips non-UTF-8 and over-limit files. |
+| `search_files` | `filesystem` | Find files and directories whose name contains a query string (case-insensitive), optionally recursively. |
 | `search_markdown` | `markdown` | Search Markdown literal text in a file or recursively in a directory; defaults to case-insensitive and returns at most 200 matches. |
 | `select_columns` | `csv` | Select specific columns from the dataframe. |
 | `set_column_visibility` | `csv` | Hide or show a one-based worksheet column. |
@@ -253,5 +253,5 @@ Run `file-tools --command catalog` to regenerate this file.
 | `validate_report_layout` | `report_layout` | Check one page for invalid geometry, canvas overflow and visible visual overlaps. |
 | `validate_schema` | `csv` | Validate a session against per-column schema rules. |
 | `write_cell` | `excel` | Write a value or formula to a worksheet cell. |
+| `write_file` | `filesystem` | Write a UTF-8 text file atomically. Refuses to replace an existing file unless overwrite is true. |
 | `write_range` | `excel` | Write a rectangular matrix beginning at the supplied A1-style range start. |
-| `write_text_file` | `filesystem` | Create or overwrite a UTF-8 text file, including Markdown files. |

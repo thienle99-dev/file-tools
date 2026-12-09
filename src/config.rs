@@ -5,6 +5,7 @@
 //! manager, `get_server_info` and `health_check`.
 
 use std::env;
+use std::path::PathBuf;
 
 /// Effective server configuration.
 #[derive(Debug, Clone)]
@@ -15,6 +16,9 @@ pub struct Config {
     pub session_timeout_minutes: u64,
     /// Number of concurrent sessions (`CSV_MAX_SESSIONS`).
     pub max_sessions: usize,
+    /// Canonical root directories the filesystem tools may touch
+    /// (`FILE_ALLOWED_ROOTS`; defaults to the working directory at startup).
+    pub allowed_roots: Vec<PathBuf>,
 }
 
 /// Configuration error. The process must exit non-zero before opening the transport.
@@ -24,6 +28,8 @@ pub enum ConfigError {
     InvalidValue { name: &'static str, value: String },
     #[error("{name} gây tràn khi đổi đơn vị, nhận {value:?}")]
     Overflow { name: &'static str, value: String },
+    #[error("{name} chứa thư mục gốc không hợp lệ: {value}")]
+    InvalidRoot { name: &'static str, value: String },
 }
 
 const DEFAULT_MAX_FILE_SIZE_MIB: u64 = 1024;
@@ -44,6 +50,55 @@ fn read_positive_u64(
             Err(_) => Err(ConfigError::InvalidValue { name, value: raw }),
         },
     }
+}
+
+/// Parse `FILE_ALLOWED_ROOTS` into canonical root directories.
+///
+/// Entries are separated by `:` on Unix and `;` on Windows. Relative entries are
+/// resolved from the working directory at startup. When the variable is absent
+/// or empty, only the working directory is allowed.
+fn read_allowed_roots(
+    lookup: &impl Fn(&str) -> Option<String>,
+) -> Result<Vec<PathBuf>, ConfigError> {
+    const NAME: &str = "FILE_ALLOWED_ROOTS";
+    let working_directory = env::current_dir().map_err(|error| ConfigError::InvalidRoot {
+        name: NAME,
+        value: error.to_string(),
+    })?;
+    let separator = if cfg!(windows) { ';' } else { ':' };
+    let raw = lookup(NAME).unwrap_or_default();
+    let mut roots = Vec::new();
+    for entry in raw.split(separator) {
+        let entry = entry.trim();
+        if entry.is_empty() {
+            continue;
+        }
+        let path = PathBuf::from(entry);
+        let absolute = if path.is_absolute() {
+            path
+        } else {
+            working_directory.join(path)
+        };
+        let canonical =
+            std::fs::canonicalize(&absolute).map_err(|error| ConfigError::InvalidRoot {
+                name: NAME,
+                value: format!("{}: {error}", absolute.display()),
+            })?;
+        if !canonical.is_dir() {
+            return Err(ConfigError::InvalidRoot {
+                name: NAME,
+                value: format!("không phải thư mục: {}", canonical.display()),
+            });
+        }
+        if !roots.contains(&canonical) {
+            roots.push(canonical);
+        }
+    }
+    if roots.is_empty() {
+        let canonical = std::fs::canonicalize(&working_directory).unwrap_or(working_directory);
+        roots.push(canonical);
+    }
+    Ok(roots)
 }
 
 impl Config {
@@ -79,10 +134,13 @@ impl Config {
                 value: max_sessions_raw.to_string(),
             })?;
 
+        let allowed_roots = read_allowed_roots(&lookup)?;
+
         Ok(Self {
             max_file_size_bytes,
             session_timeout_minutes,
             max_sessions,
+            allowed_roots,
         })
     }
 
@@ -157,5 +215,58 @@ mod tests {
     fn empty_string_uses_default() {
         let cfg = Config::from_lookup(lookup(&[("CSV_MAX_SESSIONS", "")])).unwrap();
         assert_eq!(cfg.max_sessions, 100);
+    }
+
+    #[test]
+    fn allowed_roots_default_to_the_working_directory() {
+        let cfg = Config::from_lookup(lookup(&[])).unwrap();
+        let working_directory = std::fs::canonicalize(std::env::current_dir().unwrap()).unwrap();
+        assert_eq!(cfg.allowed_roots, vec![working_directory]);
+    }
+
+    #[test]
+    fn allowed_roots_accept_absolute_and_relative_entries() {
+        let first = tempfile::tempdir().unwrap();
+        let second = tempfile::tempdir().unwrap();
+        let relative = std::env::current_dir().unwrap().join("target");
+        let raw = format!(
+            "{}:{}:{}",
+            first.path().display(),
+            second.path().display(),
+            relative.display()
+        );
+        let cfg = Config::from_lookup(lookup(&[("FILE_ALLOWED_ROOTS", &raw)])).unwrap();
+        assert_eq!(cfg.allowed_roots.len(), 3);
+        assert_eq!(
+            cfg.allowed_roots[0],
+            std::fs::canonicalize(first.path()).unwrap()
+        );
+        assert_eq!(
+            cfg.allowed_roots[1],
+            std::fs::canonicalize(second.path()).unwrap()
+        );
+        assert_eq!(
+            cfg.allowed_roots[2],
+            std::fs::canonicalize(relative).unwrap()
+        );
+    }
+
+    #[test]
+    fn allowed_roots_reject_missing_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing");
+        let err = Config::from_lookup(lookup(&[("FILE_ALLOWED_ROOTS", missing.to_str().unwrap())]))
+            .unwrap_err();
+        assert!(matches!(err, ConfigError::InvalidRoot { .. }));
+    }
+
+    #[test]
+    fn allowed_roots_reject_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("note.txt");
+        std::fs::write(&file, "x").unwrap();
+        let err = Config::from_lookup(lookup(&[("FILE_ALLOWED_ROOTS", file.to_str().unwrap())]))
+            .unwrap_err();
+        assert!(matches!(err, ConfigError::InvalidRoot { .. }));
     }
 }

@@ -57,6 +57,8 @@ pub struct CsvServer {
     pub(crate) coordinator: Arc<WriteCoordinator>,
     pub(crate) workbooks: Arc<WorkbookManager>,
     pub(crate) pbix: Arc<PbixManager>,
+    /// Allowlist for the filesystem tools.
+    pub(crate) fs_guard: Arc<crate::features::filesystem::paths::PathGuard>,
     mode: ToolMode,
     registry: Arc<ToolRegistry>,
 }
@@ -416,6 +418,10 @@ impl CsvServer {
             coordinator.clone(),
         ));
         let pbix = Arc::new(PbixManager::new(config.max_sessions));
+        let fs_guard = Arc::new(
+            crate::features::filesystem::paths::PathGuard::new(config.allowed_roots.clone())
+                .expect("config đã kiểm tra thư mục gốc"),
+        );
         let registry = Arc::new(ToolRegistry::new(Self::tool_router()));
         Self {
             info: ServerInfo::from_config(config),
@@ -424,6 +430,7 @@ impl CsvServer {
             coordinator,
             workbooks,
             pbix,
+            fs_guard,
             mode,
             registry,
         }
@@ -529,6 +536,7 @@ impl CsvServer {
     pub fn tool_router() -> rmcp::handler::server::router::tool::ToolRouter<Self> {
         Self::csv_tool_router()
             + crate::features::excel::tools::router()
+            + crate::features::filesystem::tools::router()
             + crate::features::text::tools::router()
             + crate::features::structured::tools::router()
             + crate::features::pbix::tools::router()
@@ -903,8 +911,6 @@ mod tests {
             "validate_schema",
             "check_data_quality",
             "find_anomalies",
-            "read_text_file",
-            "write_text_file",
             "append_text_file",
             "get_markdown_outline",
             "read_markdown_section",
@@ -917,15 +923,17 @@ mod tests {
             "get_markdown_references",
             "search_markdown",
             "list_files",
-            "read_file_lines",
-            "apply_file_patch",
             "search_files",
-            "diff_files",
             "get_file_info",
+            "read_file",
+            "write_file",
             "create_directory",
             "copy_file",
             "move_file",
             "delete_file",
+            "read_file_lines",
+            "apply_file_patch",
+            "diff_files",
             "read_file_bytes",
             "find_files_by_content",
             "batch_read_files",
