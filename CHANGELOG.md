@@ -4,6 +4,13 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 
 ## Unreleased
 
+### 2026-12-09 — Tách `report.rs` thành module theo nhóm nghiệp vụ
+
+#### Changed
+
+- `src/features/report.rs` (~6.100 dòng) tách thành `src/features/report/` gồm `dto`, `layout`, `pages`, `visuals`, `fields`, `references`, `generate`, `filters`, `theme` và `tests`. `report/mod.rs` giữ vai trò facade: khai báo module, `registrations()`, các hằng số và re-export toàn bộ item nên import `crate::features::report::*` và API MCP không đổi.
+- Thuần di chuyển code: số hàm (178), hàm `pub` (82) và struct (79) giữ nguyên; chỉ đổi visibility của helper dùng chéo module sang `pub(crate)`.
+
 ### 2026-12-09 — PDF tools
 
 #### Added
