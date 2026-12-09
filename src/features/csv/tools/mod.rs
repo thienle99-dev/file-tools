@@ -2,6 +2,12 @@
 //!
 //! Owns the schema, input validation, output formatting and MCP error mapping.
 //! Tool names and schemas follow the compatibility matrix.
+//!
+//! This module keeps the shared server state ([`CsvServer`]), the core tools and
+//! the router wiring. Discovery/registry lives in [`discovery`] and the
+//! CSV/TSV/JSONL/Parquet readers plus the bounded URL fetcher live in
+//! [`loaders`]; each tool group adapter (`csv_data`, `csv_transform`, ...) only
+//! takes parameters, calls the service and formats the response.
 
 pub mod dto;
 
@@ -10,13 +16,15 @@ mod csv_data;
 mod csv_history;
 mod csv_persistence;
 mod csv_transform;
+mod discovery;
+mod loaders;
 
 use std::sync::Arc;
 
 use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::{Json, Parameters};
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, Implementation, ListToolsResult,
+    CallToolRequestParams, CallToolResponse, Implementation, ListToolsResult,
     PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
 };
 use rmcp::service::RequestContext;
@@ -35,7 +43,10 @@ use crate::features::pbix::PbixManager;
 use crate::server::ServerInfo;
 use crate::shared::file_io::write_coordinator::WriteCoordinator;
 
+use discovery::{tool_group, ToolRegistry};
 use dto::*;
+
+pub use discovery::ToolMode;
 
 /// Shared MCP adapter surface used by feature-owned tool modules.
 pub(crate) mod prelude {
@@ -62,149 +73,6 @@ pub struct CsvServer {
     pub(crate) fs_guard: Arc<crate::features::filesystem::paths::PathGuard>,
     mode: ToolMode,
     registry: Arc<ToolRegistry>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ToolMode {
-    Discovery,
-    Full,
-}
-
-#[derive(Debug, Clone, serde::Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct SearchParams {
-    query: String,
-    #[serde(default)]
-    group: Option<String>,
-    #[serde(default)]
-    limit: Option<usize>,
-    #[serde(default)]
-    include_schema: bool,
-}
-#[derive(Debug, Clone, serde::Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct SchemaParams {
-    name: String,
-}
-#[derive(Debug, Clone, serde::Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct ExecuteParams {
-    name: String,
-    arguments: serde_json::Value,
-}
-
-struct ToolRegistry {
-    router: rmcp::handler::server::router::tool::ToolRouter<CsvServer>,
-    tools: Vec<(Tool, String, Vec<String>)>,
-}
-impl ToolRegistry {
-    fn new(router: rmcp::handler::server::router::tool::ToolRouter<CsvServer>) -> Self {
-        let tools = router
-            .list_all()
-            .into_iter()
-            .map(|t| {
-                let group = tool_group(&t.name).to_string();
-                let words = format!(
-                    "{} {}",
-                    t.name.replace('_', " "),
-                    t.description.as_deref().unwrap_or("")
-                )
-                .to_lowercase()
-                .split(|c: char| !c.is_alphanumeric())
-                .filter(|s| s.len() > 1)
-                .map(str::to_owned)
-                .collect();
-                (t, group, words)
-            })
-            .collect();
-        Self { router, tools }
-    }
-}
-fn tool_group(name: &str) -> &'static str {
-    if name == "health_check" || name == "get_server_info" {
-        "server"
-    } else if matches!(
-        name,
-        "add_report_filter"
-            | "remove_report_filter"
-            | "clear_filters"
-            | "set_page_filters"
-            | "set_visual_filters"
-            | "get_visual_interactions"
-            | "set_visual_interactions"
-            | "get_slicer_sync"
-            | "set_slicer_sync"
-            | "set_drillthrough_fields"
-            | "find_field_references"
-            | "replace_field_references"
-            | "replace_measure_references"
-            | "find_broken_references"
-            | "find_orphan_resources"
-            | "get_page_dependencies"
-            | "apply_design_system"
-            | "generate_mobile_layout"
-            | "generate_dashboard"
-    ) {
-        "report_layout"
-    } else if name.contains("excel")
-        || name.contains("sheet")
-        || name.contains("cell")
-        || name.contains("range")
-        || name.contains("formula")
-        || name.contains("workbook")
-    {
-        "excel"
-    } else if name.contains("pbix") {
-        "pbix"
-    } else if name.starts_with("powerbi_model_")
-        || name.starts_with("powerbi_relationship_")
-        || name.starts_with("powerbi_measure_")
-        || name.starts_with("powerbi_dax_")
-    {
-        "powerbi_model"
-    } else if name.starts_with("powerbi_report_") || name.starts_with("powerbi_theme_") {
-        "powerbi_report"
-    } else if name.contains("visual") || name.contains("report") || name.contains("bookmark") {
-        "report_layout"
-    } else if name.ends_with("json")
-        || name.ends_with("xml")
-        || name.contains("_json")
-        || name.contains("_xml")
-    {
-        "json_xml"
-    } else if name.contains("markdown") {
-        "markdown"
-    } else if name.contains("pdf") {
-        "pdf"
-    } else if name.contains("archive") || name == "pack_archive" {
-        "archive"
-    } else if name == "load_data_file" {
-        "csv"
-    } else if name.contains("file") || name.contains("directory") || name.contains("files") {
-        "filesystem"
-    } else {
-        "csv"
-    }
-}
-
-fn meta_tools() -> Vec<Tool> {
-    vec![
-        Tool::new(
-            "search_tools",
-            "Search registered tools by name, keywords, aliases, and description.",
-            rmcp::handler::server::common::schema_for_input::<SearchParams>().unwrap(),
-        ),
-        Tool::new(
-            "get_tool_schema",
-            "Get the exact input schema and usage metadata for a registered tool.",
-            rmcp::handler::server::common::schema_for_input::<SchemaParams>().unwrap(),
-        ),
-        Tool::new(
-            "execute_tool",
-            "Execute one registered tool using its original handler.",
-            rmcp::handler::server::common::schema_for_input::<ExecuteParams>().unwrap(),
-        ),
-    ]
 }
 
 /// Result of `health_check`.
@@ -291,160 +159,6 @@ pub(crate) fn error_code_from_message(error: &str) -> &str {
         .map(|(code, _)| code)
         .unwrap_or("validation_error")
 }
-
-/// Reads CSV from a path into a DataFrame.
-fn read_csv_file(path: &str, delimiter: &str) -> Result<polars::prelude::DataFrame, ServiceError> {
-    use polars::prelude::*;
-
-    let mut parse = CsvParseOptions::default();
-    if let Some(b) = delimiter.as_bytes().first() {
-        parse = parse.with_separator(*b);
-    }
-    CsvReadOptions::default()
-        .with_parse_options(parse)
-        .try_into_reader_with_file_path(Some(path.into()))
-        .map_err(|e| ServiceError::Engine(e.to_string()))?
-        .finish()
-        .map_err(|e| ServiceError::Engine(e.to_string()))
-}
-
-/// Reads CSV from a string.
-fn read_csv_content(
-    content: &str,
-    delimiter: &str,
-    has_header: bool,
-) -> Result<polars::prelude::DataFrame, ServiceError> {
-    use polars::prelude::*;
-
-    let mut parse = CsvParseOptions::default();
-    if let Some(b) = delimiter.as_bytes().first() {
-        parse = parse.with_separator(*b);
-    }
-    CsvReadOptions::default()
-        .with_parse_options(parse)
-        .with_has_header(has_header)
-        .into_reader_with_file_handle(std::io::Cursor::new(content.as_bytes().to_vec()))
-        .finish()
-        .map_err(|e| ServiceError::Engine(e.to_string()))
-}
-
-/// Data formats accepted by `load_data_file`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DataFormat {
-    Csv,
-    Tsv,
-    Jsonl,
-    Parquet,
-}
-
-/// Resolve the format from an explicit request or the file extension.
-fn resolve_data_format(path: &str, requested: Option<&str>) -> Result<DataFormat, ServiceError> {
-    let name = match requested {
-        Some(value) => value.to_ascii_lowercase(),
-        None => std::path::Path::new(path)
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase(),
-    };
-    match name.as_str() {
-        "csv" => Ok(DataFormat::Csv),
-        "tsv" => Ok(DataFormat::Tsv),
-        "jsonl" | "ndjson" => Ok(DataFormat::Jsonl),
-        "parquet" => Ok(DataFormat::Parquet),
-        other => Err(ServiceError::UnsupportedFormat(other.to_string())),
-    }
-}
-
-/// Read a data file into a frame, dispatching on the resolved format.
-fn read_data_file(
-    path: &str,
-    format: DataFormat,
-    delimiter: Option<&str>,
-) -> Result<polars::prelude::DataFrame, ServiceError> {
-    match format {
-        DataFormat::Csv => read_csv_file(path, delimiter.unwrap_or(",")),
-        DataFormat::Tsv => read_csv_file(path, delimiter.unwrap_or("\t")),
-        DataFormat::Jsonl => read_jsonl_file(path),
-        DataFormat::Parquet => read_parquet_file(path),
-    }
-}
-
-/// Read JSON Lines, rejecting nested values that do not fit a table.
-fn read_jsonl_file(path: &str) -> Result<polars::prelude::DataFrame, ServiceError> {
-    use polars::prelude::*;
-
-    let file = std::fs::File::open(path).map_err(|e| ServiceError::InvalidJsonl(e.to_string()))?;
-    let frame = JsonReader::new(file)
-        .with_json_format(JsonFormat::JsonLines)
-        .finish()
-        .map_err(|e| ServiceError::InvalidJsonl(e.to_string()))?;
-    reject_nested_columns(&frame, ServiceError::UnsupportedJsonlValue)?;
-    Ok(frame)
-}
-
-/// Read Parquet, rejecting nested columns that do not fit a table.
-fn read_parquet_file(path: &str) -> Result<polars::prelude::DataFrame, ServiceError> {
-    use polars::prelude::*;
-
-    let file =
-        std::fs::File::open(path).map_err(|e| ServiceError::InvalidParquet(e.to_string()))?;
-    let frame = ParquetReader::new(file)
-        .finish()
-        .map_err(|e| ServiceError::InvalidParquet(e.to_string()))?;
-    reject_nested_columns(&frame, ServiceError::UnsupportedParquetDtype)?;
-    Ok(frame)
-}
-
-fn reject_nested_columns(
-    frame: &polars::prelude::DataFrame,
-    make: fn(String) -> ServiceError,
-) -> Result<(), ServiceError> {
-    use polars::prelude::DataType;
-
-    for column in frame.columns() {
-        if matches!(column.dtype(), DataType::List(_) | DataType::Struct(_)) {
-            return Err(make(column.name().to_string()));
-        }
-    }
-    Ok(())
-}
-
-/// Fetch a URL body as text, enforcing a byte ceiling while streaming.
-///
-/// The ceiling is checked against bytes actually received, so a response without
-/// `Content-Length` is still bounded (behavior contract §7.7 / plan §5).
-async fn fetch_url_text(url: &str, max_bytes: u64) -> Result<String, ServiceError> {
-    use futures_util::StreamExt;
-
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(60))
-        .build()
-        .map_err(|e| ServiceError::Engine(format!("http_client: {e}")))?;
-    let resp = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|e| ServiceError::Engine(format!("http_request: {e}")))?;
-    if !resp.status().is_success() {
-        return Err(ServiceError::Engine(format!(
-            "http_status: {}",
-            resp.status()
-        )));
-    }
-
-    let mut body = Vec::new();
-    let mut stream = resp.bytes_stream();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| ServiceError::Engine(format!("http_body: {e}")))?;
-        if body.len() as u64 + chunk.len() as u64 > max_bytes {
-            return Err(ServiceError::FileTooLarge(max_bytes));
-        }
-        body.extend_from_slice(&chunk);
-    }
-    String::from_utf8(body).map_err(|e| ServiceError::Engine(format!("utf8: {e}")))
-}
-
 #[tool_router(router = tool_router_core, vis = "pub(crate)")]
 impl CsvServer {
     pub fn tool_catalog_markdown() -> String {
@@ -656,31 +370,14 @@ impl ServerHandler for CsvServer {
         _context: RequestContext<RoleServer>,
     ) -> impl std::future::Future<Output = Result<ListToolsResult, rmcp::ErrorData>> + Send + '_
     {
-        let tools = if self.mode == ToolMode::Full {
-            self.registry
-                .tools
-                .iter()
-                .map(|(t, _, _)| t.clone())
-                .collect()
-        } else {
-            meta_tools()
-        };
         std::future::ready(Ok(ListToolsResult {
-            tools,
+            tools: self.list_tools_for_mode(),
             ..Default::default()
         }))
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
-        if self.mode == ToolMode::Full {
-            self.registry
-                .tools
-                .iter()
-                .find(|(t, _, _)| t.name == name)
-                .map(|(t, _, _)| t.clone())
-        } else {
-            meta_tools().into_iter().find(|t| t.name == name)
-        }
+        self.find_tool(name)
     }
 
     async fn call_tool(
@@ -701,201 +398,7 @@ impl ServerHandler for CsvServer {
                 )
                 .await;
         }
-        let name = request.name.to_string();
-        let args = request.arguments.unwrap_or_default();
-        match name.as_str() {
-            "search_tools" => {
-                let p: SearchParams = serde_json::from_value(serde_json::Value::Object(args))
-                    .map_err(|e| rmcp::ErrorData::invalid_params(e.to_string(), None))?;
-                let query = p.query.trim().to_lowercase();
-                if query.is_empty() {
-                    return Err(rmcp::ErrorData::invalid_params(
-                        "query must not be empty",
-                        None,
-                    ));
-                }
-                if p.limit == Some(0) {
-                    return Err(rmcp::ErrorData::invalid_params(
-                        "limit must be greater than zero",
-                        None,
-                    ));
-                }
-                let limit = p.limit.unwrap_or(5).min(10);
-                let groups = [
-                    "csv",
-                    "excel",
-                    "pbix",
-                    "powerbi_model",
-                    "powerbi_report",
-                    "report_layout",
-                    "json_xml",
-                    "markdown",
-                    "filesystem",
-                    "pdf",
-                    "archive",
-                    "server",
-                ];
-                if p.group.as_deref().is_some_and(|g| !groups.contains(&g)) {
-                    return Err(rmcp::ErrorData::invalid_params("unknown group", None));
-                }
-                let group = p.group.as_deref();
-                let terms = query.split_whitespace().collect::<Vec<_>>();
-                let mut idf_by_term = std::collections::HashMap::<&str, f64>::new();
-                for term in &terms {
-                    idf_by_term.entry(term).or_insert_with(|| {
-                        ((self.registry.tools.len() as f64 + 1.0)
-                            / (1.0
-                                + self
-                                    .registry
-                                    .tools
-                                    .iter()
-                                    .filter(|(_, _, words)| words.iter().any(|word| word == term))
-                                    .count() as f64))
-                            .ln()
-                    });
-                }
-                let mut rows = self
-                    .registry
-                    .tools
-                    .iter()
-                    .filter(|(_, g, _)| group.is_none_or(|wanted| wanted == g))
-                    .filter_map(|(tool, g, words)| {
-                        let name_l = tool.name.to_lowercase();
-                        let desc = tool.description.as_deref().unwrap_or("");
-                        let exact = name_l == query;
-                        let alias = name_l.replace('_', " ") == query
-                            || (query == "spreadsheet" && *g == "excel")
-                            || (query == "power bi" && (*g == "pbix" || *g == "report_layout"))
-                            || (query == "workbook" && *g == "excel")
-                            || (query == "dataframe" && *g == "csv");
-                        let term_hits = terms
-                            .iter()
-                            .filter(|q| words.iter().any(|w| w == *q || w.contains(*q)))
-                            .count();
-                        let bm25 = terms
-                            .iter()
-                            .map(|q| {
-                                let tf = words.iter().filter(|w| w.as_str() == *q).count() as f64;
-                                let idf = idf_by_term.get(*q).copied().unwrap_or_default();
-                                if tf > 0.0 {
-                                    idf * (tf * 2.2 / (tf + 1.2))
-                                } else {
-                                    0.0
-                                }
-                            })
-                            .sum::<f64>();
-                        let score = if exact {
-                            1e6
-                        } else if alias {
-                            1e5
-                        } else {
-                            term_hits as f64 * 100.0 + bm25
-                        };
-                        (score > 0.0).then(|| {
-                            let mut row =
-                                serde_json::json!({"name":tool.name,"description":desc,"group":g});
-                            if p.include_schema {
-                                row["input_schema"] =
-                                    serde_json::Value::Object((*tool.input_schema).clone());
-                            }
-                            (score, tool.name.clone(), row)
-                        })
-                    })
-                    .collect::<Vec<_>>();
-                rows.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-                let results = rows
-                    .into_iter()
-                    .take(limit)
-                    .map(|(_, _, v)| v)
-                    .collect::<Vec<_>>();
-                Ok(CallToolResult::structured(serde_json::json!({"results":results})).into())
-            }
-            "get_tool_schema" => {
-                let p: SchemaParams = serde_json::from_value(serde_json::Value::Object(args))
-                    .map_err(|e| rmcp::ErrorData::invalid_params(e.to_string(), None))?;
-                let (tool, group, _) = self
-                    .registry
-                    .tools
-                    .iter()
-                    .find(|(t, _, _)| t.name == p.name)
-                    .ok_or_else(|| rmcp::ErrorData::invalid_params("unknown tool", None))?;
-                let schema = serde_json::Value::Object((*tool.input_schema).clone());
-                let required = schema
-                    .get("required")
-                    .cloned()
-                    .unwrap_or_else(|| serde_json::json!([]));
-                let mut defaults = serde_json::Map::new();
-                if let Some(props) = schema
-                    .get("properties")
-                    .and_then(serde_json::Value::as_object)
-                {
-                    for (key, value) in props {
-                        if let Some(d) = value.get("default") {
-                            defaults.insert(key.clone(), d.clone());
-                        }
-                    }
-                }
-                let mut constraints = serde_json::Map::new();
-                if let Some(props) = schema
-                    .get("properties")
-                    .and_then(serde_json::Value::as_object)
-                {
-                    for (key, value) in props {
-                        let mut detail = serde_json::Map::new();
-                        for field in [
-                            "description",
-                            "enum",
-                            "minimum",
-                            "maximum",
-                            "minLength",
-                            "maxLength",
-                            "minItems",
-                            "maxItems",
-                            "pattern",
-                        ] {
-                            if let Some(v) = value.get(field) {
-                                detail.insert(field.to_string(), v.clone());
-                            }
-                        }
-                        if !detail.is_empty() {
-                            constraints.insert(key.clone(), serde_json::Value::Object(detail));
-                        }
-                    }
-                }
-                Ok(CallToolResult::structured(serde_json::json!({"name":tool.name,"description":tool.description,"group":group,"input_schema":schema,"required":required,"defaults":defaults,"usage_constraints":constraints,"annotations":tool.annotations})).into())
-            }
-            "execute_tool" => {
-                let p: ExecuteParams = serde_json::from_value(serde_json::Value::Object(args))
-                    .map_err(|e| rmcp::ErrorData::invalid_params(e.to_string(), None))?;
-                if matches!(
-                    p.name.as_str(),
-                    "search_tools" | "get_tool_schema" | "execute_tool"
-                ) {
-                    return Err(rmcp::ErrorData::invalid_params(
-                        "meta-tools cannot be dispatched",
-                        None,
-                    ));
-                }
-                if !self.registry.tools.iter().any(|(t, _, _)| t.name == p.name) {
-                    return Err(rmcp::ErrorData::invalid_params("unknown tool", None));
-                }
-                let arguments = p.arguments.as_object().cloned().ok_or_else(|| {
-                    rmcp::ErrorData::invalid_params("arguments must be an object", None)
-                })?;
-                let ct = context.ct.clone();
-                crate::features::csv::service::REQUEST_CANCELLATION
-                    .scope(
-                        ct,
-                        self.registry.router.call(ToolCallContext::new(
-                            self,
-                            CallToolRequestParams::new(p.name).with_arguments(arguments),
-                            context,
-                        )),
-                    )
-                    .await
-            }
-            _ => Err(rmcp::ErrorData::invalid_params("tool not found", None)),
-        }
+        self.call_discovery_tool(request, context).await
     }
 }
 

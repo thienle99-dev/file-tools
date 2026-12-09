@@ -4,6 +4,14 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 
 ## Unreleased
 
+### 2026-12-09 — Thu gọn `csv/tools/mod.rs`
+
+#### Changed
+
+- `src/features/csv/tools/mod.rs` (1.092 dòng) tách phần discovery/registry sang `discovery.rs` (`ToolMode`, `ToolRegistry`, `tool_group`, `meta_tools`, `SearchParams`/`SchemaParams`/`ExecuteParams` và dispatch `search_tools`/`get_tool_schema`/`execute_tool`) và phần loader sang `loaders.rs` (`read_csv_file`, `read_csv_content`, `DataFormat`, `resolve_data_format`, `read_data_file`, `read_jsonl_file`, `read_parquet_file`, `reject_nested_columns`, `fetch_url_text`).
+- `mod.rs` còn 589 dòng: giữ `CsvServer`, `prelude`, core tools (`health_check`, `get_server_info`), helper response/error, router wiring và `ServerHandler` (ủy thác `list_tools`/`get_tool`/`call_tool` cho `discovery`). `ToolMode` vẫn được re-export nên `main.rs` không đổi.
+- Adapter `csv_data.rs` import tường minh `super::loaders::*`; API MCP và schema tool không đổi.
+
 ### 2026-12-09 — Tách `report.rs` thành module theo nhóm nghiệp vụ
 
 #### Changed
