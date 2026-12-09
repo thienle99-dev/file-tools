@@ -1,5 +1,5 @@
 //! Report-level analysis and documentation helpers built on Report/Layout primitives.
-use super::layout::{available_themes, layout_doc, MAX_THEME_BYTES};
+use super::common::{available_themes, layout_doc, MAX_THEME_BYTES};
 use crate::features::csv::tools::prelude::*;
 use crate::features::report::{
     audit_report_design, bookmarks, dependencies, get_visual_format, list_pages, list_visuals,

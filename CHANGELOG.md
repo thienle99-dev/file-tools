@@ -4,6 +4,13 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 
 ## Unreleased
 
+### 2026-12-09 — Chia adapter report theo năng lực
+
+#### Changed
+
+- `src/features/report/tools/layout.rs` (1.212 dòng, 84 tool) tách theo năng lực: `format_tools.rs` (12 tool: format bucket, màu, nền, viền, nhãn, trục, legend, tooltip, batch format), `page_tools.rs` (16 tool: list/get/resize page, nền trang, snap/equalize/spacing/fit, template, validate, wireframe, rename/reorder/duplicate/delete), `visual_tools.rs` (20 tool: list/info/fields/position, create/delete/duplicate/copy/type, fields/sort/visibility/z-order, group/lock, position/resize/title/properties), `filter_tools.rs` (12 tool: filter report/page/visual, clear, interactions, slicer sync, drillthrough), `theme_tools.rs` (3 tool: theme, bookmarks), `analysis_tools.rs` (11 tool: dependencies, field/measure references, duplicate/broken/orphan, visual/page dependencies, batch) và `generation_tools.rs` (10 tool: generate, recommend, optimize, design system, mobile, audit, template).
+- Helper dùng chung (`layout_bytes`, `layout_doc`, `mutate_report`, `available_themes`, các hằng số) chuyển vào `common.rs`; `assistant.rs` đổi import sang `super::common`. Mỗi nhóm có router riêng (`tool_router_report_format`/`_pages`/`_visuals`/`_filters`/`_theme`/`_analysis`/`_generation`) và được gộp trong `report/tools/mod.rs`. Tên tool, schema và catalog không đổi.
+
 ### 2026-12-09 — Chia adapter Excel và structured theo năng lực
 
 #### Changed
