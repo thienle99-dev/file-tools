@@ -534,6 +534,7 @@ fn tools_list_contains_registered_tools() {
         ("read_json", "structured"),
         ("read_file", "filesystem"),
         ("append_text_file", "text"),
+        ("pdf_info", "pdf"),
         ("load_pbix", "pbix"),
         ("powerbi_model_explorer", "powerbi_model"),
         ("powerbi_dax_explainer", "powerbi_model"),

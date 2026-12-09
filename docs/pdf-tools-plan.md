@@ -1,5 +1,7 @@
 # Kế hoạch thêm PDF tools
 
+Trạng thái: đã triển khai (2026-12-09). Nhóm `pdf` gồm `pdf_info`, `extract_pdf_text`, `search_pdf_text`, dùng `lopdf` 0.48.
+
 ## Tóm tắt
 
 Thêm nhóm MCP chỉ đọc để xem thông tin PDF, trích xuất văn bản theo trang và tìm kiếm nội dung. Phiên bản đầu không hỗ trợ OCR, trích xuất bảng, chỉnh sửa hay tạo PDF. Tích hợp như feature riêng, theo cách đăng ký tool hiện có.

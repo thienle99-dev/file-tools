@@ -4,6 +4,7 @@ pub mod csv;
 pub mod excel;
 pub mod filesystem;
 pub mod pbix;
+pub mod pdf;
 pub mod powerbi_model;
 pub mod report;
 pub mod structured;
@@ -17,6 +18,7 @@ pub fn registrations() -> Vec<ToolRegistration> {
         excel::registrations(),
         filesystem::registrations(),
         pbix::registrations(),
+        pdf::registrations(),
         powerbi_model::registrations(),
         report::registrations(),
         structured::registrations(),

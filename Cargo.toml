@@ -81,6 +81,7 @@ reqwest = { version = "0.12", default-features = false, features = [
 futures-util = "0.3"
 rust_xlsxwriter = { version = "=0.105.0", default-features = false, features = ["constant_memory"] }
 quick-xml = { version = "0.39", default-features = false, features = ["escape-html"] }
+lopdf = { version = "0.48.0", default-features = false }
 
 # Đọc peak RSS qua getrusage trong bench.
 [target.'cfg(unix)'.dependencies]

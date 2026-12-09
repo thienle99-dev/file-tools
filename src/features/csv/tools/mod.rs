@@ -174,6 +174,8 @@ fn tool_group(name: &str) -> &'static str {
         "json_xml"
     } else if name.contains("markdown") {
         "markdown"
+    } else if name.contains("pdf") {
+        "pdf"
     } else if name.contains("archive") || name == "pack_archive" {
         "archive"
     } else if name == "load_data_file" {
@@ -622,6 +624,7 @@ impl CsvServer {
         Self::csv_tool_router()
             + crate::features::excel::tools::router()
             + crate::features::filesystem::tools::router()
+            + crate::features::pdf::tools::router()
             + crate::features::text::tools::router()
             + crate::features::structured::tools::router()
             + crate::features::pbix::tools::router()
@@ -728,6 +731,7 @@ impl ServerHandler for CsvServer {
                     "json_xml",
                     "markdown",
                     "filesystem",
+                    "pdf",
                     "archive",
                     "server",
                 ];
@@ -1000,6 +1004,9 @@ mod tests {
             "load_data_file",
             "join_sessions",
             "pivot_table",
+            "pdf_info",
+            "extract_pdf_text",
+            "search_pdf_text",
             "append_text_file",
             "get_markdown_outline",
             "read_markdown_section",

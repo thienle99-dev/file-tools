@@ -2470,3 +2470,89 @@ fn filesystem_tools_work_over_mcp() {
     let denied = s.call("read_file", json!({"path": outside_file.to_string_lossy()}));
     assert_eq!(denied["code"], "path_not_allowed", "denied={denied}");
 }
+
+/// Build a minimal one-page PDF with the given text in its content stream.
+fn minimal_pdf(text: &str) -> Vec<u8> {
+    let content = format!("BT /F1 24 Tf 72 720 Td ({text}) Tj ET");
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_string(),
+        format!(
+            "<< /Length {} >>\nstream\n{}\nendstream",
+            content.len(),
+            content
+        ),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+    ];
+    let mut out = String::from("%PDF-1.4\n");
+    let mut offsets = Vec::new();
+    for (index, body) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        out.push_str(&format!("{} 0 obj\n{}\nendobj\n", index + 1, body));
+    }
+    let xref = out.len();
+    out.push_str(&format!("xref\n0 {}\n", objects.len() + 1));
+    out.push_str("0000000000 65535 f \n");
+    for offset in &offsets {
+        out.push_str(&format!("{offset:010} 00000 n \n"));
+    }
+    out.push_str(&format!(
+        "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n",
+        objects.len() + 1,
+        xref
+    ));
+    out.into_bytes()
+}
+
+#[test]
+fn pdf_tools_work_over_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Server::start_in(Some(dir.path()));
+    let pdf = dir.path().join("sample.pdf");
+    std::fs::write(&pdf, minimal_pdf("Hello PDF world")).unwrap();
+    let pdf_arg = pdf.to_string_lossy().to_string();
+
+    // pdf_info reports the page count and version.
+    let info = s.call("pdf_info", json!({"path": pdf_arg}));
+    assert_eq!(info["success"], true, "info={info}");
+    assert_eq!(info["info"]["pages"], 1);
+    assert_eq!(info["info"]["encrypted"], false);
+    assert_eq!(info["info"]["version"], "1.4");
+
+    // extract_pdf_text returns the page text.
+    let extracted = s.call("extract_pdf_text", json!({"path": pdf_arg}));
+    assert_eq!(extracted["success"], true, "extract={extracted}");
+    assert_eq!(extracted["pages"].as_array().unwrap().len(), 1);
+    assert!(extracted["pages"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("Hello PDF world"));
+    assert_eq!(extracted["truncated"], false);
+
+    // A small character limit reports truncated.
+    let limited = s.call("extract_pdf_text", json!({"path": pdf_arg, "max_chars": 3}));
+    assert_eq!(limited["truncated"], true, "limited={limited}");
+    assert_eq!(limited["total_chars"], 3);
+
+    // An out-of-range page is rejected.
+    let bad_page = s.call("extract_pdf_text", json!({"path": pdf_arg, "pages": [5]}));
+    assert_eq!(bad_page["code"], "invalid_page", "bad_page={bad_page}");
+
+    // search_pdf_text finds the query and returns a snippet.
+    let found = s.call("search_pdf_text", json!({"path": pdf_arg, "query": "pdf"}));
+    assert_eq!(found["success"], true, "found={found}");
+    assert_eq!(found["total_matches"], 1);
+    assert_eq!(found["matches"][0]["page"], 1);
+    assert!(found["matches"][0]["snippet"]
+        .as_str()
+        .unwrap()
+        .to_lowercase()
+        .contains("pdf"));
+
+    // A non-PDF file is rejected with a stable code.
+    let not_pdf = dir.path().join("note.txt");
+    std::fs::write(&not_pdf, "not a pdf").unwrap();
+    let invalid = s.call("pdf_info", json!({"path": not_pdf.to_string_lossy()}));
+    assert_eq!(invalid["code"], "invalid_pdf", "invalid={invalid}");
+}

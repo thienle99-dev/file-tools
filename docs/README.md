@@ -44,7 +44,7 @@ File Tools chạy các thao tác CSV, workbook và định dạng dữ liệu qu
 
 - [Mở rộng tính năng CSV](feature-expansion-plans.md): đối chiếu bảng theo khóa, import JSONL/TSV/Parquet, join và pivot (đã triển khai).
 - [MCP tools quản lý file](filesystem-tools-plan.md): nhóm `filesystem` với allowlist `FILE_ALLOWED_ROOTS` (đã triển khai).
-- [MCP tools PDF](pdf-tools-plan.md): đọc thông tin, trích xuất văn bản theo trang và tìm kiếm nội dung PDF (chỉ đọc).
+- [MCP tools PDF](pdf-tools-plan.md): đọc thông tin, trích xuất văn bản theo trang và tìm kiếm nội dung PDF (chỉ đọc, đã triển khai).
 
 ## Cách cập nhật
 

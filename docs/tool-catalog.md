@@ -66,6 +66,7 @@ Run `file-tools --command catalog` to regenerate this file.
 | `extract_archive_entry` | `archive` | Extract one validated archive file atomically. |
 | `extract_markdown_tables` | `markdown` | Extract Markdown pipe tables into headers and rows. |
 | `extract_pbix` | `pbix` | Extract PBIX package components into a destination directory. Existing files are never overwritten. |
+| `extract_pdf_text` | `pdf` | Extract text from a PDF, whole document or selected pages. Reports truncated when the character limit is hit. |
 | `fill_formula` | `excel` | Fill a formula from a source cell into an A1 range, adjusting relative references. |
 | `fill_missing_values` | `csv` | Fill or remove missing values in a session. |
 | `filter_rows` | `csv` | Filter rows based on conditions. |
@@ -148,6 +149,7 @@ Run `file-tools --command catalog` to regenerate this file.
 | `patch_json` | `json_xml` | Apply RFC 6902 JSON Patch operations to a file; dry_run defaults to true and a failed operation writes nothing. |
 | `patch_pbix_component` | `pbix` | Replace the full contents of an existing UTF-8 Report, Metadata, or DiagramLayout component. Binary and DataModel components cannot be patched. |
 | `patch_xml` | `json_xml` | Edit XML by selector using set_text, set_attribute, remove_attribute, remove_element, insert_child or replace_element; dry_run defaults to true. |
+| `pdf_info` | `pdf` | Inspect a PDF: version, page count, encryption flag and document metadata. |
 | `pivot_table` | `csv` | Pivot a CSV session from long to wide format into a new session. |
 | `powerbi_dax_dependency` | `powerbi_model` | Build a measure dependency graph by matching bracket references to measures in a static semantic model. |
 | `powerbi_dax_explainer` | `powerbi_model` | Return a structured, heuristic explanation of a measure's DAX expression, functions, and referenced measures. |
@@ -205,6 +207,7 @@ Run `file-tools --command catalog` to regenerate this file.
 | `save_pbix` | `pbix` | Save the session as a new PBIX file. The source path cannot be overwritten and existing output files are refused. |
 | `search_files` | `filesystem` | Find files and directories whose name contains a query string (case-insensitive), optionally recursively. |
 | `search_markdown` | `markdown` | Search Markdown literal text in a file or recursively in a directory; defaults to case-insensitive and returns at most 200 matches. |
+| `search_pdf_text` | `pdf` | Search a PDF's text layer for a query and return matching pages with snippets. |
 | `select_columns` | `csv` | Select specific columns from the dataframe. |
 | `set_column_visibility` | `csv` | Hide or show a one-based worksheet column. |
 | `set_column_width` | `csv` | Set a worksheet column width in Excel character units (0 to 255). |

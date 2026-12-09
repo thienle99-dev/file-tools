@@ -4,6 +4,14 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 
 ## Unreleased
 
+### 2026-12-09 — PDF tools
+
+#### Added
+
+- Nhóm `pdf` chỉ đọc: `pdf_info` (phiên bản, số trang, dấu hiệu mã hóa, metadata), `extract_pdf_text` (toàn tài liệu hoặc trang chọn, trần ký tự kèm `truncated`) và `search_pdf_text` (tìm trong text layer, trả trang và đoạn trích).
+- Dùng `lopdf` 0.48 (MSRV 1.88, khớp repo); đường dẫn đi qua `PathGuard` và trần `CSV_MAX_FILE_SIZE` như tool filesystem. PDF mã hóa trả `pdf_encrypted`; tệp không đọc được trả `invalid_pdf`; không OCR ảnh scan.
+- Sửa hai test `eviction_*` trong `session/manager.rs` sang runtime `multi_thread` để không panic khi `SessionManager::new` phục hồi checkpoint bằng Polars.
+
 ### 2026-12-09 — Mở rộng CSV: đối chiếu, import và join/pivot
 
 #### Added

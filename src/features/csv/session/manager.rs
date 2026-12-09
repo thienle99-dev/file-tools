@@ -343,7 +343,7 @@ mod tests {
         assert!(matches!(err, SessionError::InvalidSession(_)));
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread")]
     async fn eviction_respects_quota() {
         let m = manager(2, 60);
         let a = m.create().await.unwrap();
@@ -371,7 +371,7 @@ mod tests {
         assert!(m.is_empty().await);
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread")]
     async fn eviction_releases_write_owner() {
         let coord = Arc::new(WriteCoordinator::new());
         let m = SessionManager::new(1, 60, 100, coord.clone());

@@ -12,6 +12,7 @@ A Rust MCP server for working with CSV, Excel, text, archives, JSON/XML, and Pow
 - CSV comparison by key, import of CSV/TSV/JSON Lines/Parquet, and join/pivot into new sessions.
 - Text, Markdown, and ZIP archive tools.
 - Filesystem tools (list, search, read, write, create, copy, move, delete) guarded by an allowlist of root directories.
+- Read-only PDF tools: document info, text extraction by page, and text search.
 - JSON Pointer/JSONPath queries, JSON Patch, XML inspection, and edits.
 - Power BI semantic model inspection, DAX analysis, and Report Layout tools.
 - Preview-first file writes, atomic replacement, and external-change detection.
@@ -46,7 +47,7 @@ flowchart LR
 
 ## MCP interface
 
-The default discovery mode exposes `search_tools`, `get_tool_schema`, and `execute_tool`. Search by group (`csv`, `excel`, `pbix`, `powerbi_model`, `powerbi_report`, `report_layout`, `json_xml`, `markdown`, `filesystem`, `archive`, or `server`), then fetch a tool schema and call it through `execute_tool`. Use `--tool-mode full` to expose the complete catalog.
+The default discovery mode exposes `search_tools`, `get_tool_schema`, and `execute_tool`. Search by group (`csv`, `excel`, `pbix`, `powerbi_model`, `powerbi_report`, `report_layout`, `json_xml`, `markdown`, `filesystem`, `pdf`, `archive`, or `server`), then fetch a tool schema and call it through `execute_tool`. Use `--tool-mode full` to expose the complete catalog.
 
 Local clients should use stdio. The server also supports Streamable HTTP at `/mcp`, bound to loopback:
 
@@ -209,6 +210,18 @@ env = { FILE_ALLOWED_ROOTS = "/home/me/projects:/home/me/notes" }
 ```
 
 The `powerbi_dax_query_runner` also reads `POWERBI_ACCESS_TOKEN` when called. Set it in the MCP server process environment to a Power BI access token with dataset read/build access and the Execute Queries tenant setting enabled. The token is not accepted as a tool argument or persisted by the server. This runner targets Power BI Service; Azure Analysis Services and direct XMLA connections are not supported. See the [Power BI Execute Queries API](https://learn.microsoft.com/en-us/rest/api/power-bi/datasets/execute-queries) for API permissions and limits.
+
+## PDF tools
+
+The `pdf` group is read-only. Paths go through the same allowlist and size ceiling as the filesystem tools, and only PDFs with a text layer are supported: scanned images are not OCR'd.
+
+| Tool | Parameters | Behaviour |
+| --- | --- | --- |
+| `pdf_info` | `path` | Return version, page count, encryption flag and metadata (title, author, subject, keywords, creator, producer, dates). |
+| `extract_pdf_text` | `path`, `pages`, `max_chars` | Extract text from the whole document or the given 1-based pages. `max_chars` defaults to 100000, capped at 1000000; `truncated` marks a cut result. |
+| `search_pdf_text` | `path`, `query`, `case_sensitive`, `max_results`, `context_chars` | Find a query in the text layer and return matching pages with snippets. `max_results` defaults to 50 (cap 500); `context_chars` defaults to 80 (cap 500). |
+
+Encrypted PDFs are rejected with `pdf_encrypted`; unreadable files return `invalid_pdf`. Other stable codes: `invalid_page`, `invalid_query`, `file_too_large`, `path_not_allowed`, `io_error`.
 
 ## Development
 
