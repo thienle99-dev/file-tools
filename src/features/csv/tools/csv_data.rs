@@ -588,4 +588,126 @@ impl CsvServer {
             "message": if closed { "session closed" } else { "session not found" },
         }))
     }
+
+    /// Compares two sessions by key columns.
+    #[tool(
+        description = "Compare two CSV sessions by key columns and report added, removed and changed rows."
+    )]
+    async fn compare_csv_sessions(
+        &self,
+        Parameters(p): Parameters<CompareSessionsParams>,
+    ) -> Json<serde_json::Value> {
+        let left = match self.service.frame(&p.left_session_id).await {
+            Ok(frame) => frame,
+            Err(e) => return Json(err(e)),
+        };
+        let right = match self.service.frame(&p.right_session_id).await {
+            Ok(frame) => frame,
+            Err(e) => return Json(err(e)),
+        };
+        let max_examples = p.max_examples.unwrap_or(100).min(1000);
+        let options = CompareOptions {
+            keys: &p.keys,
+            columns: p.columns.as_deref(),
+            max_examples,
+        };
+        let mut response = match compare_sessions(&left, &right, &options) {
+            Ok(value) => value,
+            Err(e) => return Json(err(e)),
+        };
+        self.record_audit(&p.left_session_id, "COMPARE", "compare_csv_sessions")
+            .await;
+        if p.create_diff_session.unwrap_or(false) {
+            let frame = match diff_frame(&left, &right, &options) {
+                Ok(frame) => frame,
+                Err(e) => return Json(err(e)),
+            };
+            let session_id = match self.sessions.create().await {
+                Ok(id) => id,
+                Err(e) => return Json(err(ServiceError::Session(e))),
+            };
+            match self.service.load(&session_id, frame, None).await {
+                Ok(result) => {
+                    response["diff_session_id"] = serde_json::json!(session_id);
+                    response["diff_revision_id"] = serde_json::json!(result.revision_id);
+                }
+                Err(e) => {
+                    self.sessions.close(&session_id).await;
+                    return Json(err(e));
+                }
+            }
+        }
+        Json(response)
+    }
+
+    /// Loads CSV, TSV, JSON Lines or Parquet into a session.
+    #[tool(description = "Load a CSV, TSV, JSON Lines or Parquet file into a session.")]
+    async fn load_data_file(
+        &self,
+        Parameters(p): Parameters<LoadDataFileParams>,
+    ) -> Json<serde_json::Value> {
+        let format = match resolve_data_format(&p.file_path, p.format.as_deref()) {
+            Ok(format) => format,
+            Err(e) => return Json(err(e)),
+        };
+        if let Some(encoding) = p.encoding.as_deref() {
+            if !matches!(encoding.to_ascii_lowercase().as_str(), "utf-8" | "utf8") {
+                return Json(err(ServiceError::UnsupportedEncoding(encoding.to_string())));
+            }
+        }
+        match std::fs::metadata(&p.file_path) {
+            Ok(metadata) if metadata.len() > self.info.max_file_size_bytes => {
+                return Json(err(ServiceError::FileTooLarge(
+                    self.info.max_file_size_bytes,
+                )));
+            }
+            Ok(_) => {}
+            Err(e) => {
+                return Json(serde_json::json!(ErrorResult {
+                    success: false,
+                    error: e.to_string(),
+                    code: "io_error".to_string(),
+                }))
+            }
+        }
+        let existing_session = match self.existing_load_session(p.session_id.as_deref()).await {
+            Ok(id) => id,
+            Err(e) => return Json(err(e)),
+        };
+        let frame = match read_data_file(&p.file_path, format, p.delimiter.as_deref()) {
+            Ok(frame) => frame,
+            Err(e) => return Json(err(e)),
+        };
+        let (session_id, newly_created) = match self.session_after_parse(existing_session).await {
+            Ok(session) => session,
+            Err(e) => return Json(err(e)),
+        };
+        let column_names: Vec<String> = frame
+            .get_column_names()
+            .iter()
+            .map(|name| name.to_string())
+            .collect();
+        let preview = tf::preview(&frame, 5);
+        match self
+            .service
+            .load(&session_id, frame, Some(p.file_path.into()))
+            .await
+        {
+            Ok(result) => Json(serde_json::json!(LoadResult {
+                success: true,
+                session_id,
+                revision_id: result.revision_id,
+                rows: result.rows,
+                columns: result.columns,
+                column_names,
+                preview,
+            })),
+            Err(e) => {
+                if newly_created {
+                    self.sessions.close(&session_id).await;
+                }
+                Json(err(e))
+            }
+        }
+    }
 }

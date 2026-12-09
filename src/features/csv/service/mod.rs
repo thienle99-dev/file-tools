@@ -70,6 +70,30 @@ pub enum ServiceError {
     NoRedo,
     #[error("cancelled")]
     Cancelled,
+    #[error("invalid_key: {0}")]
+    InvalidKey(String),
+    #[error("duplicate_key: {0}")]
+    DuplicateKey(String),
+    #[error("key_not_found: {0}")]
+    KeyNotFound(String),
+    #[error("unsupported_format: {0}")]
+    UnsupportedFormat(String),
+    #[error("invalid_jsonl: {0}")]
+    InvalidJsonl(String),
+    #[error("unsupported_jsonl_value: {0}")]
+    UnsupportedJsonlValue(String),
+    #[error("invalid_parquet: {0}")]
+    InvalidParquet(String),
+    #[error("unsupported_parquet_dtype: {0}")]
+    UnsupportedParquetDtype(String),
+    #[error("invalid_join_type: {0}")]
+    InvalidJoinType(String),
+    #[error("invalid_pivot: {0}")]
+    InvalidPivot(String),
+    #[error("result_too_large: {0}")]
+    ResultTooLarge(String),
+    #[error("unsupported_encoding: {0}")]
+    UnsupportedEncoding(String),
     #[error("engine: {0}")]
     Engine(String),
 }
@@ -93,6 +117,20 @@ impl ServiceError {
             ServiceError::NoUndo => crate::error::codes::NO_OPERATIONS_TO_UNDO,
             ServiceError::NoRedo => crate::error::codes::NO_OPERATIONS_TO_REDO,
             ServiceError::Cancelled => crate::error::codes::CANCELLED,
+            ServiceError::InvalidKey(_) => crate::error::codes::INVALID_KEY,
+            ServiceError::DuplicateKey(_) => crate::error::codes::DUPLICATE_KEY,
+            ServiceError::KeyNotFound(_) => crate::error::codes::KEY_NOT_FOUND,
+            ServiceError::UnsupportedFormat(_) => crate::error::codes::UNSUPPORTED_FORMAT,
+            ServiceError::InvalidJsonl(_) => crate::error::codes::INVALID_JSONL,
+            ServiceError::UnsupportedJsonlValue(_) => crate::error::codes::UNSUPPORTED_JSONL_VALUE,
+            ServiceError::InvalidParquet(_) => crate::error::codes::INVALID_PARQUET,
+            ServiceError::UnsupportedParquetDtype(_) => {
+                crate::error::codes::UNSUPPORTED_PARQUET_DTYPE
+            }
+            ServiceError::InvalidJoinType(_) => crate::error::codes::INVALID_JOIN_TYPE,
+            ServiceError::InvalidPivot(_) => crate::error::codes::INVALID_PIVOT,
+            ServiceError::ResultTooLarge(_) => crate::error::codes::RESULT_TOO_LARGE,
+            ServiceError::UnsupportedEncoding(_) => crate::error::codes::UNSUPPORTED_ENCODING,
             ServiceError::Engine(_) => "engine_error",
         }
     }

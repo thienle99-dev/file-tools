@@ -775,6 +775,124 @@ fn sample_json(col: &Column, n: usize) -> Vec<serde_json::Value> {
         .collect()
 }
 
+/// Join two frames on key columns, returning a new frame.
+pub fn join_frames(
+    left: &DataFrame,
+    right: &DataFrame,
+    how: &str,
+    left_on: &[String],
+    right_on: &[String],
+    suffix: &str,
+    max_rows: usize,
+) -> Result<DataFrame, ServiceError> {
+    let join_type = match how {
+        "inner" => JoinType::Inner,
+        "left" => JoinType::Left,
+        "full" => JoinType::Full,
+        "semi" => JoinType::Semi,
+        "anti" => JoinType::Anti,
+        other => return Err(ServiceError::InvalidJoinType(other.to_string())),
+    };
+    if left_on.is_empty() || left_on.len() != right_on.len() {
+        return Err(ServiceError::InvalidKey(
+            "left_on and right_on must be non-empty and of equal length".to_string(),
+        ));
+    }
+    for name in left_on {
+        column(left, name)?;
+    }
+    for name in right_on {
+        column(right, name)?;
+    }
+    let left_exprs: Vec<Expr> = left_on.iter().map(|name| col(name.as_str())).collect();
+    let right_exprs: Vec<Expr> = right_on.iter().map(|name| col(name.as_str())).collect();
+    let args = JoinArgs::new(join_type).with_suffix(Some(PlSmallStr::from_str(suffix)));
+    let out = left
+        .clone()
+        .lazy()
+        .join(right.clone().lazy(), left_exprs, right_exprs, args)
+        .collect()
+        .map_err(engine_err)?;
+    if out.height() > max_rows {
+        return Err(ServiceError::ResultTooLarge(format!(
+            "{} rows > {max_rows}",
+            out.height()
+        )));
+    }
+    Ok(out)
+}
+
+/// Pivot a frame from long to wide format, returning a new frame.
+pub fn pivot_frame(
+    df: &DataFrame,
+    index: &[String],
+    pivot_columns: &[String],
+    values: &str,
+    aggregation: &str,
+    max_columns: usize,
+) -> Result<DataFrame, ServiceError> {
+    if index.is_empty() || pivot_columns.is_empty() {
+        return Err(ServiceError::InvalidPivot(
+            "index and columns must be non-empty".to_string(),
+        ));
+    }
+    for name in index.iter().chain(pivot_columns.iter()) {
+        column(df, name)?;
+    }
+    column(df, values)?;
+    let agg = match aggregation {
+        "sum" => element().sum(),
+        "mean" => element().mean(),
+        "min" => element().min(),
+        "max" => element().max(),
+        "count" => element().count(),
+        "first" => element().first(),
+        "last" => element().last(),
+        other => {
+            return Err(ServiceError::InvalidPivot(format!(
+                "unsupported aggregation {other}"
+            )))
+        }
+    };
+    let on_columns = df
+        .select(
+            pivot_columns
+                .iter()
+                .map(|name| name.as_str())
+                .collect::<Vec<_>>(),
+        )
+        .map_err(engine_err)?
+        .unique_stable(None, UniqueKeepStrategy::First, None)
+        .map_err(engine_err)?;
+    if on_columns.height() > max_columns {
+        return Err(ServiceError::ResultTooLarge(format!(
+            "{} pivot columns > {max_columns}",
+            on_columns.height()
+        )));
+    }
+    let out = df
+        .clone()
+        .lazy()
+        .pivot(
+            cols(
+                pivot_columns
+                    .iter()
+                    .map(|name| name.as_str())
+                    .collect::<Vec<_>>(),
+            ),
+            std::sync::Arc::new(on_columns),
+            cols(index.iter().map(|name| name.as_str()).collect::<Vec<_>>()),
+            cols([values]),
+            agg,
+            true,
+            PlSmallStr::from_static("_"),
+            polars::frame::PivotColumnNaming::Auto,
+        )
+        .collect()
+        .map_err(engine_err)?;
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1106,5 +1224,88 @@ mod tests {
         let (out, _) =
             update_column(&df, "a", "fill", Some(&serde_json::json!(9)), None, None).unwrap();
         assert_eq!(out.column("a").unwrap().null_count(), 0);
+    }
+}
+
+#[cfg(test)]
+mod relational_tests {
+    use super::*;
+
+    #[test]
+    fn joins_two_frames_inner() {
+        let left = df!("id" => [1i64, 2, 3], "a" => ["x", "y", "z"]).unwrap();
+        let right = df!("id" => [2i64, 3, 4], "b" => [20i64, 30, 40]).unwrap();
+        let keys = vec!["id".to_string()];
+        let out = join_frames(&left, &right, "inner", &keys, &keys, "_right", 100).unwrap();
+        assert_eq!(out.height(), 2);
+        assert!(out.column("b").is_ok());
+    }
+
+    #[test]
+    fn join_rejects_unknown_type_and_oversize() {
+        let left = df!("id" => [1i64]).unwrap();
+        let right = df!("id" => [1i64]).unwrap();
+        let keys = vec!["id".to_string()];
+        assert_eq!(
+            join_frames(&left, &right, "outer", &keys, &keys, "_r", 10)
+                .unwrap_err()
+                .code(),
+            "invalid_join_type"
+        );
+        assert_eq!(
+            join_frames(&left, &right, "inner", &keys, &keys, "_r", 0)
+                .unwrap_err()
+                .code(),
+            "result_too_large"
+        );
+    }
+
+    #[test]
+    fn semi_and_anti_keep_left_columns() {
+        let left = df!("id" => [1i64, 2, 3], "a" => ["x", "y", "z"]).unwrap();
+        let right = df!("id" => [2i64]).unwrap();
+        let keys = vec!["id".to_string()];
+        let semi = join_frames(&left, &right, "semi", &keys, &keys, "_r", 10).unwrap();
+        assert_eq!(semi.height(), 1);
+        assert!(semi.column("b").is_err());
+        let anti = join_frames(&left, &right, "anti", &keys, &keys, "_r", 10).unwrap();
+        assert_eq!(anti.height(), 2);
+    }
+
+    #[test]
+    fn pivots_long_to_wide() {
+        let frame = df!(
+            "region" => ["north", "north", "south"],
+            "quarter" => ["Q1", "Q2", "Q1"],
+            "sales" => [10i64, 20, 30],
+        )
+        .unwrap();
+        let out = pivot_frame(
+            &frame,
+            &["region".to_string()],
+            &["quarter".to_string()],
+            "sales",
+            "sum",
+            100,
+        )
+        .unwrap();
+        assert_eq!(out.height(), 2);
+        assert!(out.column("Q1").is_ok());
+        assert!(out.column("Q2").is_ok());
+    }
+
+    #[test]
+    fn pivot_rejects_bad_aggregation() {
+        let frame = df!("region" => ["north"], "quarter" => ["Q1"], "sales" => [10i64]).unwrap();
+        let error = pivot_frame(
+            &frame,
+            &["region".to_string()],
+            &["quarter".to_string()],
+            "sales",
+            "median",
+            100,
+        )
+        .unwrap_err();
+        assert_eq!(error.code(), "invalid_pivot");
     }
 }

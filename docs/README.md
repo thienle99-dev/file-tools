@@ -40,6 +40,12 @@ File Tools chạy các thao tác CSV, workbook và định dạng dữ liệu qu
 | 3 | [Analytics, validation và MCP parity](phases/phase-3-mcp-parity.md) | Phase 2 nghiệm thu | Hoàn tất implementation và nghiệm thu (2026-12-08): analytics/validation/parity/HTTP/cancellation |
 | 4 | [Kiểm chứng và phát hành](phases/phase-4-release.md) | Phase 3 nghiệm thu | Chưa bắt đầu |
 
+## Kế hoạch mở rộng
+
+- [Mở rộng tính năng CSV](feature-expansion-plans.md): đối chiếu bảng theo khóa, import JSONL/TSV/Parquet, join và pivot (đã triển khai).
+- [MCP tools quản lý file](filesystem-tools-plan.md): nhóm `filesystem` với allowlist `FILE_ALLOWED_ROOTS` (đã triển khai).
+- [MCP tools PDF](pdf-tools-plan.md): đọc thông tin, trích xuất văn bản theo trang và tìm kiếm nội dung PDF (chỉ đọc).
+
 ## Cách cập nhật
 
 - Mỗi phase giữ checklist công việc và nghiệm thu của chính nó. Khi hoàn tất, ghi bằng chứng như lệnh chạy, commit, đường dẫn báo cáo và kết quả trước khi đổi trạng thái.

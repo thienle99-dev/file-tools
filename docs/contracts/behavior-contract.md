@@ -239,7 +239,7 @@ Grammar đầy đủ, danh sách hàm và mã lỗi: [Grammar công thức](form
 
 - Giữ khoá cũ trong `data` khi cần tương thích.
 - `revision_id` chỉ có với thao tác **D**/**U**.
-- Lỗi dùng mã ổn định: `invalid_session`, `column_not_found`, `file_conflict`, `unsupported_expression`, `no_operations_to_undo`, `no_operations_to_redo`, `save_failed`, `durability_unknown`, `cancelled`.
+- Lỗi dùng mã ổn định: `invalid_session`, `column_not_found`, `file_conflict`, `unsupported_expression`, `no_operations_to_undo`, `no_operations_to_redo`, `save_failed`, `durability_unknown`, `cancelled`, `invalid_key`, `duplicate_key`, `key_not_found`, `unsupported_format`, `invalid_jsonl`, `unsupported_jsonl_value`, `invalid_parquet`, `unsupported_parquet_dtype`, `invalid_join_type`, `invalid_pivot`, `result_too_large`, `unsupported_encoding`.
 
 ## 7.1 JSON và số không hữu hạn
 

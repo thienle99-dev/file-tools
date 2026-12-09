@@ -54,6 +54,8 @@ polars = { version = "0.55", default-features = false, features = [
     "round_series",
     "json",
     "parquet",
+    "pivot",
+    "semi_anti_join",
 ] }
 polars-io = { version = "0.55", default-features = false, features = ["ipc"] }
 calamine = "=0.39.0"

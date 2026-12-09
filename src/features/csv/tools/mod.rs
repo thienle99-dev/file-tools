@@ -26,6 +26,7 @@ use schemars::JsonSchema;
 use serde::Serialize;
 
 use crate::config::Config;
+use crate::features::csv::analysis::compare::{compare_sessions, diff_frame, CompareOptions};
 use crate::features::csv::engine::transformations as tf;
 use crate::features::csv::service::{CsvService, ServiceError};
 use crate::features::csv::session::manager::SessionManager;
@@ -175,6 +176,8 @@ fn tool_group(name: &str) -> &'static str {
         "markdown"
     } else if name.contains("archive") || name == "pack_archive" {
         "archive"
+    } else if name == "load_data_file" {
+        "csv"
     } else if name.contains("file") || name.contains("directory") || name.contains("files") {
         "filesystem"
     } else {
@@ -321,6 +324,88 @@ fn read_csv_content(
         .into_reader_with_file_handle(std::io::Cursor::new(content.as_bytes().to_vec()))
         .finish()
         .map_err(|e| ServiceError::Engine(e.to_string()))
+}
+
+/// Data formats accepted by `load_data_file`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DataFormat {
+    Csv,
+    Tsv,
+    Jsonl,
+    Parquet,
+}
+
+/// Resolve the format from an explicit request or the file extension.
+fn resolve_data_format(path: &str, requested: Option<&str>) -> Result<DataFormat, ServiceError> {
+    let name = match requested {
+        Some(value) => value.to_ascii_lowercase(),
+        None => std::path::Path::new(path)
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase(),
+    };
+    match name.as_str() {
+        "csv" => Ok(DataFormat::Csv),
+        "tsv" => Ok(DataFormat::Tsv),
+        "jsonl" | "ndjson" => Ok(DataFormat::Jsonl),
+        "parquet" => Ok(DataFormat::Parquet),
+        other => Err(ServiceError::UnsupportedFormat(other.to_string())),
+    }
+}
+
+/// Read a data file into a frame, dispatching on the resolved format.
+fn read_data_file(
+    path: &str,
+    format: DataFormat,
+    delimiter: Option<&str>,
+) -> Result<polars::prelude::DataFrame, ServiceError> {
+    match format {
+        DataFormat::Csv => read_csv_file(path, delimiter.unwrap_or(",")),
+        DataFormat::Tsv => read_csv_file(path, delimiter.unwrap_or("\t")),
+        DataFormat::Jsonl => read_jsonl_file(path),
+        DataFormat::Parquet => read_parquet_file(path),
+    }
+}
+
+/// Read JSON Lines, rejecting nested values that do not fit a table.
+fn read_jsonl_file(path: &str) -> Result<polars::prelude::DataFrame, ServiceError> {
+    use polars::prelude::*;
+
+    let file = std::fs::File::open(path).map_err(|e| ServiceError::InvalidJsonl(e.to_string()))?;
+    let frame = JsonReader::new(file)
+        .with_json_format(JsonFormat::JsonLines)
+        .finish()
+        .map_err(|e| ServiceError::InvalidJsonl(e.to_string()))?;
+    reject_nested_columns(&frame, ServiceError::UnsupportedJsonlValue)?;
+    Ok(frame)
+}
+
+/// Read Parquet, rejecting nested columns that do not fit a table.
+fn read_parquet_file(path: &str) -> Result<polars::prelude::DataFrame, ServiceError> {
+    use polars::prelude::*;
+
+    let file =
+        std::fs::File::open(path).map_err(|e| ServiceError::InvalidParquet(e.to_string()))?;
+    let frame = ParquetReader::new(file)
+        .finish()
+        .map_err(|e| ServiceError::InvalidParquet(e.to_string()))?;
+    reject_nested_columns(&frame, ServiceError::UnsupportedParquetDtype)?;
+    Ok(frame)
+}
+
+fn reject_nested_columns(
+    frame: &polars::prelude::DataFrame,
+    make: fn(String) -> ServiceError,
+) -> Result<(), ServiceError> {
+    use polars::prelude::DataType;
+
+    for column in frame.columns() {
+        if matches!(column.dtype(), DataType::List(_) | DataType::Struct(_)) {
+            return Err(make(column.name().to_string()));
+        }
+    }
+    Ok(())
 }
 
 /// Fetch a URL body as text, enforcing a byte ceiling while streaming.
@@ -911,6 +996,10 @@ mod tests {
             "validate_schema",
             "check_data_quality",
             "find_anomalies",
+            "compare_csv_sessions",
+            "load_data_file",
+            "join_sessions",
+            "pivot_table",
             "append_text_file",
             "get_markdown_outline",
             "read_markdown_section",

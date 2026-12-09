@@ -396,3 +396,71 @@ fn default_csv() -> String {
 fn default_utf8() -> String {
     "utf-8".to_string()
 }
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CompareSessionsParams {
+    pub left_session_id: String,
+    pub right_session_id: String,
+    /// Key columns; must exist in both sessions.
+    pub keys: Vec<String>,
+    /// Columns to compare. Defaults to columns with the same name on both sides.
+    #[serde(default)]
+    pub columns: Option<Vec<String>>,
+    /// Examples per category. Defaults to 100, capped at 1000.
+    #[serde(default)]
+    pub max_examples: Option<usize>,
+    /// Create a new session holding the diff table.
+    #[serde(default)]
+    pub create_diff_session: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct LoadDataFileParams {
+    /// Source file path.
+    pub file_path: String,
+    /// `csv`, `tsv`, `jsonl` or `parquet`. Inferred from the extension when omitted.
+    #[serde(default)]
+    pub format: Option<String>,
+    /// Delimiter for csv/tsv. Defaults to `,` for csv and a tab for tsv.
+    #[serde(default)]
+    pub delimiter: Option<String>,
+    /// Target session. Leave empty to create a new session.
+    #[serde(default)]
+    pub session_id: Option<String>,
+    /// Text encoding for csv/tsv. Only utf-8 is supported.
+    #[serde(default)]
+    pub encoding: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct JoinSessionsParams {
+    pub left_session_id: String,
+    pub right_session_id: String,
+    /// `inner` (default), `left`, `full`, `semi` or `anti`.
+    #[serde(default)]
+    pub how: Option<String>,
+    pub left_on: Vec<String>,
+    pub right_on: Vec<String>,
+    /// Suffix for columns with the same name. Defaults to `_right`.
+    #[serde(default)]
+    pub suffix: Option<String>,
+    /// Row ceiling for the result. Defaults to 1,000,000, capped at 10,000,000.
+    #[serde(default)]
+    pub max_rows: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct PivotTableParams {
+    pub session_id: String,
+    /// Index columns.
+    pub index: Vec<String>,
+    /// Columns whose values become new columns.
+    pub columns: Vec<String>,
+    /// Value column to aggregate.
+    pub values: String,
+    /// `sum`, `mean`, `min`, `max`, `count`, `first` or `last`.
+    pub aggregation: String,
+    /// Column ceiling for the result. Defaults to 1,000, capped at 10,000.
+    #[serde(default)]
+    pub max_columns: Option<usize>,
+}

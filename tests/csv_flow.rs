@@ -2234,6 +2234,139 @@ fn structured_json_and_xml_tools_work_over_mcp() {
 }
 
 #[test]
+fn relational_and_import_tools_work_over_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Server::start_in(Some(dir.path()));
+
+    // Two sessions for compare and join.
+    let left = s.call(
+        "load_csv_from_content",
+        json!({"content": "id,name,score\n1,a,10\n2,b,20\n3,c,30\n"}),
+    );
+    let left_id = left["session_id"].as_str().unwrap().to_string();
+    let right = s.call(
+        "load_csv_from_content",
+        json!({"content": "id,name,score\n1,a,10\n2,B,25\n4,d,40\n"}),
+    );
+    let right_id = right["session_id"].as_str().unwrap().to_string();
+
+    // Compare reports added, removed and changed rows.
+    let cmp = s.call(
+        "compare_csv_sessions",
+        json!({"left_session_id": left_id, "right_session_id": right_id, "keys": ["id"]}),
+    );
+    assert_eq!(cmp["success"], true, "compare={cmp}");
+    assert_eq!(cmp["only_left"], 1);
+    assert_eq!(cmp["only_right"], 1);
+    assert_eq!(cmp["changed"], 1);
+    assert_eq!(cmp["unchanged"], 1);
+
+    // Compare can materialize the diff table in a new session.
+    let cmp2 = s.call(
+        "compare_csv_sessions",
+        json!({
+            "left_session_id": left_id,
+            "right_session_id": right_id,
+            "keys": ["id"],
+            "create_diff_session": true
+        }),
+    );
+    let diff_id = cmp2["diff_session_id"].as_str().unwrap().to_string();
+    let diff_info = s.call("get_session_info", json!({"session_id": diff_id}));
+    assert_eq!(diff_info["rows"], 3, "diff={diff_info}");
+
+    // Join creates a new session and leaves the sources untouched.
+    let joined = s.call(
+        "join_sessions",
+        json!({
+            "left_session_id": left_id,
+            "right_session_id": right_id,
+            "how": "inner",
+            "left_on": ["id"],
+            "right_on": ["id"]
+        }),
+    );
+    assert_eq!(joined["success"], true, "join={joined}");
+    assert_eq!(joined["rows"], 2);
+    let left_info = s.call("get_session_info", json!({"session_id": left_id}));
+    assert_eq!(left_info["rows"], 3);
+
+    // Pivot creates a new wide session.
+    let pivot_src = s.call(
+        "load_csv_from_content",
+        json!({"content": "region,quarter,sales\nnorth,Q1,10\nnorth,Q2,20\nsouth,Q1,30\n"}),
+    );
+    let pivot_id = pivot_src["session_id"].as_str().unwrap().to_string();
+    let pivoted = s.call(
+        "pivot_table",
+        json!({
+            "session_id": pivot_id,
+            "index": ["region"],
+            "columns": ["quarter"],
+            "values": "sales",
+            "aggregation": "sum"
+        }),
+    );
+    assert_eq!(pivoted["success"], true, "pivot={pivoted}");
+    assert_eq!(pivoted["rows"], 2);
+    let columns = pivoted["columns"].as_array().unwrap();
+    assert!(
+        columns.iter().any(|name| name == "Q1"),
+        "columns={columns:?}"
+    );
+    assert!(
+        columns.iter().any(|name| name == "Q2"),
+        "columns={columns:?}"
+    );
+
+    // load_data_file reads JSON Lines.
+    let jsonl = dir.path().join("rows.jsonl");
+    std::fs::write(
+        &jsonl,
+        "{\"id\":1,\"name\":\"a\"}\n{\"id\":2,\"name\":\"b\"}\n",
+    )
+    .unwrap();
+    let loaded_jsonl = s.call(
+        "load_data_file",
+        json!({"file_path": jsonl.to_string_lossy()}),
+    );
+    assert_eq!(loaded_jsonl["success"], true, "jsonl={loaded_jsonl}");
+    assert_eq!(loaded_jsonl["rows"], 2);
+
+    // load_data_file reads TSV.
+    let tsv = dir.path().join("rows.tsv");
+    std::fs::write(&tsv, "id\tname\n1\ta\n2\tb\n3\tc\n").unwrap();
+    let loaded_tsv = s.call(
+        "load_data_file",
+        json!({"file_path": tsv.to_string_lossy()}),
+    );
+    assert_eq!(loaded_tsv["success"], true, "tsv={loaded_tsv}");
+    assert_eq!(loaded_tsv["rows"], 3);
+
+    // load_data_file reads Parquet exported from a session.
+    let parquet = dir.path().join("rows.parquet");
+    let exported = s.call(
+        "export_csv",
+        json!({
+            "session_id": left_id,
+            "file_path": parquet.to_string_lossy(),
+            "format": "parquet"
+        }),
+    );
+    assert_eq!(exported["success"], true, "export={exported}");
+    let loaded_parquet = s.call(
+        "load_data_file",
+        json!({"file_path": parquet.to_string_lossy()}),
+    );
+    assert_eq!(loaded_parquet["success"], true, "parquet={loaded_parquet}");
+    assert_eq!(loaded_parquet["rows"], 3);
+
+    // Unknown extensions are rejected instead of guessed.
+    let bad = s.call("load_data_file", json!({"file_path": "x.unknown"}));
+    assert_eq!(bad["code"], "unsupported_format", "bad={bad}");
+}
+
+#[test]
 fn filesystem_tools_work_over_mcp() {
     let dir = tempfile::tempdir().unwrap();
     // The server's working directory is the temp dir, so the default allowlist

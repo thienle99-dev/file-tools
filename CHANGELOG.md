@@ -4,6 +4,16 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 
 ## Unreleased
 
+### 2026-12-09 — Mở rộng CSV: đối chiếu, import và join/pivot
+
+#### Added
+
+- `compare_csv_sessions`: so sánh hai session theo khóa, trả `only_left`, `only_right`, `changed`, `unchanged`, `duplicate_keys`, `missing_keys`, ví dụ có giới hạn và cảnh báo `dtype_mismatch`. Chỉ đọc, ghi một audit entry `COMPARE`; `create_diff_session` tạo session mới chứa bảng khác biệt.
+- `load_data_file`: nạp CSV, TSV, JSON Lines và Parquet thành session, suy định dạng từ phần mở rộng trừ khi caller chỉ rõ. JSONL/Parquet từ chối cột lồng (`unsupported_jsonl_value`, `unsupported_parquet_dtype`); chỉ hỗ trợ utf-8.
+- `join_sessions`: join hai session với `inner`, `left`, `full`, `semi`, `anti`, hậu tố cột trùng tên, trần `max_rows`; kết quả tạo session mới, session nguồn không đổi.
+- `pivot_table`: pivot dài-sang-rộng với `sum`, `mean`, `min`, `max`, `count`, `first`, `last`, trần `max_columns`; kết quả tạo session mới.
+- Bật feature Polars `pivot` và `semi_anti_join`; thêm mã lỗi ổn định cho các tool mới.
+
 ### 2026-12-08 — Phase 3: hủy yêu cầu (cancellation)
 
 #### Added

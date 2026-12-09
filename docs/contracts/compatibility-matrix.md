@@ -144,8 +144,8 @@ Không port các placeholder này. MCP capabilities của Rust chỉ bật tools
 
 | Class | Tool |
 | --- | --- |
-| **D** — mutation, revision undo được, cắt redo, auto-save | `load_csv`, `load_csv_from_url`, `load_csv_from_content`, `filter_rows`, `sort_data`, `select_columns`, `rename_columns`, `add_column`, `remove_columns`, `change_column_type`, `fill_missing_values`, `remove_duplicates`, `update_column`, `group_by_aggregate` |
-| **A** — audit chỉ đọc, không revision, không cắt redo, không auto-save | `health_check`, `get_server_info`, `get_session_info`, `list_sessions`, `get_statistics`, `get_column_statistics`, `get_correlation_matrix`, `get_value_counts`, `detect_outliers`, `profile_data`, `validate_schema`, `check_data_quality`, `find_anomalies`, `get_history`, `get_auto_save_status`, `sessions://active`, `csv://{session_id}/data`, `csv://{session_id}/schema`, `analyze_csv_prompt`, `data_cleaning_prompt` |
+| **D** — mutation, revision undo được, cắt redo, auto-save | `load_csv`, `load_csv_from_url`, `load_csv_from_content`, `load_data_file`, `join_sessions`, `pivot_table`, `filter_rows`, `sort_data`, `select_columns`, `rename_columns`, `add_column`, `remove_columns`, `change_column_type`, `fill_missing_values`, `remove_duplicates`, `update_column`, `group_by_aggregate` |
+| **A** — audit chỉ đọc, không revision, không cắt redo, không auto-save | `health_check`, `get_server_info`, `get_session_info`, `list_sessions`, `compare_csv_sessions`, `get_statistics`, `get_column_statistics`, `get_correlation_matrix`, `get_value_counts`, `detect_outliers`, `profile_data`, `validate_schema`, `check_data_quality`, `find_anomalies`, `get_history`, `get_auto_save_status`, `sessions://active`, `csv://{session_id}/data`, `csv://{session_id}/schema`, `analyze_csv_prompt`, `data_cleaning_prompt` |
 | **U** — điều khiển undo/redo | `undo`, `redo`, `restore_to_operation` |
 | **F** — ghi/xoá file | `export_csv`, `export_history`, `trigger_manual_save`, `configure_auto_save`, `disable_auto_save`, `close_session`, `clear_history` |
 

@@ -483,4 +483,112 @@ impl CsvServer {
             Err(e) => Json(err(e)),
         }
     }
+
+    /// Joins two sessions into a new session.
+    #[tool(
+        description = "Join two CSV sessions on key columns into a new session (inner, left, full, semi, anti)."
+    )]
+    async fn join_sessions(
+        &self,
+        Parameters(p): Parameters<JoinSessionsParams>,
+    ) -> Json<serde_json::Value> {
+        let left = match self.service.frame(&p.left_session_id).await {
+            Ok(frame) => frame,
+            Err(e) => return Json(err(e)),
+        };
+        let right = match self.service.frame(&p.right_session_id).await {
+            Ok(frame) => frame,
+            Err(e) => return Json(err(e)),
+        };
+        let how = p.how.clone().unwrap_or_else(|| "inner".to_string());
+        let suffix = p.suffix.clone().unwrap_or_else(|| "_right".to_string());
+        let max_rows = p.max_rows.unwrap_or(1_000_000).min(10_000_000);
+        let frame = match tf::join_frames(
+            &left,
+            &right,
+            &how,
+            &p.left_on,
+            &p.right_on,
+            &suffix,
+            max_rows,
+        ) {
+            Ok(frame) => frame,
+            Err(e) => return Json(err(e)),
+        };
+        let mut warnings: Vec<String> = Vec::new();
+        if frame.height() > left.height() + right.height() {
+            warnings.push("row_count_grew: duplicate keys expanded the join".to_string());
+        }
+        let session_id = match self.sessions.create().await {
+            Ok(id) => id,
+            Err(e) => return Json(err(ServiceError::Session(e))),
+        };
+        let column_names: Vec<String> = frame
+            .get_column_names()
+            .iter()
+            .map(|name| name.to_string())
+            .collect();
+        match self.service.load(&session_id, frame, None).await {
+            Ok(result) => Json(serde_json::json!({
+                "success": true,
+                "session_id": session_id,
+                "revision_id": result.revision_id,
+                "rows": result.rows,
+                "columns": column_names,
+                "how": how,
+                "warnings": warnings,
+            })),
+            Err(e) => {
+                self.sessions.close(&session_id).await;
+                Json(err(e))
+            }
+        }
+    }
+
+    /// Pivots one session into a new session.
+    #[tool(description = "Pivot a CSV session from long to wide format into a new session.")]
+    async fn pivot_table(
+        &self,
+        Parameters(p): Parameters<PivotTableParams>,
+    ) -> Json<serde_json::Value> {
+        let frame = match self.service.frame(&p.session_id).await {
+            Ok(frame) => frame,
+            Err(e) => return Json(err(e)),
+        };
+        let max_columns = p.max_columns.unwrap_or(1_000).min(10_000);
+        let pivoted = match tf::pivot_frame(
+            &frame,
+            &p.index,
+            &p.columns,
+            &p.values,
+            &p.aggregation,
+            max_columns,
+        ) {
+            Ok(frame) => frame,
+            Err(e) => return Json(err(e)),
+        };
+        let session_id = match self.sessions.create().await {
+            Ok(id) => id,
+            Err(e) => return Json(err(ServiceError::Session(e))),
+        };
+        let column_names: Vec<String> = pivoted
+            .get_column_names()
+            .iter()
+            .map(|name| name.to_string())
+            .collect();
+        match self.service.load(&session_id, pivoted, None).await {
+            Ok(result) => Json(serde_json::json!({
+                "success": true,
+                "session_id": session_id,
+                "revision_id": result.revision_id,
+                "rows": result.rows,
+                "columns": column_names,
+                "aggregation": p.aggregation,
+            })),
+            Err(e) => {
+                self.sessions.close(&session_id).await;
+                Json(err(e))
+            }
+        }
+    }
 }

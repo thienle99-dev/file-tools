@@ -31,6 +31,7 @@ Run `file-tools --command catalog` to regenerate this file.
 | `close_pbix` | `pbix` | Close a PBIX session and release its in-memory package contents. |
 | `close_session` | `csv` | Close and clean up a session. |
 | `compare_archives` | `archive` | Compare two bounded archives by entry name, size and CRC. |
+| `compare_csv_sessions` | `csv` | Compare two CSV sessions by key columns and report added, removed and changed rows. |
 | `compare_workbooks` | `excel` | Compare worksheet names, dimensions, and cell values between workbook sessions. |
 | `configure_auto_save` | `csv` | Configure auto-save settings for a session. |
 | `copy_file` | `filesystem` | Copy one regular file atomically. Refuses to replace an existing destination unless overwrite is true. |
@@ -123,6 +124,7 @@ Run `file-tools --command catalog` to regenerate this file.
 | `insert_excel_columns` | `excel` | Insert one or more columns at a one-based worksheet column index; shifts cells and metadata right. |
 | `insert_excel_rows` | `excel` | Insert one or more rows at a one-based worksheet row index; shifts cells and metadata down. |
 | `inspect_archive` | `archive` | Inspect a bounded ZIP or Office package archive and infer its format. |
+| `join_sessions` | `csv` | Join two CSV sessions on key columns into a new session (inner, left, full, semi, anti). |
 | `list_archive_entries` | `archive` | List validated entries in a bounded ZIP or Office package archive. |
 | `list_files` | `filesystem` | List files and directories inside an allowed root, optionally recursively. Results are capped and report truncated. |
 | `list_report_bookmarks` | `report_layout` | List report bookmarks as a flat tree with parent/depth, target page, hidden visuals and visual override counts. |
@@ -133,6 +135,7 @@ Run `file-tools --command catalog` to regenerate this file.
 | `load_csv` | `csv` | Load a CSV file into a session. |
 | `load_csv_from_content` | `csv` | Load CSV data from string content. |
 | `load_csv_from_url` | `csv` | Load CSV data from a URL. |
+| `load_data_file` | `csv` | Load a CSV, TSV, JSON Lines or Parquet file into a session. |
 | `load_excel` | `excel` | Load every worksheet from an Excel workbook into a multi-sheet session. |
 | `load_pbix` | `pbix` | Load a PBIX ZIP package into a session. Package and uncompressed contents are bounded by the configured file size limit. |
 | `lock_visuals` | `report_layout` | Lock or unlock selected visuals only when an existing boolean lock field is present in the layout schema. Previews unless dry_run=false. |
@@ -145,6 +148,7 @@ Run `file-tools --command catalog` to regenerate this file.
 | `patch_json` | `json_xml` | Apply RFC 6902 JSON Patch operations to a file; dry_run defaults to true and a failed operation writes nothing. |
 | `patch_pbix_component` | `pbix` | Replace the full contents of an existing UTF-8 Report, Metadata, or DiagramLayout component. Binary and DataModel components cannot be patched. |
 | `patch_xml` | `json_xml` | Edit XML by selector using set_text, set_attribute, remove_attribute, remove_element, insert_child or replace_element; dry_run defaults to true. |
+| `pivot_table` | `csv` | Pivot a CSV session from long to wide format into a new session. |
 | `powerbi_dax_dependency` | `powerbi_model` | Build a measure dependency graph by matching bracket references to measures in a static semantic model. |
 | `powerbi_dax_explainer` | `powerbi_model` | Return a structured, heuristic explanation of a measure's DAX expression, functions, and referenced measures. |
 | `powerbi_dax_generator` | `powerbi_model` | Infer a simple DAX measure template from a business requirement when the operation and model objects are unambiguous; returns clarification questions when inference is uncertain. |

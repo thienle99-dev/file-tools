@@ -27,6 +27,18 @@ pub mod codes {
     pub const TYPE_MISMATCH: &str = "type_mismatch";
     /// The MCP client cancelled the request before the mutation committed.
     pub const CANCELLED: &str = "cancelled";
+    pub const INVALID_KEY: &str = "invalid_key";
+    pub const DUPLICATE_KEY: &str = "duplicate_key";
+    pub const KEY_NOT_FOUND: &str = "key_not_found";
+    pub const UNSUPPORTED_FORMAT: &str = "unsupported_format";
+    pub const INVALID_JSONL: &str = "invalid_jsonl";
+    pub const UNSUPPORTED_JSONL_VALUE: &str = "unsupported_jsonl_value";
+    pub const INVALID_PARQUET: &str = "invalid_parquet";
+    pub const UNSUPPORTED_PARQUET_DTYPE: &str = "unsupported_parquet_dtype";
+    pub const INVALID_JOIN_TYPE: &str = "invalid_join_type";
+    pub const INVALID_PIVOT: &str = "invalid_pivot";
+    pub const RESULT_TOO_LARGE: &str = "result_too_large";
+    pub const UNSUPPORTED_ENCODING: &str = "unsupported_encoding";
 }
 
 /// Shared error.
