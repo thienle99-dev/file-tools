@@ -4,6 +4,14 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 
 ## Unreleased
 
+### 2026-12-09 — Chia adapter Excel và structured theo năng lực
+
+#### Changed
+
+- `src/features/excel/tools/cells.rs` (477 dòng, 34 tool) tách theo năng lực thành `cells_range.rs` (12 tool: đọc/ghi ô, range, copy/move, find/replace, merge, used range), `cells_format.rs` (8 tool: format, number format, auto-fit, conditional formatting, freeze panes, page layout, print area), `cells_formula.rs` (6 tool: set/get/validate formula, calculate, dependencies, fill) và `cells_structure.rs` (8 tool: insert/delete rows và columns, row height, column width, row/column visibility).
+- `src/features/structured/tools/routes.rs` (223 dòng) tách thành `json.rs` (6 tool: read, query, patch, validate, format, diff) và `xml.rs` (2 tool: read, patch); helper `structured_error` chuyển vào `structured/tools/mod.rs` để cả hai nhóm dùng chung.
+- Mỗi nhóm có router riêng (`tool_router_excel_cells_range`/`_format`/`_formula`/`_structure`, `tool_router_structured_json`/`_xml`) và được gộp trong `mod.rs` của feature. Tên tool, schema và thứ tự đăng ký không đổi; catalog và test liệt kê tool vẫn khớp.
+
 ### 2026-12-09 — Thu gọn `csv/tools/mod.rs`
 
 #### Changed
