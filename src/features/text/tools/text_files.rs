@@ -34,9 +34,7 @@ impl CsvServer {
             Ok(headings) => Json(
                 serde_json::json!({"success":true,"file_path":p.file_path,"headings":headings.iter().map(|h| serde_json::json!({"level":h.level,"title":h.title,"line":h.line})).collect::<Vec<_>>()}),
             ),
-            Err(e) => Json(
-                serde_json::json!({"success":false,"error":e,"code":e.split(':').next().unwrap_or("io_error")}),
-            ),
+            Err(e) => Json(error_response(&e, "io_error")),
         }
     }
 
@@ -56,9 +54,7 @@ impl CsvServer {
             Ok(content) => Json(
                 serde_json::json!({"success":true,"file_path":p.file_path,"heading":p.heading,"content":content}),
             ),
-            Err(e) => Json(
-                serde_json::json!({"success":false,"error":e,"code":e.split(':').next().unwrap_or("io_error")}),
-            ),
+            Err(e) => Json(error_response(&e, "io_error")),
         }
     }
 
@@ -79,11 +75,7 @@ impl CsvServer {
                 "valid": links.is_empty(),
                 "broken_links": links,
             })),
-            Err(e) => Json(serde_json::json!({
-                "success": false,
-                "error": e,
-                "code": e.split(':').next().unwrap_or("io_error"),
-            })),
+            Err(e) => Json(error_response(&e, "io_error")),
         }
     }
 
@@ -103,11 +95,7 @@ impl CsvServer {
                 "file_path": p.file_path,
                 "links": links,
             })),
-            Err(e) => Json(serde_json::json!({
-                "success": false,
-                "error": e,
-                "code": e.split(':').next().unwrap_or("io_error"),
-            })),
+            Err(e) => Json(error_response(&e, "io_error")),
         }
     }
 
@@ -128,11 +116,7 @@ impl CsvServer {
                 "valid": issues.is_empty(),
                 "issues": issues,
             })),
-            Err(e) => Json(serde_json::json!({
-                "success": false,
-                "error": e,
-                "code": e.split(':').next().unwrap_or("io_error"),
-            })),
+            Err(e) => Json(error_response(&e, "io_error")),
         }
     }
 
@@ -152,11 +136,7 @@ impl CsvServer {
                 "file_path": p.file_path,
                 "toc": toc,
             })),
-            Err(e) => Json(serde_json::json!({
-                "success": false,
-                "error": e,
-                "code": e.split(':').next().unwrap_or("io_error"),
-            })),
+            Err(e) => Json(error_response(&e, "io_error")),
         }
     }
 
@@ -177,11 +157,7 @@ impl CsvServer {
                 "valid": issues.is_empty(),
                 "issues": issues,
             })),
-            Err(e) => Json(serde_json::json!({
-                "success": false,
-                "error": e,
-                "code": e.split(':').next().unwrap_or("io_error"),
-            })),
+            Err(e) => Json(error_response(&e, "io_error")),
         }
     }
 
@@ -199,11 +175,7 @@ impl CsvServer {
                 "file_path": p.file_path,
                 "tables": tables,
             })),
-            Err(e) => Json(serde_json::json!({
-                "success": false,
-                "error": e,
-                "code": e.split(':').next().unwrap_or("io_error"),
-            })),
+            Err(e) => Json(error_response(&e, "io_error")),
         }
     }
 
@@ -223,11 +195,7 @@ impl CsvServer {
                 "file_path": p.file_path,
                 "report": report,
             })),
-            Err(e) => Json(serde_json::json!({
-                "success": false,
-                "error": e,
-                "code": e.split(':').next().unwrap_or("io_error"),
-            })),
+            Err(e) => Json(error_response(&e, "io_error")),
         }
     }
 
@@ -251,11 +219,7 @@ impl CsvServer {
                 "matches": result.matches,
                 "truncated": result.truncated,
             })),
-            Err(e) => Json(serde_json::json!({
-                "success": false,
-                "error": e,
-                "code": e.split(':').next().unwrap_or("io_error"),
-            })),
+            Err(e) => Json(error_response(&e, "io_error")),
         }
     }
     #[tool(
@@ -278,11 +242,7 @@ impl CsvServer {
                 "file_path": p.file_path,
                 "heading": p.heading,
             })),
-            Err(e) => Json(serde_json::json!({
-                "success": false,
-                "error": e,
-                "code": e.split(':').next().unwrap_or("io_error"),
-            })),
+            Err(e) => Json(error_response(&e, "io_error")),
         }
     }
 }

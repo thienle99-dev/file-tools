@@ -6,16 +6,7 @@ mod xml;
 
 /// Coded error response shared by the JSON and XML tool groups.
 pub(crate) fn structured_error(error: String) -> Json<serde_json::Value> {
-    let code = error
-        .split(':')
-        .next()
-        .unwrap_or("structured_error")
-        .to_string();
-    Json(serde_json::json!({
-        "success": false,
-        "error": error,
-        "code": code,
-    }))
+    Json(error_response(&error, "structured_error"))
 }
 
 pub(crate) fn router() -> rmcp::handler::server::router::tool::ToolRouter<CsvServer> {

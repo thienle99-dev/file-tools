@@ -48,11 +48,13 @@ use dto::*;
 
 pub use discovery::ToolMode;
 
+pub(crate) use crate::features::adapter::{coded_error, error_response, result_response};
+
 /// Shared MCP adapter surface used by feature-owned tool modules.
 pub(crate) mod prelude {
     pub(crate) use super::dto::*;
     pub(crate) use super::{
-        archive_result, cell_tool_response, decode_hex, error_code_from_message, CsvServer,
+        archive_result, cell_tool_response, coded_error, decode_hex, error_response, CsvServer,
     };
     pub(crate) use rmcp::handler::server::wrapper::{Json, Parameters};
     pub(crate) use rmcp::{tool, tool_router};
@@ -119,17 +121,12 @@ fn err(e: ServiceError) -> serde_json::Value {
 }
 
 fn validation_error(error: String) -> serde_json::Value {
-    let code = error_code_from_message(&error).to_string();
-    serde_json::json!({"success": false, "error": error, "code": code})
+    error_response(&error, "validation_error")
 }
 
+/// Result envelope for the archive and cell tool groups.
 pub(crate) fn archive_result<T: Serialize>(result: Result<T, String>) -> Json<serde_json::Value> {
-    match result {
-        Ok(value) => Json(serde_json::json!({"success": true, "result": value})),
-        Err(error) => Json(
-            serde_json::json!({"success": false, "error": error, "code": error_code_from_message(&error)}),
-        ),
-    }
+    result_response(result, "validation_error")
 }
 
 pub(crate) fn decode_hex(value: &str) -> Result<Vec<u8>, String> {
@@ -153,12 +150,6 @@ pub(crate) fn decode_hex(value: &str) -> Result<Vec<u8>, String> {
         .collect()
 }
 
-pub(crate) fn error_code_from_message(error: &str) -> &str {
-    error
-        .split_once(':')
-        .map(|(code, _)| code)
-        .unwrap_or("validation_error")
-}
 #[tool_router(router = tool_router_core, vis = "pub(crate)")]
 impl CsvServer {
     pub fn tool_catalog_markdown() -> String {
@@ -350,12 +341,7 @@ impl CsvServer {
 pub(crate) fn cell_tool_response(
     result: Result<serde_json::Value, String>,
 ) -> Json<serde_json::Value> {
-    match result {
-        Ok(value) => Json(serde_json::json!({"success": true, "result": value})),
-        Err(error) => Json(
-            serde_json::json!({"success": false, "error": error, "code": error.split(':').next().unwrap_or("excel_cell_error")}),
-        ),
-    }
+    result_response(result, "excel_cell_error")
 }
 
 impl ServerHandler for CsvServer {

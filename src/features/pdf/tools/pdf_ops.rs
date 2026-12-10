@@ -3,11 +3,7 @@
 use super::*;
 
 fn pdf_error(error: crate::features::pdf::document::PdfError) -> serde_json::Value {
-    serde_json::json!({
-        "success": false,
-        "error": error.to_string(),
-        "code": error.code(),
-    })
+    coded_error(error.code(), error)
 }
 
 #[tool_router(router = tool_router_pdf, vis = "pub(crate)")]

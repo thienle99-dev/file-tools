@@ -21,11 +21,7 @@ impl CsvServer {
                 Ok(info) => Json(serde_json::json!({"success": true, "workbook": info})),
                 Err(error) => Json(serde_json::json!({"success": false, "error": error})),
             },
-            Err(error) => Json(serde_json::json!({
-                "success": false,
-                "error": error,
-                "code": error.split(':').next().unwrap_or("excel_read_error"),
-            })),
+            Err(error) => Json(error_response(&error, "excel_read_error")),
         }
     }
 
@@ -39,11 +35,7 @@ impl CsvServer {
                 Ok(info) => Json(serde_json::json!({"success": true, "workbook": info})),
                 Err(error) => Json(serde_json::json!({"success": false, "error": error})),
             },
-            Err(error) => Json(serde_json::json!({
-                "success": false,
-                "error": error,
-                "code": error.split(':').next().unwrap_or("excel_error"),
-            })),
+            Err(error) => Json(error_response(&error, "excel_error")),
         }
     }
 
@@ -82,11 +74,7 @@ impl CsvServer {
                 "file_path": path.to_string_lossy(),
                 "bytes": bytes,
             })),
-            Err(error) => Json(serde_json::json!({
-                "success": false,
-                "error": error,
-                "code": error.split(':').next().unwrap_or("excel_write_error"),
-            })),
+            Err(error) => Json(error_response(&error, "excel_write_error")),
         }
     }
 
@@ -112,11 +100,7 @@ impl CsvServer {
                 "sheet_name": p.sheet_name,
                 "bytes": bytes,
             })),
-            Err(error) => Json(serde_json::json!({
-                "success": false,
-                "error": error,
-                "code": error.split(':').next().unwrap_or("excel_export_error"),
-            })),
+            Err(error) => Json(error_response(&error, "excel_export_error")),
         }
     }
 
@@ -143,11 +127,7 @@ impl CsvServer {
                 Ok(info) => Json(serde_json::json!({"success": true, "workbook": info})),
                 Err(error) => Json(serde_json::json!({"success": false, "error": error})),
             },
-            Err(error) => Json(serde_json::json!({
-                "success": false,
-                "error": error,
-                "code": error.split(':').next().unwrap_or("invalid_workbook"),
-            })),
+            Err(error) => Json(error_response(&error, "invalid_workbook")),
         }
     }
 
@@ -168,11 +148,7 @@ impl CsvServer {
             .await
         {
             Ok(comparison) => Json(serde_json::json!({"success": true, "comparison": comparison})),
-            Err(error) => Json(serde_json::json!({
-                "success": false,
-                "error": error,
-                "code": error.split(':').next().unwrap_or("excel_compare_error"),
-            })),
+            Err(error) => Json(error_response(&error, "excel_compare_error")),
         }
     }
 
@@ -185,9 +161,7 @@ impl CsvServer {
     ) -> Json<serde_json::Value> {
         match self.workbooks.list_sheets(&p.workbook_id).await {
             Ok(sheets) => Json(serde_json::json!({"success": true, "result": sheets})),
-            Err(error) => Json(
-                serde_json::json!({"success": false, "error": error, "code": error.split(':').next().unwrap_or("invalid_workbook")}),
-            ),
+            Err(error) => Json(error_response(&error, "invalid_workbook")),
         }
     }
 
@@ -204,9 +178,7 @@ impl CsvServer {
             .await
         {
             Ok(sheet) => Json(serde_json::json!({"success": true, "sheet": sheet})),
-            Err(error) => Json(
-                serde_json::json!({"success": false, "error": error, "code": error.split(':').next().unwrap_or("sheet_not_found")}),
-            ),
+            Err(error) => Json(error_response(&error, "sheet_not_found")),
         }
     }
 
@@ -221,9 +193,7 @@ impl CsvServer {
             .await
         {
             Ok(sheet) => Json(serde_json::json!({"success": true, "sheet": sheet})),
-            Err(error) => Json(
-                serde_json::json!({"success": false, "error": error, "code": error.split(':').next().unwrap_or("excel_error")}),
-            ),
+            Err(error) => Json(error_response(&error, "excel_error")),
         }
     }
 
@@ -240,9 +210,7 @@ impl CsvServer {
             .await
         {
             Ok(sheet) => Json(serde_json::json!({"success": true, "sheet": sheet})),
-            Err(error) => Json(
-                serde_json::json!({"success": false, "error": error, "code": error.split(':').next().unwrap_or("sheet_not_found")}),
-            ),
+            Err(error) => Json(error_response(&error, "sheet_not_found")),
         }
     }
 
@@ -257,9 +225,7 @@ impl CsvServer {
             .await
         {
             Ok(sheet) => Json(serde_json::json!({"success": true, "sheet": sheet})),
-            Err(error) => Json(
-                serde_json::json!({"success": false, "error": error, "code": error.split(':').next().unwrap_or("sheet_error")}),
-            ),
+            Err(error) => Json(error_response(&error, "sheet_error")),
         }
     }
 
@@ -276,9 +242,7 @@ impl CsvServer {
             .await
         {
             Ok(sheet) => Json(serde_json::json!({"success": true, "sheet": sheet})),
-            Err(error) => Json(
-                serde_json::json!({"success": false, "error": error, "code": error.split(':').next().unwrap_or("sheet_error")}),
-            ),
+            Err(error) => Json(error_response(&error, "sheet_error")),
         }
     }
 
@@ -293,9 +257,7 @@ impl CsvServer {
             .await
         {
             Ok(sheet) => Json(serde_json::json!({"success": true, "sheet": sheet})),
-            Err(error) => Json(
-                serde_json::json!({"success": false, "error": error, "code": error.split(':').next().unwrap_or("sheet_error")}),
-            ),
+            Err(error) => Json(error_response(&error, "sheet_error")),
         }
     }
 
@@ -312,9 +274,7 @@ impl CsvServer {
             .await
         {
             Ok(sheet) => Json(serde_json::json!({"success": true, "sheet": sheet})),
-            Err(error) => Json(
-                serde_json::json!({"success": false, "error": error, "code": error.split(':').next().unwrap_or("sheet_error")}),
-            ),
+            Err(error) => Json(error_response(&error, "sheet_error")),
         }
     }
 
@@ -331,9 +291,7 @@ impl CsvServer {
             .await
         {
             Ok(sheet) => Json(serde_json::json!({"success": true, "sheet": sheet})),
-            Err(error) => Json(
-                serde_json::json!({"success": false, "error": error, "code": error.split(':').next().unwrap_or("sheet_error")}),
-            ),
+            Err(error) => Json(error_response(&error, "sheet_error")),
         }
     }
 
@@ -350,9 +308,7 @@ impl CsvServer {
             .await
         {
             Ok(sheet) => Json(serde_json::json!({"success": true, "sheet": sheet})),
-            Err(error) => Json(
-                serde_json::json!({"success": false, "error": error, "code": error.split(':').next().unwrap_or("sheet_error")}),
-            ),
+            Err(error) => Json(error_response(&error, "sheet_error")),
         }
     }
 }

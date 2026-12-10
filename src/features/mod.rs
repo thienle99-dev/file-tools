@@ -1,5 +1,6 @@
 //! Feature modules and the application-wide tool registration list.
 
+pub(crate) mod adapter;
 pub mod csv;
 pub mod excel;
 pub mod filesystem;

@@ -3,11 +3,7 @@
 use super::*;
 
 fn fs_error(error: crate::features::filesystem::paths::FsError) -> serde_json::Value {
-    serde_json::json!({
-        "success": false,
-        "error": error.to_string(),
-        "code": error.code(),
-    })
+    coded_error(error.code(), error)
 }
 
 #[tool_router(router = tool_router_filesystem, vis = "pub(crate)")]

@@ -22,11 +22,7 @@ impl CsvServer {
                 "next_line": result.next_line,
                 "total_lines": result.total_lines,
             })),
-            Err(e) => Json(serde_json::json!({
-                "success": false,
-                "error": e,
-                "code": e.split(':').next().unwrap_or("io_error"),
-            })),
+            Err(e) => Json(error_response(&e, "io_error")),
         }
     }
 
@@ -51,11 +47,7 @@ impl CsvServer {
                 "applied": result.applied,
                 "diff": result.diff,
             })),
-            Err(e) => Json(serde_json::json!({
-                "success": false,
-                "error": e,
-                "code": e.split(':').next().unwrap_or("io_error"),
-            })),
+            Err(e) => Json(error_response(&e, "io_error")),
         }
     }
 
@@ -73,11 +65,7 @@ impl CsvServer {
                 "identical": diff.is_empty(),
                 "diff": diff,
             })),
-            Err(e) => Json(serde_json::json!({
-                "success": false,
-                "error": e,
-                "code": e.split(':').next().unwrap_or("io_error"),
-            })),
+            Err(e) => Json(error_response(&e, "io_error")),
         }
     }
 
@@ -96,11 +84,7 @@ impl CsvServer {
             Ok(bytes) => {
                 Json(serde_json::json!({"success": true, "file_path": p.file_path, "bytes": bytes}))
             }
-            Err(e) => Json(serde_json::json!({
-                "success": false,
-                "error": e,
-                "code": e.split(':').next().unwrap_or("io_error"),
-            })),
+            Err(e) => Json(error_response(&e, "io_error")),
         }
     }
 
@@ -120,11 +104,7 @@ impl CsvServer {
             p.max_results.unwrap_or(200),
         ) {
             Ok(result) => Json(serde_json::json!({"success": true, "result": result})),
-            Err(e) => Json(serde_json::json!({
-                "success": false,
-                "error": e,
-                "code": e.split(':').next().unwrap_or("io_error"),
-            })),
+            Err(e) => Json(error_response(&e, "io_error")),
         }
     }
 
@@ -142,11 +122,7 @@ impl CsvServer {
             .collect::<Vec<_>>();
         match crate::features::text::batch_read_files(&paths, self.info.max_file_size_bytes) {
             Ok(files) => Json(serde_json::json!({"success": true, "files": files})),
-            Err(e) => Json(serde_json::json!({
-                "success": false,
-                "error": e,
-                "code": e.split(':').next().unwrap_or("io_error"),
-            })),
+            Err(e) => Json(error_response(&e, "io_error")),
         }
     }
 
@@ -173,11 +149,7 @@ impl CsvServer {
             p.dry_run.unwrap_or(true),
         ) {
             Ok(result) => Json(serde_json::json!({"success": true, "patches": result})),
-            Err(e) => Json(serde_json::json!({
-                "success": false,
-                "error": e,
-                "code": e.split(':').next().unwrap_or("io_error"),
-            })),
+            Err(e) => Json(error_response(&e, "io_error")),
         }
     }
 
@@ -194,11 +166,7 @@ impl CsvServer {
             p.max_entries.unwrap_or(500),
         ) {
             Ok(tree) => Json(serde_json::json!({"success": true, "tree": tree})),
-            Err(e) => Json(serde_json::json!({
-                "success": false,
-                "error": e,
-                "code": e.split(':').next().unwrap_or("io_error"),
-            })),
+            Err(e) => Json(error_response(&e, "io_error")),
         }
     }
 
@@ -226,11 +194,7 @@ impl CsvServer {
             p.overwrite.unwrap_or(false),
         ) {
             Ok(result) => Json(serde_json::json!({"success": true, "result": result})),
-            Err(e) => Json(serde_json::json!({
-                "success": false,
-                "error": e,
-                "code": e.split(':').next().unwrap_or("io_error"),
-            })),
+            Err(e) => Json(error_response(&e, "io_error")),
         }
     }
 }

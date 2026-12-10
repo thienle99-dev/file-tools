@@ -88,9 +88,7 @@ impl CsvServer {
                 &content,
                 p.dry_run.unwrap_or(true),
             )),
-            Err(e) => Json(
-                serde_json::json!({"success":false,"error":e,"code":error_code_from_message(&e)}),
-            ),
+            Err(e) => Json(error_response(&e, "validation_error")),
         }
     }
 

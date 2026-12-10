@@ -4,6 +4,15 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 
 ## Unreleased
 
+### 2026-12-10 — Chuẩn hóa lỗi và response của adapter
+
+#### Changed
+
+- Thêm `src/features/adapter.rs`: tầng adapter dùng chung với `error_response(error, fallback)` (map `code: message` → `code`, giữ fallback riêng từng nhóm), `result_response(result, fallback)`, `ok_result(value)` và `coded_error(code, error)` cho lỗi có kiểu. Cấu trúc JSON public giữ nguyên `{"success", "error", "code"}`.
+- Bỏ cách tự tách chuỗi tại dấu `:` ở từng nhóm: `text/tools/text_files.rs` (11 chỗ), `text/tools/file_ops.rs` (9), `excel/tools/workbook.rs` (16), `csv/tools/csv_data.rs` (4), `text/tools/archive_ops.rs` (1). Fallback mã lỗi từng chỗ (`io_error`, `excel_read_error`, `sheet_not_found`, `inspection_error`, …) được giữ nguyên.
+- `csv/tools/mod.rs`: `archive_result`, `cell_tool_response`, `validation_error` thành wrapper mỏng trên `result_response`/`error_response`; prelude re-export helper dùng chung. `structured/tools/mod.rs`, `pdf/tools/pdf_ops.rs`, `filesystem/tools/file_ops.rs` dùng `error_response`/`coded_error`.
+- Thêm 3 unit test cho adapter; lib 251/251, `csv_flow` 41/41, `mcp_transports` 9/9, `autosave_flow` 14/14.
+
 ### 2026-12-10 — Test mạng tự bỏ qua khi môi trường chặn bind loopback
 
 #### Changed

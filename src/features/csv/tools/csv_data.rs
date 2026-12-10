@@ -246,11 +246,7 @@ impl CsvServer {
             Ok(data) => {
                 Json(serde_json::json!({"success": true, "session_id": p.session_id, "data": data}))
             }
-            Err(error) => Json(serde_json::json!({
-                "success": false,
-                "error": error,
-                "code": error.split(':').next().unwrap_or("inspection_error"),
-            })),
+            Err(error) => Json(error_response(&error, "inspection_error")),
         }
     }
 
@@ -291,11 +287,7 @@ impl CsvServer {
                 "session_id": p.session_id,
                 "description": description,
             })),
-            Err(error) => Json(serde_json::json!({
-                "success": false,
-                "error": error,
-                "code": error.split(':').next().unwrap_or("inspection_error"),
-            })),
+            Err(error) => Json(error_response(&error, "inspection_error")),
         }
     }
 
@@ -319,11 +311,7 @@ impl CsvServer {
                 "session_id": p.session_id,
                 "result": values,
             })),
-            Err(error) => Json(serde_json::json!({
-                "success": false,
-                "error": error,
-                "code": error.split(':').next().unwrap_or("inspection_error"),
-            })),
+            Err(error) => Json(error_response(&error, "inspection_error")),
         }
     }
 
@@ -481,11 +469,7 @@ impl CsvServer {
                     "profile": profile,
                 }))
             }
-            Err(error) => Json(serde_json::json!({
-                "success": false,
-                "error": error,
-                "code": error.split(':').next().unwrap_or("inspection_error"),
-            })),
+            Err(error) => Json(error_response(&error, "inspection_error")),
         }
     }
 
