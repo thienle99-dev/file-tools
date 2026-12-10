@@ -20,8 +20,20 @@ struct HttpServer {
 }
 
 impl HttpServer {
-    fn start(mode: &str) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("reserve port");
+    /// Reserve a loopback port and start the HTTP server.
+    ///
+    /// Returns `None` when the environment forbids binding (for example a
+    /// restricted sandbox), so the HTTP test is skipped instead of failing on
+    /// an environment limit. Any other bind error still panics.
+    fn start(mode: &str) -> Option<Self> {
+        let listener = match TcpListener::bind("127.0.0.1:0") {
+            Ok(listener) => listener,
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                eprintln!("skipped: loopback TCP bind not permitted ({error})");
+                return None;
+            }
+            Err(error) => panic!("reserve port: {error}"),
+        };
         let port = listener.local_addr().unwrap().port();
         drop(listener);
         let child = Command::new(bin_path())
@@ -42,10 +54,10 @@ impl HttpServer {
             .stderr(Stdio::null())
             .spawn()
             .expect("spawn HTTP server");
-        Self {
+        Some(Self {
             child,
             endpoint: format!("http://127.0.0.1:{port}/mcp"),
-        }
+        })
     }
 }
 
@@ -117,7 +129,9 @@ async fn initialize_http(client: &reqwest::Client, endpoint: &str) -> (String, V
 
 #[tokio::test]
 async fn streamable_http_serves_discovery_and_checks_origin() {
-    let server = HttpServer::start("discovery");
+    let Some(server) = HttpServer::start("discovery") else {
+        return;
+    };
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(5))
         .build()
@@ -200,7 +214,9 @@ async fn streamable_http_serves_discovery_and_checks_origin() {
         .unwrap();
     assert_eq!(forbidden_host.status(), reqwest::StatusCode::FORBIDDEN);
 
-    let full_server = HttpServer::start("full");
+    let Some(full_server) = HttpServer::start("full") else {
+        return;
+    };
     let (full_session_id, _) = initialize_http(&client, &full_server.endpoint).await;
     let full_list = client
         .post(&full_server.endpoint)

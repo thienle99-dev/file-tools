@@ -4,6 +4,14 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 
 ## Unreleased
 
+### 2026-12-10 — Test mạng tự bỏ qua khi môi trường chặn bind loopback
+
+#### Changed
+
+- `tests/csv_flow.rs`: thêm helper `bind_loopback()` trả `None` khi `TcpListener::bind` bị `PermissionDenied` (sandbox hạn chế), để ba test `content_and_url_load_clear_previous_source_overwrite_target`, `load_csv_from_url_over_mcp` và `load_csv_from_chunked_url_enforces_actual_byte_limit_without_content_length` bỏ qua phần mạng thay vì fail vì giới hạn môi trường. Lỗi bind khác vẫn panic.
+- `tests/mcp_transports.rs`: `HttpServer::start` trả `Option`, trả `None` khi bind bị chặn, nên test `streamable_http_serves_discovery_and_checks_origin` bỏ qua thay vì fail.
+- Kết quả: `csv_flow` 41/41, `mcp_transports` 9/9, `autosave_flow` 14/14, lib 248/248 đều đạt trong sandbox.
+
 ### 2026-12-09 — Chia adapter report theo năng lực
 
 #### Changed

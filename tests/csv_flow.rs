@@ -10,6 +10,22 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use polars::prelude::{ParquetReader, SerReader};
 use serde_json::{json, Value};
 
+/// Bind a loopback listener for the URL-serving tests.
+///
+/// Returns `None` when the environment forbids binding (for example a
+/// restricted sandbox), so the network half of a test is skipped instead of
+/// failing on an environment limit. Any other bind error still panics.
+fn bind_loopback() -> Option<std::net::TcpListener> {
+    match std::net::TcpListener::bind("127.0.0.1:0") {
+        Ok(listener) => Some(listener),
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            eprintln!("skipped: loopback TCP bind not permitted ({error})");
+            None
+        }
+        Err(error) => panic!("bind: {error}"),
+    }
+}
+
 struct Server {
     child: Child,
     stdin: ChildStdin,
@@ -640,7 +656,6 @@ fn load_from_content_works() {
 #[test]
 fn content_and_url_load_clear_previous_source_overwrite_target() {
     use std::io::{Read, Write};
-    use std::net::TcpListener;
 
     let dir = tempfile::tempdir().unwrap();
     let csv = write_csv(dir.path(), "source.csv", SAMPLE);
@@ -660,7 +675,10 @@ fn content_and_url_load_clear_previous_source_overwrite_target() {
     );
     assert_eq!(std::fs::read(&csv).unwrap(), source_bytes);
 
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    // The URL half needs a loopback listener; skip it where binding is blocked.
+    let Some(listener) = bind_loopback() else {
+        return;
+    };
     let address = listener.local_addr().unwrap();
     let body = "name,value\nurl,9\n".to_string();
     let url_server = std::thread::spawn(move || {
@@ -1127,10 +1145,11 @@ fn export_csv_formats_over_mcp() {
 #[test]
 fn load_csv_from_url_over_mcp() {
     use std::io::{Read, Write};
-    use std::net::TcpListener;
 
     // Serve one CSV response from a local TCP listener.
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let Some(listener) = bind_loopback() else {
+        return;
+    };
     let addr = listener.local_addr().unwrap();
     let body = "name,dept,salary\nAn,Eng,100\nBinh,Eng,200\n";
     let server = std::thread::spawn(move || {
@@ -1161,10 +1180,11 @@ fn load_csv_from_url_over_mcp() {
 #[test]
 fn load_csv_from_chunked_url_enforces_actual_byte_limit_without_content_length() {
     use std::io::{Read, Write};
-    use std::net::TcpListener;
 
     let dir = tempfile::tempdir().unwrap();
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let Some(listener) = bind_loopback() else {
+        return;
+    };
     let addr = listener.local_addr().unwrap();
     let body = format!("value\n{}\n", "x".repeat(1024 * 1024));
     let server = std::thread::spawn(move || {
