@@ -6,7 +6,7 @@ use crate::features::report::*;
 use serde_json::Value;
 
 #[tool_router(router = tool_router_report_format, vis = "pub(crate)")]
-impl CsvServer {
+impl FileToolsServer {
     #[tool(
         description = "Read the formatting buckets (objects, vcObjects and visualStyles) for a visual."
     )]

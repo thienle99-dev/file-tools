@@ -3,14 +3,14 @@
 use super::*;
 
 #[tool_router(router = tool_router_excel_cells_range, vis = "pub(crate)")]
-impl CsvServer {
+impl FileToolsServer {
     #[tool(description = "Read a cell value and its formula and format metadata.")]
     async fn read_cell(
         &self,
         Parameters(p): Parameters<ReadCellParams>,
     ) -> Json<serde_json::Value> {
         cell_tool_response(
-            self.workbooks
+            self.excel
                 .read_cell(&p.workbook_id, &p.sheet_name, &p.cell)
                 .await,
         )
@@ -21,7 +21,7 @@ impl CsvServer {
         Parameters(p): Parameters<WriteCellParams>,
     ) -> Json<serde_json::Value> {
         cell_tool_response(
-            self.workbooks
+            self.excel
                 .write_cell(&p.workbook_id, &p.sheet_name, &p.cell, p.value, p.formula)
                 .await,
         )
@@ -32,7 +32,7 @@ impl CsvServer {
         Parameters(p): Parameters<ReadRangeParams>,
     ) -> Json<serde_json::Value> {
         cell_tool_response(
-            self.workbooks
+            self.excel
                 .read_range(&p.workbook_id, &p.sheet_name, &p.range)
                 .await,
         )
@@ -45,7 +45,7 @@ impl CsvServer {
         Parameters(p): Parameters<WriteRangeParams>,
     ) -> Json<serde_json::Value> {
         cell_tool_response(
-            self.workbooks
+            self.excel
                 .write_range(&p.workbook_id, &p.sheet_name, &p.range, p.values)
                 .await,
         )
@@ -58,7 +58,7 @@ impl CsvServer {
         Parameters(p): Parameters<ClearRangeParams>,
     ) -> Json<serde_json::Value> {
         cell_tool_response(
-            self.workbooks
+            self.excel
                 .clear_range(
                     &p.workbook_id,
                     &p.sheet_name,
@@ -76,7 +76,7 @@ impl CsvServer {
         Parameters(p): Parameters<CopyRangeParams>,
     ) -> Json<serde_json::Value> {
         cell_tool_response(
-            self.workbooks
+            self.excel
                 .copy_range(&p.workbook_id, &p.sheet_name, &p.range, &p.destination_cell)
                 .await,
         )
@@ -87,7 +87,7 @@ impl CsvServer {
         Parameters(p): Parameters<MoveRangeParams>,
     ) -> Json<serde_json::Value> {
         cell_tool_response(
-            self.workbooks
+            self.excel
                 .move_range(&p.workbook_id, &p.sheet_name, &p.range, &p.destination_cell)
                 .await,
         )
@@ -100,7 +100,7 @@ impl CsvServer {
         Parameters(p): Parameters<FindCellsParams>,
     ) -> Json<serde_json::Value> {
         cell_tool_response(
-            self.workbooks
+            self.excel
                 .find_cells(
                     &p.workbook_id,
                     &p.sheet_name,
@@ -119,7 +119,7 @@ impl CsvServer {
         Parameters(p): Parameters<ReplaceCellsParams>,
     ) -> Json<serde_json::Value> {
         cell_tool_response(
-            self.workbooks
+            self.excel
                 .replace_cells(
                     &p.workbook_id,
                     &p.sheet_name,
@@ -139,7 +139,7 @@ impl CsvServer {
         Parameters(p): Parameters<MergeCellsParams>,
     ) -> Json<serde_json::Value> {
         cell_tool_response(
-            self.workbooks
+            self.excel
                 .merge_cells(&p.workbook_id, &p.sheet_name, &p.range)
                 .await,
         )
@@ -150,7 +150,7 @@ impl CsvServer {
         Parameters(p): Parameters<UnmergeCellsParams>,
     ) -> Json<serde_json::Value> {
         cell_tool_response(
-            self.workbooks
+            self.excel
                 .unmerge_cells(&p.workbook_id, &p.sheet_name, &p.range)
                 .await,
         )
@@ -161,7 +161,7 @@ impl CsvServer {
         Parameters(p): Parameters<GetUsedRangeParams>,
     ) -> Json<serde_json::Value> {
         cell_tool_response(
-            self.workbooks
+            self.excel
                 .get_used_range(&p.workbook_id, &p.sheet_name)
                 .await,
         )

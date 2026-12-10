@@ -3,7 +3,7 @@
 use super::*;
 
 #[tool_router(router = tool_router_excel_cells_structure, vis = "pub(crate)")]
-impl CsvServer {
+impl FileToolsServer {
     #[tool(
         description = "Insert one or more rows at a one-based worksheet row index; shifts cells and metadata down."
     )]
@@ -12,7 +12,7 @@ impl CsvServer {
         Parameters(p): Parameters<EditExcelDimensionParams>,
     ) -> Json<serde_json::Value> {
         cell_tool_response(
-            self.workbooks
+            self.excel
                 .edit_excel_rows(&p.workbook_id, &p.sheet_name, p.start, p.count, true)
                 .await,
         )
@@ -25,7 +25,7 @@ impl CsvServer {
         Parameters(p): Parameters<EditExcelDimensionParams>,
     ) -> Json<serde_json::Value> {
         cell_tool_response(
-            self.workbooks
+            self.excel
                 .edit_excel_rows(&p.workbook_id, &p.sheet_name, p.start, p.count, false)
                 .await,
         )
@@ -38,7 +38,7 @@ impl CsvServer {
         Parameters(p): Parameters<EditExcelDimensionParams>,
     ) -> Json<serde_json::Value> {
         cell_tool_response(
-            self.workbooks
+            self.excel
                 .edit_excel_columns(&p.workbook_id, &p.sheet_name, p.start, p.count, true)
                 .await,
         )
@@ -51,7 +51,7 @@ impl CsvServer {
         Parameters(p): Parameters<EditExcelDimensionParams>,
     ) -> Json<serde_json::Value> {
         cell_tool_response(
-            self.workbooks
+            self.excel
                 .edit_excel_columns(&p.workbook_id, &p.sheet_name, p.start, p.count, false)
                 .await,
         )
@@ -62,7 +62,7 @@ impl CsvServer {
         Parameters(p): Parameters<SetRowHeightParams>,
     ) -> Json<serde_json::Value> {
         cell_tool_response(
-            self.workbooks
+            self.excel
                 .set_row_height(&p.workbook_id, &p.sheet_name, p.row, p.height)
                 .await,
         )
@@ -73,7 +73,7 @@ impl CsvServer {
         Parameters(p): Parameters<SetColumnWidthParams>,
     ) -> Json<serde_json::Value> {
         cell_tool_response(
-            self.workbooks
+            self.excel
                 .set_column_width(&p.workbook_id, &p.sheet_name, p.column, p.width)
                 .await,
         )
@@ -84,7 +84,7 @@ impl CsvServer {
         Parameters(p): Parameters<SetRowVisibilityParams>,
     ) -> Json<serde_json::Value> {
         cell_tool_response(
-            self.workbooks
+            self.excel
                 .set_row_visibility(&p.workbook_id, &p.sheet_name, p.row, p.hidden)
                 .await,
         )
@@ -95,7 +95,7 @@ impl CsvServer {
         Parameters(p): Parameters<SetColumnVisibilityParams>,
     ) -> Json<serde_json::Value> {
         cell_tool_response(
-            self.workbooks
+            self.excel
                 .set_column_visibility(&p.workbook_id, &p.sheet_name, p.column, p.hidden)
                 .await,
         )

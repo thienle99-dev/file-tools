@@ -3,11 +3,12 @@
 //! Owns the schema, input validation, output formatting and MCP error mapping.
 //! Tool names and schemas follow the compatibility matrix.
 //!
-//! This module keeps the shared server state ([`CsvServer`]), the core tools and
-//! the router wiring. Discovery/registry lives in [`discovery`] and the
-//! CSV/TSV/JSONL/Parquet readers plus the bounded URL fetcher live in
-//! [`loaders`]; each tool group adapter (`csv_data`, `csv_transform`, ...) only
-//! takes parameters, calls the service and formats the response.
+//! The neutral server state ([`FileToolsServer`]) and the discovery/registry
+//! live in [`crate::features::server_state`] and [`crate::features::discovery`].
+//! This module keeps the CSV core tools, the CSV router wiring and the
+//! CSV/TSV/JSONL/Parquet readers plus the bounded URL fetcher in [`loaders`];
+//! each tool group adapter (`csv_data`, `csv_transform`, ...) only takes
+//! parameters, calls the service and formats the response.
 
 pub mod dto;
 
@@ -16,66 +17,24 @@ mod csv_data;
 mod csv_history;
 mod csv_persistence;
 mod csv_transform;
-mod discovery;
 mod loaders;
 
 use std::sync::Arc;
 
-use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::{Json, Parameters};
-use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, Implementation, ListToolsResult,
-    PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
-};
-use rmcp::service::RequestContext;
-use rmcp::RoleServer;
-use rmcp::{tool, tool_router, ServerHandler};
+use rmcp::{tool, tool_router};
 use schemars::JsonSchema;
 use serde::Serialize;
 
-use crate::config::Config;
-use crate::features::csv::analysis::compare::{compare_sessions, diff_frame, CompareOptions};
-use crate::features::csv::engine::transformations as tf;
-use crate::features::csv::service::{CsvService, ServiceError};
-use crate::features::csv::session::manager::SessionManager;
-use crate::features::excel::WorkbookManager;
-use crate::features::pbix::PbixManager;
-use crate::server::ServerInfo;
+use crate::features::csv::service::ServiceError;
+use crate::features::discovery::tool_group;
 use crate::shared::file_io::write_coordinator::WriteCoordinator;
 
-use discovery::{tool_group, ToolRegistry};
 use dto::*;
 
-pub use discovery::ToolMode;
+use crate::features::server_state::FileToolsServer;
 
-pub(crate) use crate::features::adapter::{coded_error, error_response, result_response};
-
-/// Shared MCP adapter surface used by feature-owned tool modules.
-pub(crate) mod prelude {
-    pub(crate) use super::dto::*;
-    pub(crate) use super::{
-        archive_result, cell_tool_response, coded_error, decode_hex, error_response, CsvServer,
-    };
-    pub(crate) use rmcp::handler::server::wrapper::{Json, Parameters};
-    pub(crate) use rmcp::{tool, tool_router};
-    pub(crate) use serde::Serialize;
-    pub(crate) use serde_json;
-}
-
-/// Shared server state, passed into every tool.
-#[derive(Clone)]
-pub struct CsvServer {
-    pub(crate) info: ServerInfo,
-    pub(crate) service: Arc<CsvService>,
-    pub(crate) sessions: Arc<SessionManager>,
-    pub(crate) coordinator: Arc<WriteCoordinator>,
-    pub(crate) workbooks: Arc<WorkbookManager>,
-    pub(crate) pbix: Arc<PbixManager>,
-    /// Allowlist for the filesystem tools.
-    pub(crate) fs_guard: Arc<crate::features::filesystem::paths::PathGuard>,
-    mode: ToolMode,
-    registry: Arc<ToolRegistry>,
-}
+pub(crate) use crate::features::adapter::error_response;
 
 /// Result of `health_check`.
 #[derive(Debug, Serialize, JsonSchema)]
@@ -124,34 +83,8 @@ fn validation_error(error: String) -> serde_json::Value {
     error_response(&error, "validation_error")
 }
 
-/// Result envelope for the archive and cell tool groups.
-pub(crate) fn archive_result<T: Serialize>(result: Result<T, String>) -> Json<serde_json::Value> {
-    result_response(result, "validation_error")
-}
-
-pub(crate) fn decode_hex(value: &str) -> Result<Vec<u8>, String> {
-    if !value.len().is_multiple_of(2) {
-        return Err("invalid_hex: expected an even number of digits".into());
-    }
-    value
-        .as_bytes()
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| {
-            let digit = |byte: u8| match byte {
-                b'0'..=b'9' => Ok(byte - b'0'),
-                b'a'..=b'f' => Ok(byte - b'a' + 10),
-                b'A'..=b'F' => Ok(byte - b'A' + 10),
-                _ => Err("invalid_hex: contains a non-hex digit".to_string()),
-            };
-            Ok((digit(pair[0])? << 4) | digit(pair[1])?)
-        })
-        .collect()
-}
-
 #[tool_router(router = tool_router_core, vis = "pub(crate)")]
-impl CsvServer {
+impl FileToolsServer {
     pub fn tool_catalog_markdown() -> String {
         let mut out = String::from("# Generated MCP tool catalog\n\nRun `file-tools --command catalog` to regenerate this file.\n\n| Tool | Group | Description |\n| --- | --- | --- |\n");
         for tool in Self::tool_router().list_all() {
@@ -188,46 +121,6 @@ impl CsvServer {
             .collect()
     }
 
-    /// Creates a server with the effective config and a shared coordinator.
-    pub fn new(config: &Config, coordinator: Arc<WriteCoordinator>) -> Self {
-        Self::new_with_mode(config, coordinator, ToolMode::Discovery)
-    }
-
-    pub fn new_with_mode(
-        config: &Config,
-        coordinator: Arc<WriteCoordinator>,
-        mode: ToolMode,
-    ) -> Self {
-        let sessions = Arc::new(SessionManager::new(
-            config.max_sessions,
-            config.session_timeout_minutes,
-            100,
-            coordinator.clone(),
-        ));
-        let service = Arc::new(CsvService::new(sessions.clone(), coordinator.clone()));
-        let workbooks = Arc::new(WorkbookManager::new(
-            config.max_sessions,
-            coordinator.clone(),
-        ));
-        let pbix = Arc::new(PbixManager::new(config.max_sessions));
-        let fs_guard = Arc::new(
-            crate::features::filesystem::paths::PathGuard::new(config.allowed_roots.clone())
-                .expect("config đã kiểm tra thư mục gốc"),
-        );
-        let registry = Arc::new(ToolRegistry::new(Self::tool_router()));
-        Self {
-            info: ServerInfo::from_config(config),
-            service,
-            sessions,
-            coordinator,
-            workbooks,
-            pbix,
-            fs_guard,
-            mode,
-            registry,
-        }
-    }
-
     /// Validate a caller-supplied session before doing input I/O. New sessions
     /// are deliberately allocated only after the input has parsed successfully.
     async fn existing_load_session(
@@ -236,6 +129,7 @@ impl CsvServer {
     ) -> Result<Option<String>, ServiceError> {
         match requested {
             Some(id) => self
+                .csv
                 .sessions
                 .get(id)
                 .await
@@ -252,6 +146,7 @@ impl CsvServer {
         match existing {
             Some(id) => Ok((id, false)),
             None => self
+                .csv
                 .sessions
                 .create()
                 .await
@@ -270,7 +165,7 @@ impl CsvServer {
             success: true,
             status: "healthy".to_string(),
             version: self.info.version.to_string(),
-            active_sessions: self.sessions.len().await,
+            active_sessions: self.csv.sessions.len().await,
             max_sessions: self.info.max_sessions,
             session_ttl_minutes: self.info.session_timeout_minutes,
         })
@@ -308,14 +203,15 @@ impl CsvServer {
     /// audit must never turn a successful read into an error.
     pub(crate) async fn record_audit(&self, session_id: &str, operation: &str, tool: &str) {
         let _ = self
+            .csv
             .service
             .record_audit(session_id, operation, serde_json::json!({"tool": tool}))
             .await;
     }
 }
 
-impl CsvServer {
-    fn csv_tool_router() -> rmcp::handler::server::router::tool::ToolRouter<Self> {
+impl FileToolsServer {
+    pub(crate) fn csv_tool_router() -> rmcp::handler::server::router::tool::ToolRouter<Self> {
         Self::tool_router_core()
             + Self::tool_router_csv_data()
             + Self::tool_router_csv_transform()
@@ -323,84 +219,22 @@ impl CsvServer {
             + Self::tool_router_csv_persistence()
             + Self::tool_router_autosave()
     }
-
-    /// Router combining every tool group into one dispatch table.
-    pub fn tool_router() -> rmcp::handler::server::router::tool::ToolRouter<Self> {
-        Self::csv_tool_router()
-            + crate::features::excel::tools::router()
-            + crate::features::filesystem::tools::router()
-            + crate::features::pdf::tools::router()
-            + crate::features::text::tools::router()
-            + crate::features::structured::tools::router()
-            + crate::features::pbix::tools::router()
-            + crate::features::powerbi_model::tools::router()
-            + crate::features::report::tools::router()
-    }
 }
-
-pub(crate) fn cell_tool_response(
-    result: Result<serde_json::Value, String>,
-) -> Json<serde_json::Value> {
-    result_response(result, "excel_cell_error")
-}
-
-impl ServerHandler for CsvServer {
-    fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new("CSV Editor", crate::VERSION))
-    }
-
-    fn list_tools(
-        &self,
-        _request: Option<PaginatedRequestParams>,
-        _context: RequestContext<RoleServer>,
-    ) -> impl std::future::Future<Output = Result<ListToolsResult, rmcp::ErrorData>> + Send + '_
-    {
-        std::future::ready(Ok(ListToolsResult {
-            tools: self.list_tools_for_mode(),
-            ..Default::default()
-        }))
-    }
-
-    fn get_tool(&self, name: &str) -> Option<Tool> {
-        self.find_tool(name)
-    }
-
-    async fn call_tool(
-        &self,
-        request: CallToolRequestParams,
-        context: RequestContext<RoleServer>,
-    ) -> Result<CallToolResponse, rmcp::ErrorData> {
-        if self.mode == ToolMode::Full {
-            // Expose the request's cancellation token to the CSV service so a
-            // mutation can stop before it commits when the client cancels.
-            let ct = context.ct.clone();
-            return crate::features::csv::service::REQUEST_CANCELLATION
-                .scope(
-                    ct,
-                    self.registry
-                        .router
-                        .call(ToolCallContext::new(self, request, context)),
-                )
-                .await;
-        }
-        self.call_discovery_tool(request, context).await
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Config;
+    use rmcp::ServerHandler;
 
-    fn server() -> CsvServer {
+    fn server() -> FileToolsServer {
         let cfg = Config::from_lookup(|_| None).expect("mặc định hợp lệ");
-        CsvServer::new(&cfg, Arc::new(WriteCoordinator::new()))
+        FileToolsServer::new(&cfg, Arc::new(WriteCoordinator::new()))
     }
 
     #[test]
     fn generated_catalog_matches_checked_in_catalog() {
         assert_eq!(
-            CsvServer::tool_catalog_markdown(),
+            FileToolsServer::tool_catalog_markdown(),
             include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/tool-catalog.md"))
         );
     }
@@ -415,7 +249,7 @@ mod tests {
 
     #[test]
     fn tool_router_lists_csv_tools() {
-        let names: Vec<String> = CsvServer::tool_router()
+        let names: Vec<String> = FileToolsServer::tool_router()
             .list_all()
             .into_iter()
             .map(|t| t.name.to_string())

@@ -3,7 +3,7 @@
 use super::*;
 
 #[tool_router(router = tool_router_text_files, vis = "pub(crate)")]
-impl CsvServer {
+impl FileToolsServer {
     #[tool(description = "Append UTF-8 text to a file, creating it if missing.")]
     fn append_text_file(
         &self,

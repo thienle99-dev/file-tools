@@ -6,7 +6,7 @@ use crate::features::report::*;
 use serde_json::Value;
 
 #[tool_router(router = tool_router_report_generation, vis = "pub(crate)")]
-impl CsvServer {
+impl FileToolsServer {
     #[tool(
         description = "Generate multiple report pages from JSON specifications and complete legacy visual-container templates. Requires a source page as a structural seed. Preview unless dry_run=false."
     )]

@@ -3,11 +3,11 @@
 use super::*;
 
 #[tool_router(router = tool_router_csv_history, vis = "pub(crate)")]
-impl CsvServer {
+impl FileToolsServer {
     /// Undo one operation.
     #[tool(description = "Undo the last operation in a session.")]
     async fn undo(&self, Parameters(p): Parameters<SessionIdParams>) -> Json<serde_json::Value> {
-        match self.service.undo(&p.session_id).await {
+        match self.csv.service.undo(&p.session_id).await {
             Ok(r) => Json(serde_json::json!(MutationResult {
                 success: true,
                 session_id: p.session_id,
@@ -23,7 +23,7 @@ impl CsvServer {
     /// Redo one operation.
     #[tool(description = "Redo a previously undone operation.")]
     async fn redo(&self, Parameters(p): Parameters<SessionIdParams>) -> Json<serde_json::Value> {
-        match self.service.redo(&p.session_id).await {
+        match self.csv.service.redo(&p.session_id).await {
             Ok(r) => Json(serde_json::json!(MutationResult {
                 success: true,
                 session_id: p.session_id,
@@ -42,7 +42,7 @@ impl CsvServer {
         &self,
         Parameters(p): Parameters<SessionIdParams>,
     ) -> Json<serde_json::Value> {
-        let handle = match self.sessions.get(&p.session_id).await {
+        let handle = match self.csv.sessions.get(&p.session_id).await {
             Ok(h) => h,
             Err(e) => return Json(err(ServiceError::Session(e))),
         };
@@ -62,6 +62,7 @@ impl CsvServer {
         Parameters(p): Parameters<RestoreParams>,
     ) -> Json<serde_json::Value> {
         match self
+            .csv
             .service
             .restore_to_operation(&p.session_id, &p.operation_id)
             .await
@@ -84,7 +85,7 @@ impl CsvServer {
         &self,
         Parameters(p): Parameters<SessionIdParams>,
     ) -> Json<serde_json::Value> {
-        match self.service.clear_history(&p.session_id).await {
+        match self.csv.service.clear_history(&p.session_id).await {
             Ok(r) => Json(serde_json::json!({
                 "success": true,
                 "session_id": p.session_id,
@@ -104,6 +105,7 @@ impl CsvServer {
     ) -> Json<serde_json::Value> {
         let path = std::path::PathBuf::from(&p.file_path);
         match self
+            .csv
             .service
             .export_history(&p.session_id, &path, &p.format)
             .await

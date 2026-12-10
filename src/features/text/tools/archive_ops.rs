@@ -1,9 +1,10 @@
 //! archive_ops tool group.
 
 use super::*;
+use crate::shared::hex::decode_hex;
 
 #[tool_router(router = tool_router_archive_ops, vis = "pub(crate)")]
-impl CsvServer {
+impl FileToolsServer {
     #[tool(description = "Inspect a bounded ZIP or Office package archive and infer its format.")]
     fn inspect_archive(
         &self,

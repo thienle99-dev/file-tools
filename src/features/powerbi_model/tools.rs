@@ -1,4 +1,4 @@
-use crate::features::csv::tools::prelude::*;
+use crate::features::prelude::*;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -60,7 +60,7 @@ fn connected(m: &Value) -> (std::collections::HashSet<String>, Vec<Value>) {
 }
 
 #[tool_router(router=tool_router_powerbi_model,vis="pub(crate)")]
-impl CsvServer {
+impl FileToolsServer {
     #[tool(
         description = "Explore tables, columns, measures, relationships, and parser diagnostics in a TMDL, TMSL/model.bim, or PBIP semantic model."
     )]
@@ -212,6 +212,6 @@ impl CsvServer {
         })())
     }
 }
-pub(crate) fn router() -> rmcp::handler::server::router::tool::ToolRouter<CsvServer> {
-    CsvServer::tool_router_powerbi_model() + super::dax_tools::router()
+pub(crate) fn router() -> rmcp::handler::server::router::tool::ToolRouter<FileToolsServer> {
+    FileToolsServer::tool_router_powerbi_model() + super::dax_tools::router()
 }

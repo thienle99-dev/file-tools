@@ -1,4 +1,4 @@
-use crate::features::csv::tools::prelude::*;
+use crate::features::prelude::*;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -174,7 +174,7 @@ fn median(mut values: Vec<u128>) -> u128 {
 }
 
 #[tool_router(router=tool_router_powerbi_dax,vis="pub(crate)")]
-impl CsvServer {
+impl FileToolsServer {
     #[tool(
         description = "Return a structured, heuristic explanation of a measure's DAX expression, functions, and referenced measures."
     )]
@@ -270,8 +270,8 @@ impl CsvServer {
     }
 }
 
-pub(crate) fn router() -> rmcp::handler::server::router::tool::ToolRouter<CsvServer> {
-    CsvServer::tool_router_powerbi_dax()
+pub(crate) fn router() -> rmcp::handler::server::router::tool::ToolRouter<FileToolsServer> {
+    FileToolsServer::tool_router_powerbi_dax()
 }
 
 #[cfg(test)]

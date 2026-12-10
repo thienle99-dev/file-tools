@@ -6,7 +6,7 @@ use crate::features::pbix::*;
 const MAX_COMPONENT_READ_BYTES: u64 = 4 * 1024 * 1024;
 
 #[tool_router(router = tool_router_pbix, vis = "pub(crate)")]
-impl CsvServer {
+impl FileToolsServer {
     #[tool(
         description = "Load a PBIX ZIP package into a session. Package and uncompressed contents are bounded by the configured file size limit."
     )]

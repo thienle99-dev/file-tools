@@ -7,7 +7,7 @@ fn pdf_error(error: crate::features::pdf::document::PdfError) -> serde_json::Val
 }
 
 #[tool_router(router = tool_router_pdf, vis = "pub(crate)")]
-impl CsvServer {
+impl FileToolsServer {
     #[tool(
         description = "Inspect a PDF: version, page count, encryption flag and document metadata."
     )]

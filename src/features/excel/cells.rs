@@ -3,7 +3,7 @@
 use polars::prelude::{DataFrame, NamedFrom, Series};
 use serde_json::{json, Value};
 
-use crate::features::csv::engine::transformations::any_to_json;
+use crate::shared::polars_json::any_to_json;
 
 use super::manager::WorkbookManager;
 use super::types::{

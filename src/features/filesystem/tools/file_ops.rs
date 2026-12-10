@@ -7,7 +7,7 @@ fn fs_error(error: crate::features::filesystem::paths::FsError) -> serde_json::V
 }
 
 #[tool_router(router = tool_router_filesystem, vis = "pub(crate)")]
-impl CsvServer {
+impl FileToolsServer {
     #[tool(
         description = "List files and directories inside an allowed root, optionally recursively. Results are capped and report truncated."
     )]

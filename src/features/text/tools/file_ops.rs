@@ -3,7 +3,7 @@
 use super::*;
 
 #[tool_router(router = tool_router_file_ops, vis = "pub(crate)")]
-impl CsvServer {
+impl FileToolsServer {
     #[tool(description = "Read a bounded range of UTF-8 text lines from a file.")]
     fn read_file_lines(
         &self,

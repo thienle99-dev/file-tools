@@ -40,6 +40,11 @@ pub(crate) fn result_response<T: Serialize>(
     }
 }
 
+/// Result envelope for the archive tool group.
+pub(crate) fn archive_result<T: Serialize>(result: Result<T, String>) -> Json<serde_json::Value> {
+    result_response(result, "validation_error")
+}
+
 /// Coded error for a typed error that already knows its own code.
 pub(crate) fn coded_error(code: &str, error: impl std::fmt::Display) -> serde_json::Value {
     serde_json::json!({"success": false, "error": error.to_string(), "code": code})

@@ -2,9 +2,11 @@
 
 use super::loaders::*;
 use super::*;
+use crate::features::csv::analysis::compare::{compare_sessions, diff_frame, CompareOptions};
+use crate::features::csv::engine::transformations as tf;
 
 #[tool_router(router = tool_router_csv_data, vis = "pub(crate)")]
-impl CsvServer {
+impl FileToolsServer {
     /// Loads a CSV file into a session.
     #[tool(description = "Load a CSV file into a session.")]
     async fn load_csv(&self, Parameters(p): Parameters<LoadCsvParams>) -> Json<serde_json::Value> {
@@ -52,6 +54,7 @@ impl CsvServer {
         let preview = tf::preview(&frame, 5);
 
         match self
+            .csv
             .service
             .load(&session_id, frame, Some(p.file_path.into()))
             .await
@@ -67,7 +70,7 @@ impl CsvServer {
             })),
             Err(e) => {
                 if newly_created {
-                    self.sessions.close(&session_id).await;
+                    self.csv.sessions.close(&session_id).await;
                 }
                 Json(err(e))
             }
@@ -110,7 +113,7 @@ impl CsvServer {
             .collect();
         let preview = tf::preview(&frame, 5);
 
-        match self.service.load(&session_id, frame, None).await {
+        match self.csv.service.load(&session_id, frame, None).await {
             Ok(r) => Json(serde_json::json!(LoadResult {
                 success: true,
                 session_id,
@@ -122,7 +125,7 @@ impl CsvServer {
             })),
             Err(e) => {
                 if newly_created {
-                    self.sessions.close(&session_id).await;
+                    self.csv.sessions.close(&session_id).await;
                 }
                 Json(err(e))
             }
@@ -165,7 +168,7 @@ impl CsvServer {
         let preview = tf::preview(&frame, 5);
 
         // Loading from a URL drops any previous overwrite target (contract §7.10).
-        match self.service.load(&session_id, frame, None).await {
+        match self.csv.service.load(&session_id, frame, None).await {
             Ok(r) => Json(serde_json::json!({
                 "success": true,
                 "session_id": session_id,
@@ -178,7 +181,7 @@ impl CsvServer {
             })),
             Err(e) => {
                 if newly_created {
-                    self.sessions.close(&session_id).await;
+                    self.csv.sessions.close(&session_id).await;
                 }
                 Json(err(e))
             }
@@ -191,7 +194,7 @@ impl CsvServer {
         &self,
         Parameters(p): Parameters<SessionIdParams>,
     ) -> Json<serde_json::Value> {
-        let handle = match self.sessions.get(&p.session_id).await {
+        let handle = match self.csv.sessions.get(&p.session_id).await {
             Ok(h) => h,
             Err(e) => return Json(err(ServiceError::Session(e))),
         };
@@ -231,7 +234,7 @@ impl CsvServer {
         &self,
         Parameters(p): Parameters<PreviewDataParams>,
     ) -> Json<serde_json::Value> {
-        let frame = match self.service.frame(&p.session_id).await {
+        let frame = match self.csv.service.frame(&p.session_id).await {
             Ok(frame) => frame,
             Err(error) => return Json(err(error)),
         };
@@ -257,7 +260,7 @@ impl CsvServer {
         &self,
         Parameters(p): Parameters<GetSchemaParams>,
     ) -> Json<serde_json::Value> {
-        match self.service.frame(&p.session_id).await {
+        match self.csv.service.frame(&p.session_id).await {
             Ok(frame) => Json(serde_json::json!({
                 "success": true,
                 "session_id": p.session_id,
@@ -274,7 +277,7 @@ impl CsvServer {
         &self,
         Parameters(p): Parameters<DescribeDataParams>,
     ) -> Json<serde_json::Value> {
-        let frame = match self.service.frame(&p.session_id).await {
+        let frame = match self.csv.service.frame(&p.session_id).await {
             Ok(frame) => frame,
             Err(error) => return Json(err(error)),
         };
@@ -296,7 +299,7 @@ impl CsvServer {
         &self,
         Parameters(p): Parameters<GetUniqueValuesParams>,
     ) -> Json<serde_json::Value> {
-        let frame = match self.service.frame(&p.session_id).await {
+        let frame = match self.csv.service.frame(&p.session_id).await {
             Ok(frame) => frame,
             Err(error) => return Json(err(error)),
         };
@@ -320,7 +323,7 @@ impl CsvServer {
         &self,
         Parameters(p): Parameters<GetStatisticsParams>,
     ) -> Json<serde_json::Value> {
-        let frame = match self.service.frame(&p.session_id).await {
+        let frame = match self.csv.service.frame(&p.session_id).await {
             Ok(frame) => frame,
             Err(error) => return Json(err(error)),
         };
@@ -345,7 +348,7 @@ impl CsvServer {
         &self,
         Parameters(p): Parameters<GetColumnStatisticsParams>,
     ) -> Json<serde_json::Value> {
-        let frame = match self.service.frame(&p.session_id).await {
+        let frame = match self.csv.service.frame(&p.session_id).await {
             Ok(frame) => frame,
             Err(error) => return Json(err(error)),
         };
@@ -368,7 +371,7 @@ impl CsvServer {
         &self,
         Parameters(p): Parameters<GetCorrelationMatrixParams>,
     ) -> Json<serde_json::Value> {
-        let frame = match self.service.frame(&p.session_id).await {
+        let frame = match self.csv.service.frame(&p.session_id).await {
             Ok(frame) => frame,
             Err(error) => return Json(err(error)),
         };
@@ -394,7 +397,7 @@ impl CsvServer {
         &self,
         Parameters(p): Parameters<GetValueCountsParams>,
     ) -> Json<serde_json::Value> {
-        let frame = match self.service.frame(&p.session_id).await {
+        let frame = match self.csv.service.frame(&p.session_id).await {
             Ok(frame) => frame,
             Err(error) => return Json(err(error)),
         };
@@ -422,7 +425,7 @@ impl CsvServer {
         &self,
         Parameters(p): Parameters<DetectOutliersParams>,
     ) -> Json<serde_json::Value> {
-        let frame = match self.service.frame(&p.session_id).await {
+        let frame = match self.csv.service.frame(&p.session_id).await {
             Ok(frame) => frame,
             Err(error) => return Json(err(error)),
         };
@@ -450,7 +453,7 @@ impl CsvServer {
         &self,
         Parameters(p): Parameters<ProfileDataParams>,
     ) -> Json<serde_json::Value> {
-        let frame = match self.service.frame(&p.session_id).await {
+        let frame = match self.csv.service.frame(&p.session_id).await {
             Ok(frame) => frame,
             Err(error) => return Json(err(error)),
         };
@@ -478,7 +481,7 @@ impl CsvServer {
         &self,
         Parameters(p): Parameters<ValidateSchemaParams>,
     ) -> Json<serde_json::Value> {
-        let frame = match self.service.frame(&p.session_id).await {
+        let frame = match self.csv.service.frame(&p.session_id).await {
             Ok(frame) => frame,
             Err(error) => return Json(err(error)),
         };
@@ -499,7 +502,7 @@ impl CsvServer {
         &self,
         Parameters(p): Parameters<CheckDataQualityParams>,
     ) -> Json<serde_json::Value> {
-        let frame = match self.service.frame(&p.session_id).await {
+        let frame = match self.csv.service.frame(&p.session_id).await {
             Ok(frame) => frame,
             Err(error) => return Json(err(error)),
         };
@@ -525,7 +528,7 @@ impl CsvServer {
         &self,
         Parameters(p): Parameters<FindAnomaliesParams>,
     ) -> Json<serde_json::Value> {
-        let frame = match self.service.frame(&p.session_id).await {
+        let frame = match self.csv.service.frame(&p.session_id).await {
             Ok(frame) => frame,
             Err(error) => return Json(err(error)),
         };
@@ -552,7 +555,7 @@ impl CsvServer {
         &self,
         Parameters(_): Parameters<EmptyParams>,
     ) -> Json<serde_json::Value> {
-        let ids = self.sessions.ids().await;
+        let ids = self.csv.sessions.ids().await;
         Json(serde_json::json!({
             "success": true,
             "sessions": ids,
@@ -566,7 +569,7 @@ impl CsvServer {
         &self,
         Parameters(p): Parameters<SessionIdParams>,
     ) -> Json<serde_json::Value> {
-        let closed = self.sessions.close(&p.session_id).await;
+        let closed = self.csv.sessions.close(&p.session_id).await;
         Json(serde_json::json!({
             "success": closed,
             "session_id": p.session_id,
@@ -582,11 +585,11 @@ impl CsvServer {
         &self,
         Parameters(p): Parameters<CompareSessionsParams>,
     ) -> Json<serde_json::Value> {
-        let left = match self.service.frame(&p.left_session_id).await {
+        let left = match self.csv.service.frame(&p.left_session_id).await {
             Ok(frame) => frame,
             Err(e) => return Json(err(e)),
         };
-        let right = match self.service.frame(&p.right_session_id).await {
+        let right = match self.csv.service.frame(&p.right_session_id).await {
             Ok(frame) => frame,
             Err(e) => return Json(err(e)),
         };
@@ -607,17 +610,17 @@ impl CsvServer {
                 Ok(frame) => frame,
                 Err(e) => return Json(err(e)),
             };
-            let session_id = match self.sessions.create().await {
+            let session_id = match self.csv.sessions.create().await {
                 Ok(id) => id,
                 Err(e) => return Json(err(ServiceError::Session(e))),
             };
-            match self.service.load(&session_id, frame, None).await {
+            match self.csv.service.load(&session_id, frame, None).await {
                 Ok(result) => {
                     response["diff_session_id"] = serde_json::json!(session_id);
                     response["diff_revision_id"] = serde_json::json!(result.revision_id);
                 }
                 Err(e) => {
-                    self.sessions.close(&session_id).await;
+                    self.csv.sessions.close(&session_id).await;
                     return Json(err(e));
                 }
             }
@@ -674,6 +677,7 @@ impl CsvServer {
             .collect();
         let preview = tf::preview(&frame, 5);
         match self
+            .csv
             .service
             .load(&session_id, frame, Some(p.file_path.into()))
             .await
@@ -689,7 +693,7 @@ impl CsvServer {
             })),
             Err(e) => {
                 if newly_created {
-                    self.sessions.close(&session_id).await;
+                    self.csv.sessions.close(&session_id).await;
                 }
                 Json(err(e))
             }

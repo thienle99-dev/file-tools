@@ -3,14 +3,14 @@
 use super::*;
 
 #[tool_router(router = tool_router_csv_persistence, vis = "pub(crate)")]
-impl CsvServer {
+impl FileToolsServer {
     /// Writes the frame to CSV.
     #[tool(description = "Save session data to a CSV file.")]
     async fn save_csv(&self, Parameters(p): Parameters<SaveCsvParams>) -> Json<serde_json::Value> {
         let path = match p.file_path {
             Some(f) => std::path::PathBuf::from(f),
             None => {
-                let handle = match self.sessions.get(&p.session_id).await {
+                let handle = match self.csv.sessions.get(&p.session_id).await {
                     Ok(h) => h,
                     Err(e) => return Json(err(ServiceError::Session(e))),
                 };
@@ -28,7 +28,7 @@ impl CsvServer {
             }
         };
 
-        match self.service.save(&p.session_id, &path).await {
+        match self.csv.service.save(&p.session_id, &path).await {
             Ok(key) => {
                 let bytes = std::fs::metadata(&key).map(|m| m.len()).unwrap_or(0);
                 Json(serde_json::json!(SaveResult {
@@ -52,6 +52,7 @@ impl CsvServer {
     ) -> Json<serde_json::Value> {
         let path = std::path::PathBuf::from(&p.file_path);
         match self
+            .csv
             .service
             .export_with_encoding(&p.session_id, &path, &p.format, &p.encoding)
             .await

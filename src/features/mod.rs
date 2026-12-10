@@ -2,12 +2,15 @@
 
 pub(crate) mod adapter;
 pub mod csv;
+pub mod discovery;
 pub mod excel;
 pub mod filesystem;
 pub mod pbix;
 pub mod pdf;
 pub mod powerbi_model;
+pub(crate) mod prelude;
 pub mod report;
+pub mod server_state;
 pub mod structured;
 pub mod text;
 

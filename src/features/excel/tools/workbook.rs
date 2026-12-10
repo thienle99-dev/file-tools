@@ -3,21 +3,21 @@
 use super::*;
 
 #[tool_router(router = tool_router_excel_workbook, vis = "pub(crate)")]
-impl CsvServer {
+impl FileToolsServer {
     #[tool(description = "Load every worksheet from an Excel workbook into a multi-sheet session.")]
     async fn load_excel(
         &self,
         Parameters(p): Parameters<LoadExcelParams>,
     ) -> Json<serde_json::Value> {
         match self
-            .workbooks
+            .excel
             .load(
                 std::path::Path::new(&p.file_path),
                 self.info.max_file_size_bytes,
             )
             .await
         {
-            Ok(snapshot) => match self.workbooks.info(&snapshot.workbook_id).await {
+            Ok(snapshot) => match self.excel.info(&snapshot.workbook_id).await {
                 Ok(info) => Json(serde_json::json!({"success": true, "workbook": info})),
                 Err(error) => Json(serde_json::json!({"success": false, "error": error})),
             },
@@ -30,8 +30,8 @@ impl CsvServer {
         &self,
         Parameters(p): Parameters<CreateExcelParams>,
     ) -> Json<serde_json::Value> {
-        match self.workbooks.create(p.sheet_names).await {
-            Ok(snapshot) => match self.workbooks.info(&snapshot.workbook_id).await {
+        match self.excel.create(p.sheet_names).await {
+            Ok(snapshot) => match self.excel.info(&snapshot.workbook_id).await {
                 Ok(info) => Json(serde_json::json!({"success": true, "workbook": info})),
                 Err(error) => Json(serde_json::json!({"success": false, "error": error})),
             },
@@ -44,7 +44,7 @@ impl CsvServer {
         &self,
         Parameters(p): Parameters<WorkbookIdParams>,
     ) -> Json<serde_json::Value> {
-        match self.workbooks.info(&p.workbook_id).await {
+        match self.excel.info(&p.workbook_id).await {
             Ok(info) => Json(serde_json::json!({"success": true, "workbook": info})),
             Err(error) => Json(serde_json::json!({
                 "success": false,
@@ -60,7 +60,7 @@ impl CsvServer {
         Parameters(p): Parameters<SaveExcelParams>,
     ) -> Json<serde_json::Value> {
         match self
-            .workbooks
+            .excel
             .save(
                 &p.workbook_id,
                 p.file_path.as_deref().map(std::path::Path::new),
@@ -84,7 +84,7 @@ impl CsvServer {
         Parameters(p): Parameters<ExportExcelParams>,
     ) -> Json<serde_json::Value> {
         match self
-            .workbooks
+            .excel
             .export(
                 &p.workbook_id,
                 std::path::Path::new(&p.file_path),
@@ -109,7 +109,7 @@ impl CsvServer {
         &self,
         Parameters(p): Parameters<WorkbookIdParams>,
     ) -> Json<serde_json::Value> {
-        let closed = self.workbooks.close(&p.workbook_id).await;
+        let closed = self.excel.close(&p.workbook_id).await;
         Json(serde_json::json!({
             "success": closed,
             "workbook_id": p.workbook_id,
@@ -122,8 +122,8 @@ impl CsvServer {
         &self,
         Parameters(p): Parameters<CloneWorkbookParams>,
     ) -> Json<serde_json::Value> {
-        match self.workbooks.clone_workbook(&p.workbook_id).await {
-            Ok(snapshot) => match self.workbooks.info(&snapshot.workbook_id).await {
+        match self.excel.clone_workbook(&p.workbook_id).await {
+            Ok(snapshot) => match self.excel.info(&snapshot.workbook_id).await {
                 Ok(info) => Json(serde_json::json!({"success": true, "workbook": info})),
                 Err(error) => Json(serde_json::json!({"success": false, "error": error})),
             },
@@ -139,7 +139,7 @@ impl CsvServer {
         Parameters(p): Parameters<CompareWorkbooksParams>,
     ) -> Json<serde_json::Value> {
         match self
-            .workbooks
+            .excel
             .compare(
                 &p.left_workbook_id,
                 &p.right_workbook_id,
@@ -159,7 +159,7 @@ impl CsvServer {
         &self,
         Parameters(p): Parameters<WorkbookIdParams>,
     ) -> Json<serde_json::Value> {
-        match self.workbooks.list_sheets(&p.workbook_id).await {
+        match self.excel.list_sheets(&p.workbook_id).await {
             Ok(sheets) => Json(serde_json::json!({"success": true, "result": sheets})),
             Err(error) => Json(error_response(&error, "invalid_workbook")),
         }
@@ -173,7 +173,7 @@ impl CsvServer {
         Parameters(p): Parameters<SheetNameParams>,
     ) -> Json<serde_json::Value> {
         match self
-            .workbooks
+            .excel
             .get_sheet_info(&p.workbook_id, &p.sheet_name)
             .await
         {
@@ -187,11 +187,7 @@ impl CsvServer {
         &self,
         Parameters(p): Parameters<CreateSheetParams>,
     ) -> Json<serde_json::Value> {
-        match self
-            .workbooks
-            .create_sheet(&p.workbook_id, p.sheet_name)
-            .await
-        {
+        match self.excel.create_sheet(&p.workbook_id, p.sheet_name).await {
             Ok(sheet) => Json(serde_json::json!({"success": true, "sheet": sheet})),
             Err(error) => Json(error_response(&error, "excel_error")),
         }
@@ -204,11 +200,7 @@ impl CsvServer {
         &self,
         Parameters(p): Parameters<SheetNameParams>,
     ) -> Json<serde_json::Value> {
-        match self
-            .workbooks
-            .delete_sheet(&p.workbook_id, &p.sheet_name)
-            .await
-        {
+        match self.excel.delete_sheet(&p.workbook_id, &p.sheet_name).await {
             Ok(sheet) => Json(serde_json::json!({"success": true, "sheet": sheet})),
             Err(error) => Json(error_response(&error, "sheet_not_found")),
         }
@@ -220,7 +212,7 @@ impl CsvServer {
         Parameters(p): Parameters<RenameSheetParams>,
     ) -> Json<serde_json::Value> {
         match self
-            .workbooks
+            .excel
             .rename_sheet(&p.workbook_id, &p.old_name, p.new_name)
             .await
         {
@@ -237,7 +229,7 @@ impl CsvServer {
         Parameters(p): Parameters<CopySheetParams>,
     ) -> Json<serde_json::Value> {
         match self
-            .workbooks
+            .excel
             .copy_sheet(&p.workbook_id, &p.source_name, p.new_name)
             .await
         {
@@ -252,7 +244,7 @@ impl CsvServer {
         Parameters(p): Parameters<MoveSheetParams>,
     ) -> Json<serde_json::Value> {
         match self
-            .workbooks
+            .excel
             .move_sheet(&p.workbook_id, &p.sheet_name, p.position)
             .await
         {
@@ -269,7 +261,7 @@ impl CsvServer {
         Parameters(p): Parameters<SetSheetVisibilityParams>,
     ) -> Json<serde_json::Value> {
         match self
-            .workbooks
+            .excel
             .set_sheet_visibility(&p.workbook_id, &p.sheet_name, &p.visibility)
             .await
         {
@@ -286,7 +278,7 @@ impl CsvServer {
         Parameters(p): Parameters<SheetProtectionParams>,
     ) -> Json<serde_json::Value> {
         match self
-            .workbooks
+            .excel
             .protect_sheet(&p.workbook_id, &p.sheet_name, p.password)
             .await
         {
@@ -303,7 +295,7 @@ impl CsvServer {
         Parameters(p): Parameters<SheetProtectionParams>,
     ) -> Json<serde_json::Value> {
         match self
-            .workbooks
+            .excel
             .unprotect_sheet(&p.workbook_id, &p.sheet_name, p.password)
             .await
         {

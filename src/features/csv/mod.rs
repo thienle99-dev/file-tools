@@ -9,5 +9,8 @@ pub mod session;
 pub mod tools;
 
 pub fn registrations() -> Vec<crate::server::ToolRegistration> {
-    crate::server::registrations_for(tools::CsvServer::csv_tool_names(), "csv")
+    crate::server::registrations_for(
+        crate::features::server_state::FileToolsServer::csv_tool_names(),
+        "csv",
+    )
 }

@@ -1,6 +1,6 @@
 //! Report-level analysis and documentation helpers built on Report/Layout primitives.
 use super::common::{available_themes, layout_doc, MAX_THEME_BYTES};
-use crate::features::csv::tools::prelude::*;
+use crate::features::prelude::*;
 use crate::features::report::{
     audit_report_design, bookmarks, dependencies, get_visual_format, list_pages, list_visuals,
     theme_info, visual_fields,
@@ -80,7 +80,7 @@ fn deep_merge(base: &mut Value, patch: &Value) {
 }
 
 fn read_theme_component(
-    server: &CsvServer,
+    server: &FileToolsServer,
     session: &str,
     themes: &[Value],
     name: &str,
@@ -199,7 +199,7 @@ fn md_cell(value: &str) -> String {
 }
 
 #[tool_router(router = tool_router_report_assistant, vis = "pub(crate)")]
-impl CsvServer {
+impl FileToolsServer {
     #[tool(
         description = "Audit report layout plus color, font-family, font-size, and visual-spacing consistency signals. Findings are heuristic; palette variation can be intentional."
     )]
@@ -518,8 +518,8 @@ impl CsvServer {
     }
 }
 
-pub(crate) fn router() -> rmcp::handler::server::router::tool::ToolRouter<CsvServer> {
-    CsvServer::tool_router_report_assistant()
+pub(crate) fn router() -> rmcp::handler::server::router::tool::ToolRouter<FileToolsServer> {
+    FileToolsServer::tool_router_report_assistant()
 }
 
 #[cfg(test)]

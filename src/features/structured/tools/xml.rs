@@ -3,7 +3,7 @@
 use super::*;
 
 #[tool_router(router = tool_router_structured_xml, vis = "pub(crate)")]
-impl CsvServer {
+impl FileToolsServer {
     #[tool(
         description = "Read an XML file as a nested tree, optionally narrowed by an element selector such as /root/item[2] or //item."
     )]

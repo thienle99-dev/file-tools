@@ -374,36 +374,7 @@ pub fn preview(df: &DataFrame, limit: usize) -> Vec<serde_json::Value> {
 }
 
 /// Convert `AnyValue` to JSON. NaN/±Infinity become null per contract.
-pub fn any_to_json(v: AnyValue<'_>) -> serde_json::Value {
-    use serde_json::Value as J;
-    match v {
-        AnyValue::Null => J::Null,
-        AnyValue::Boolean(b) => J::Bool(b),
-        AnyValue::Int8(i) => J::from(i),
-        AnyValue::Int16(i) => J::from(i),
-        AnyValue::Int32(i) => J::from(i),
-        AnyValue::Int64(i) => J::from(i),
-        AnyValue::UInt8(i) => J::from(i),
-        AnyValue::UInt16(i) => J::from(i),
-        AnyValue::UInt32(i) => J::from(i),
-        AnyValue::UInt64(i) => J::from(i),
-        AnyValue::Float32(f) => finite_or_null(f as f64),
-        AnyValue::Float64(f) => finite_or_null(f),
-        AnyValue::String(s) => J::String(s.to_string()),
-        AnyValue::StringOwned(s) => J::String(s.to_string()),
-        other => J::String(format!("{other}")),
-    }
-}
-
-fn finite_or_null(f: f64) -> serde_json::Value {
-    if f.is_finite() {
-        serde_json::Number::from_f64(f)
-            .map(serde_json::Value::Number)
-            .unwrap_or(serde_json::Value::Null)
-    } else {
-        serde_json::Value::Null
-    }
-}
+pub(crate) use crate::shared::polars_json::any_to_json;
 
 /// Result of `change_column_type`.
 #[derive(Debug, Clone)]

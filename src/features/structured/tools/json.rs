@@ -3,7 +3,7 @@
 use super::*;
 
 #[tool_router(router = tool_router_structured_json, vis = "pub(crate)")]
-impl CsvServer {
+impl FileToolsServer {
     #[tool(
         description = "Read a JSON file, optionally a subtree selected by an RFC 6901 JSON Pointer."
     )]

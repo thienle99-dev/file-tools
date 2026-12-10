@@ -3,7 +3,7 @@
 use super::*;
 
 #[tool_router(router = tool_router_excel_cells_formula, vis = "pub(crate)")]
-impl CsvServer {
+impl FileToolsServer {
     #[tool(
         description = "Write a formula into a cell or range, translating relative references across the range."
     )]
@@ -12,7 +12,7 @@ impl CsvServer {
         Parameters(p): Parameters<SetFormulaParams>,
     ) -> Json<serde_json::Value> {
         cell_tool_response(
-            self.workbooks
+            self.excel
                 .set_formula(&p.workbook_id, &p.sheet_name, &p.range, &p.formula)
                 .await,
         )
@@ -23,7 +23,7 @@ impl CsvServer {
         Parameters(p): Parameters<GetFormulasParams>,
     ) -> Json<serde_json::Value> {
         cell_tool_response(
-            self.workbooks
+            self.excel
                 .get_formulas(&p.workbook_id, p.sheet_name.as_deref(), p.range.as_deref())
                 .await,
         )
@@ -34,7 +34,7 @@ impl CsvServer {
         Parameters(p): Parameters<ValidateFormulasParams>,
     ) -> Json<serde_json::Value> {
         cell_tool_response(
-            self.workbooks
+            self.excel
                 .validate_formulas(&p.workbook_id, p.sheet_name.as_deref())
                 .await,
         )
@@ -47,7 +47,7 @@ impl CsvServer {
         Parameters(p): Parameters<CalculateWorkbookParams>,
     ) -> Json<serde_json::Value> {
         cell_tool_response(
-            self.workbooks
+            self.excel
                 .calculate_workbook(&p.workbook_id, p.sheet_name.as_deref())
                 .await,
         )
@@ -60,7 +60,7 @@ impl CsvServer {
         Parameters(p): Parameters<FormulaDependenciesParams>,
     ) -> Json<serde_json::Value> {
         cell_tool_response(
-            self.workbooks
+            self.excel
                 .get_formula_dependencies(&p.workbook_id, &p.sheet_name, &p.cell)
                 .await,
         )
@@ -73,7 +73,7 @@ impl CsvServer {
         Parameters(p): Parameters<FillFormulaParams>,
     ) -> Json<serde_json::Value> {
         cell_tool_response(
-            self.workbooks
+            self.excel
                 .fill_formula(
                     &p.workbook_id,
                     &p.sheet_name,

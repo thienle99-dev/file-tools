@@ -6,7 +6,7 @@ use crate::features::report::*;
 use serde_json::Value;
 
 #[tool_router(router = tool_router_report_pages, vis = "pub(crate)")]
-impl CsvServer {
+impl FileToolsServer {
     #[tool(
         description = "List report pages in a loaded PBIX session, including internal name, display name, ordinal, active flag and visual/filter counts."
     )]

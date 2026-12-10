@@ -3,7 +3,7 @@
 use super::*;
 
 #[tool_router(router = tool_router_excel_cells_format, vis = "pub(crate)")]
-impl CsvServer {
+impl FileToolsServer {
     #[tool(
         description = "Apply font, fill, border, alignment, and wrapping options to a bounded A1 range."
     )]
@@ -24,7 +24,7 @@ impl CsvServer {
             wrap_text: p.wrap_text,
         };
         cell_tool_response(
-            self.workbooks
+            self.excel
                 .format_range(&p.workbook_id, &p.sheet_name, &p.range, patch)
                 .await,
         )
@@ -35,7 +35,7 @@ impl CsvServer {
         Parameters(p): Parameters<GetCellFormatParams>,
     ) -> Json<serde_json::Value> {
         cell_tool_response(
-            self.workbooks
+            self.excel
                 .get_cell_format(&p.workbook_id, &p.sheet_name, &p.cell)
                 .await,
         )
@@ -48,7 +48,7 @@ impl CsvServer {
         Parameters(p): Parameters<SetNumberFormatParams>,
     ) -> Json<serde_json::Value> {
         cell_tool_response(
-            self.workbooks
+            self.excel
                 .set_number_format(&p.workbook_id, &p.sheet_name, &p.range, p.number_format)
                 .await,
         )
@@ -61,7 +61,7 @@ impl CsvServer {
         Parameters(p): Parameters<AutoFitColumnsParams>,
     ) -> Json<serde_json::Value> {
         cell_tool_response(
-            self.workbooks
+            self.excel
                 .auto_fit_columns(&p.workbook_id, &p.sheet_name, p.range.as_deref())
                 .await,
         )
@@ -78,7 +78,7 @@ impl CsvServer {
             ..Default::default()
         };
         cell_tool_response(
-            self.workbooks
+            self.excel
                 .set_conditional_formatting(
                     &p.workbook_id,
                     &p.sheet_name,
@@ -99,7 +99,7 @@ impl CsvServer {
         Parameters(p): Parameters<FreezePanesParams>,
     ) -> Json<serde_json::Value> {
         cell_tool_response(
-            self.workbooks
+            self.excel
                 .set_freeze_panes(&p.workbook_id, &p.sheet_name, p.rows, p.columns)
                 .await,
         )
@@ -110,7 +110,7 @@ impl CsvServer {
         Parameters(p): Parameters<PageLayoutParams>,
     ) -> Json<serde_json::Value> {
         cell_tool_response(
-            self.workbooks
+            self.excel
                 .set_page_layout(
                     &p.workbook_id,
                     &p.sheet_name,
@@ -132,7 +132,7 @@ impl CsvServer {
         Parameters(p): Parameters<SetPrintAreaParams>,
     ) -> Json<serde_json::Value> {
         cell_tool_response(
-            self.workbooks
+            self.excel
                 .set_print_area(&p.workbook_id, &p.sheet_name, p.range.as_deref())
                 .await,
         )

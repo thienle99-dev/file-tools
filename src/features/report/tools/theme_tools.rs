@@ -6,7 +6,7 @@ use crate::features::report::*;
 use serde_json::Value;
 
 #[tool_router(router = tool_router_report_theme, vis = "pub(crate)")]
-impl CsvServer {
+impl FileToolsServer {
     #[tool(
         description = "Return the active, base and custom theme plus theme resources available in the PBIX package."
     )]

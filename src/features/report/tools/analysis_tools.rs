@@ -6,7 +6,7 @@ use crate::features::report::*;
 use serde_json::Value;
 
 #[tool_router(router = tool_router_report_analysis, vis = "pub(crate)")]
-impl CsvServer {
+impl FileToolsServer {
     #[tool(
         description = "Summarize report dependencies: page and visual counts, field usage across visuals and the bookmarks that reference them."
     )]

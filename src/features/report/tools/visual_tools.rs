@@ -6,7 +6,7 @@ use crate::features::report::*;
 use serde_json::Value;
 
 #[tool_router(router = tool_router_report_visuals, vis = "pub(crate)")]
-impl CsvServer {
+impl FileToolsServer {
     #[tool(
         description = "List visuals across a loaded PBIX report, or only one page when page is provided. Includes type, title, position and field roles."
     )]

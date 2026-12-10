@@ -3,7 +3,7 @@
 use super::*;
 
 #[tool_router(router = tool_router_autosave, vis = "pub(crate)")]
-impl CsvServer {
+impl FileToolsServer {
     /// Enables/disables and configures auto-save for a session.
     #[tool(description = "Configure auto-save settings for a session.")]
     async fn configure_auto_save(
@@ -12,7 +12,7 @@ impl CsvServer {
     ) -> Json<serde_json::Value> {
         use crate::features::csv::autosave::{AutoSaveMode, AutoSaveStrategy};
 
-        let handle = match self.sessions.get(&p.session_id).await {
+        let handle = match self.csv.sessions.get(&p.session_id).await {
             Ok(h) => h,
             Err(e) => return Json(err(ServiceError::Session(e))),
         };
@@ -80,7 +80,7 @@ impl CsvServer {
             s.state.autosave.saves_periodically()
         };
         if needs_timer {
-            let svc = self.service.clone();
+            let svc = self.csv.service.clone();
             let sid = session_id.clone();
             scheduler
                 .start(
@@ -116,7 +116,7 @@ impl CsvServer {
     }
 
     async fn autosave_status(&self, session_id: &str) -> Json<serde_json::Value> {
-        let handle = match self.sessions.get(session_id).await {
+        let handle = match self.csv.sessions.get(session_id).await {
             Ok(h) => h,
             Err(e) => return Json(err(ServiceError::Session(e))),
         };
@@ -148,7 +148,7 @@ impl CsvServer {
         &self,
         Parameters(p): Parameters<SessionIdParams>,
     ) -> Json<serde_json::Value> {
-        let handle = match self.sessions.get(&p.session_id).await {
+        let handle = match self.csv.sessions.get(&p.session_id).await {
             Ok(h) => h,
             Err(e) => return Json(err(ServiceError::Session(e))),
         };
@@ -169,7 +169,7 @@ impl CsvServer {
         &self,
         Parameters(p): Parameters<SessionIdParams>,
     ) -> Json<serde_json::Value> {
-        match self.service.manual_save(&p.session_id).await {
+        match self.csv.service.manual_save(&p.session_id).await {
             Ok((path, status)) => Json(serde_json::json!({
                 "success": status.success,
                 "session_id": p.session_id,

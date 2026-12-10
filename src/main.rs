@@ -6,7 +6,8 @@ use std::sync::Arc;
 use clap::{Parser, ValueEnum};
 
 use file_tools::config::Config;
-use file_tools::features::csv::tools::{CsvServer, ToolMode};
+use file_tools::features::discovery::ToolMode;
+use file_tools::features::server_state::FileToolsServer;
 use file_tools::server::{check_unique, ServerInfo};
 use file_tools::shared::file_io::write_coordinator::WriteCoordinator;
 use rmcp::transport::streamable_http_server::{
@@ -164,7 +165,7 @@ fn main() -> ExitCode {
         };
     }
     if matches!(cli.command, Command::Catalog) {
-        print!("{}", CsvServer::tool_catalog_markdown());
+        print!("{}", FileToolsServer::tool_catalog_markdown());
         return ExitCode::SUCCESS;
     }
 
@@ -178,7 +179,7 @@ fn main() -> ExitCode {
     };
 
     // Check for duplicate tool names before inserting routes.
-    let registrations = CsvServer::registered_tool_names()
+    let registrations = FileToolsServer::registered_tool_names()
         .into_iter()
         .map(|name| file_tools::server::ToolRegistration {
             name,
@@ -221,7 +222,7 @@ fn main() -> ExitCode {
                     CliToolMode::Discovery => ToolMode::Discovery,
                     CliToolMode::Full => ToolMode::Full,
                 };
-                let service = CsvServer::new_with_mode(&config, coordinator, mode);
+                let service = FileToolsServer::new_with_mode(&config, coordinator, mode);
                 match rmcp::serve_server(service, rmcp::transport::stdio()).await {
                     Ok(running) => {
                         if let Err(e) = running.waiting().await {
@@ -255,7 +256,7 @@ fn main() -> ExitCode {
             let session_manager = Arc::new(LocalSessionManager::default());
             let service = StreamableHttpService::new(
                 move || {
-                    Ok(CsvServer::new_with_mode(
+                    Ok(FileToolsServer::new_with_mode(
                         &config,
                         Arc::clone(&coordinator),
                         mode,

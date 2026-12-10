@@ -6,7 +6,7 @@ use rmcp::service::RequestContext;
 use rmcp::RoleServer;
 use schemars::JsonSchema;
 
-use super::CsvServer;
+use crate::features::server_state::FileToolsServer;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolMode {
@@ -38,11 +38,13 @@ struct ExecuteParams {
 }
 
 pub(crate) struct ToolRegistry {
-    pub(crate) router: rmcp::handler::server::router::tool::ToolRouter<CsvServer>,
+    pub(crate) router: rmcp::handler::server::router::tool::ToolRouter<FileToolsServer>,
     tools: Vec<(Tool, String, Vec<String>)>,
 }
 impl ToolRegistry {
-    pub(crate) fn new(router: rmcp::handler::server::router::tool::ToolRouter<CsvServer>) -> Self {
+    pub(crate) fn new(
+        router: rmcp::handler::server::router::tool::ToolRouter<FileToolsServer>,
+    ) -> Self {
         let tools = router
             .list_all()
             .into_iter()
@@ -151,7 +153,7 @@ fn meta_tools() -> Vec<Tool> {
     ]
 }
 
-impl CsvServer {
+impl FileToolsServer {
     /// Tools exposed for the current mode.
     pub(crate) fn list_tools_for_mode(&self) -> Vec<Tool> {
         if self.mode == ToolMode::Full {

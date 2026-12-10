@@ -4,6 +4,19 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 
 ## Unreleased
 
+### 2026-12-10 — Tách server state trung lập khỏi feature CSV
+
+#### Changed
+
+- `CsvServer` đổi tên thành `FileToolsServer` (81 chỗ trong `src` và `tests`): state server trung lập, không còn mang tên CSV.
+- `src/features/server_state.rs` (mới): `FileToolsServer`, `CsvState { service, sessions }`, `new`/`new_with_mode`, `tool_router()` gộp mọi router và `impl ServerHandler`.
+- `src/features/discovery.rs` (chuyển từ `csv/tools/discovery.rs`): `ToolMode`, `ToolRegistry`, `tool_group`, meta-tools và dispatch discovery.
+- `src/features/prelude.rs` (mới): prelude trung lập (MCP plumbing + adapter helper + `FileToolsServer`); 10 tool module chuyển từ `csv::tools::prelude` sang `features::prelude`.
+- Tách state theo feature: `self.service`/`self.sessions` → `self.csv.service`/`self.csv.sessions`; `self.workbooks` → `self.excel`; `pbix` và `fs_guard` giữ nguyên.
+- Bỏ re-export DTO chéo trong `csv/tools/dto/mod.rs` (excel/structured/text); mỗi feature tự `use dto::*` trong `tools/mod.rs`.
+- Helper dùng chung chuyển ra khỏi CSV: `archive_result` → `adapter.rs`, `cell_tool_response` → `excel/tools/mod.rs`, `decode_hex` → `src/shared/hex.rs`, `any_to_json` → `src/shared/polars_json.rs` (Excel không còn import CSV engine).
+- `main.rs` import `FileToolsServer`/`ToolMode` từ module trung lập. Kết quả: không còn import `features::csv` từ feature khác; lib 254/254, `csv_flow` 41/41, `mcp_transports` 9/9, `autosave_flow` 14/14; catalog tool không đổi.
+
 ### 2026-12-10 — Chuẩn hóa lỗi và response của adapter
 
 #### Changed

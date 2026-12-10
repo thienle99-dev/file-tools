@@ -1,16 +1,17 @@
 //! csv_transform tool group.
 
 use super::*;
+use crate::features::csv::engine::transformations as tf;
 
 #[tool_router(router = tool_router_csv_transform, vis = "pub(crate)")]
-impl CsvServer {
+impl FileToolsServer {
     /// Filters rows by conditions.
     #[tool(description = "Filter rows based on conditions.")]
     async fn filter_rows(
         &self,
         Parameters(p): Parameters<FilterRowsParams>,
     ) -> Json<serde_json::Value> {
-        let before = match self.service.frame(&p.session_id).await {
+        let before = match self.csv.service.frame(&p.session_id).await {
             Ok(f) => f.height(),
             Err(e) => return Json(err(e)),
         };
@@ -26,6 +27,7 @@ impl CsvServer {
         );
 
         match self
+            .csv
             .service
             .commit_with_log(&p.session_id, "filter", log, move |df| {
                 tf::filter_rows(df, &conditions, &mode)
@@ -61,6 +63,7 @@ impl CsvServer {
             serde_json::json!({"specs": specs}),
         );
         match self
+            .csv
             .service
             .commit_with_log(&p.session_id, "sort", log, move |df| {
                 tf::sort_data(df, &specs)
@@ -91,6 +94,7 @@ impl CsvServer {
             serde_json::json!({"columns": cols}),
         );
         match self
+            .csv
             .service
             .commit_with_log(&p.session_id, "select", log, move |df| {
                 tf::select_columns(df, &cols)
@@ -121,6 +125,7 @@ impl CsvServer {
             serde_json::json!({"mapping": mapping}),
         );
         match self
+            .csv
             .service
             .commit_with_log(&p.session_id, "rename", log, move |df| {
                 tf::rename_columns(df, &mapping)
@@ -151,6 +156,7 @@ impl CsvServer {
             serde_json::json!({"columns": cols}),
         );
         match self
+            .csv
             .service
             .commit_with_log(&p.session_id, "remove_column", log, move |df| {
                 tf::remove_columns(df, &cols)
@@ -178,7 +184,7 @@ impl CsvServer {
         // A formula is parsed against the closed grammar and compiled to a Polars
         // expression before the mutation runs.
         if let Some(formula) = &p.formula {
-            let frame = match self.service.frame(&p.session_id).await {
+            let frame = match self.csv.service.frame(&p.session_id).await {
                 Ok(f) => f,
                 Err(e) => return Json(err(e)),
             };
@@ -205,6 +211,7 @@ impl CsvServer {
                 serde_json::json!({"column": name, "formula": formula}),
             );
             return match self
+                .csv
                 .service
                 .commit_with_log(&p.session_id, "add_column", log, move |df| {
                     tf::add_formula_column(df, &name, expr)
@@ -230,6 +237,7 @@ impl CsvServer {
             serde_json::json!({"column": name, "value": value}),
         );
         match self
+            .csv
             .service
             .commit_with_log(&p.session_id, "add_column", log, move |df| {
                 tf::add_constant_column(df, &name, &value)
@@ -261,6 +269,7 @@ impl CsvServer {
             serde_json::json!({"group_by": group_by, "aggregations": aggs}),
         );
         match self
+            .csv
             .service
             .commit_with_log(&p.session_id, "group_by", log, move |df| {
                 tf::group_by_aggregate(df, &group_by, &aggs)
@@ -268,7 +277,7 @@ impl CsvServer {
             .await
         {
             Ok(r) => {
-                let frame = match self.service.frame(&p.session_id).await {
+                let frame = match self.csv.service.frame(&p.session_id).await {
                     Ok(f) => f,
                     Err(e) => return Json(err(e)),
                 };
@@ -306,6 +315,7 @@ impl CsvServer {
         let info = Arc::new(std::sync::Mutex::new(None));
         let info_c = info.clone();
         match self
+            .csv
             .service
             .commit_with_log(&p.session_id, "change_type", log, move |df| {
                 let (out, change) = tf::change_column_type(df, &column, &dtype, &errors)?;
@@ -353,6 +363,7 @@ impl CsvServer {
         let info = Arc::new(std::sync::Mutex::new(None));
         let info_c = info.clone();
         match self
+            .csv
             .service
             .commit_with_log(&p.session_id, "fill_missing", log, move |df| {
                 let (out, fill) =
@@ -399,6 +410,7 @@ impl CsvServer {
         let info = Arc::new(std::sync::Mutex::new(None));
         let info_c = info.clone();
         match self
+            .csv
             .service
             .commit_with_log(&p.session_id, "remove_duplicates", log, move |df| {
                 let (out, dedup) = tf::remove_duplicates(df, subset.as_deref(), &keep)?;
@@ -447,6 +459,7 @@ impl CsvServer {
         let info = Arc::new(std::sync::Mutex::new(None));
         let info_c = info.clone();
         match self
+            .csv
             .service
             .commit_with_log(&p.session_id, "update_column", log, move |df| {
                 let (out, update) = tf::update_column(
@@ -492,11 +505,11 @@ impl CsvServer {
         &self,
         Parameters(p): Parameters<JoinSessionsParams>,
     ) -> Json<serde_json::Value> {
-        let left = match self.service.frame(&p.left_session_id).await {
+        let left = match self.csv.service.frame(&p.left_session_id).await {
             Ok(frame) => frame,
             Err(e) => return Json(err(e)),
         };
-        let right = match self.service.frame(&p.right_session_id).await {
+        let right = match self.csv.service.frame(&p.right_session_id).await {
             Ok(frame) => frame,
             Err(e) => return Json(err(e)),
         };
@@ -519,7 +532,7 @@ impl CsvServer {
         if frame.height() > left.height() + right.height() {
             warnings.push("row_count_grew: duplicate keys expanded the join".to_string());
         }
-        let session_id = match self.sessions.create().await {
+        let session_id = match self.csv.sessions.create().await {
             Ok(id) => id,
             Err(e) => return Json(err(ServiceError::Session(e))),
         };
@@ -528,7 +541,7 @@ impl CsvServer {
             .iter()
             .map(|name| name.to_string())
             .collect();
-        match self.service.load(&session_id, frame, None).await {
+        match self.csv.service.load(&session_id, frame, None).await {
             Ok(result) => Json(serde_json::json!({
                 "success": true,
                 "session_id": session_id,
@@ -539,7 +552,7 @@ impl CsvServer {
                 "warnings": warnings,
             })),
             Err(e) => {
-                self.sessions.close(&session_id).await;
+                self.csv.sessions.close(&session_id).await;
                 Json(err(e))
             }
         }
@@ -551,7 +564,7 @@ impl CsvServer {
         &self,
         Parameters(p): Parameters<PivotTableParams>,
     ) -> Json<serde_json::Value> {
-        let frame = match self.service.frame(&p.session_id).await {
+        let frame = match self.csv.service.frame(&p.session_id).await {
             Ok(frame) => frame,
             Err(e) => return Json(err(e)),
         };
@@ -567,7 +580,7 @@ impl CsvServer {
             Ok(frame) => frame,
             Err(e) => return Json(err(e)),
         };
-        let session_id = match self.sessions.create().await {
+        let session_id = match self.csv.sessions.create().await {
             Ok(id) => id,
             Err(e) => return Json(err(ServiceError::Session(e))),
         };
@@ -576,7 +589,7 @@ impl CsvServer {
             .iter()
             .map(|name| name.to_string())
             .collect();
-        match self.service.load(&session_id, pivoted, None).await {
+        match self.csv.service.load(&session_id, pivoted, None).await {
             Ok(result) => Json(serde_json::json!({
                 "success": true,
                 "session_id": session_id,
@@ -586,7 +599,7 @@ impl CsvServer {
                 "aggregation": p.aggregation,
             })),
             Err(e) => {
-                self.sessions.close(&session_id).await;
+                self.csv.sessions.close(&session_id).await;
                 Json(err(e))
             }
         }
