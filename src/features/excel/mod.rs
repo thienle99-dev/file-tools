@@ -9,6 +9,7 @@ mod io;
 mod manager;
 pub mod tools;
 mod types;
+mod validate;
 
 #[cfg(test)]
 mod tests;

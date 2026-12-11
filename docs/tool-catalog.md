@@ -252,6 +252,7 @@ Run `file-tools --command catalog` to regenerate this file.
 | `update_report_filters` | `report_layout` | Replace the filter array at report, page or visual scope. Filters are stored back as the layout's stringified array. Previews unless dry_run=false. |
 | `update_visual_properties` | `report_layout` | Deep-merge an object into a visual's config, defaulting to /singleVisual and restricted to that subtree. Previews unless dry_run=false. |
 | `update_visual_title` | `report_layout` | Set a visual title literal and visibility. Existing title styling is preserved. Previews unless dry_run=false. |
+| `validate_excel` | `excel` | Check that an Excel workbook opens without creating a session; reports sheets, dimensions, used ranges and merged-range counts. |
 | `validate_formulas` | `excel` | Validate stored formula syntax and identify circular references. |
 | `validate_json` | `json_xml` | Validate JSON syntax and report the error line, column and top-level type without modifying the file. |
 | `validate_markdown_headings` | `markdown` | Report duplicate heading titles, multiple H1 headings, and skipped heading levels with line numbers. |

@@ -4,6 +4,14 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 
 ## Unreleased
 
+### 2026-12-11 — Thêm tool `validate_excel`
+
+#### Added
+
+- `validate_excel` (nhóm `excel`): mở file XLSX/XLSM/XLS/ODS ở chế độ chỉ đọc, **không tạo session**, trả `{success, report:{openable, file_path, file_bytes, sheet_count, sheets:[{name, rows, columns, used_range, visibility, merged_ranges}]}}`. Dùng để kiểm tra file nghi hỏng trước khi `load_excel`.
+- Mã lỗi giữ nguyên như `load_excel`: `io_error`, `not_a_file`, `file_too_large`, `excel_read_error`, `empty_workbook`, `too_many_sheets`. Panic của calamine trên XML hỏng được bắt và trả `excel_read_error: parser panicked on this file` thay vì làm sập server.
+- `src/features/excel/validate.rs` (mới) với 2 unit test (báo cáo sheet/kích thước/merged range; từ chối file thiếu, thư mục, file rác, file quá lớn) và integration test `validate_excel_reports_openable_workbooks_and_rejects_broken_files` trong `tests/csv_flow.rs`.
+
 ### 2026-12-11 — Chia `csv_data.rs` theo nhóm tool
 
 #### Changed

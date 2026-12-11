@@ -1766,6 +1766,67 @@ fn worksheet_management_tools_work_over_mcp() {
 }
 
 #[test]
+fn validate_excel_reports_openable_workbooks_and_rejects_broken_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Server::start();
+
+    // Build a real workbook through the session tools, then validate the file.
+    let created = s.call("create_excel", json!({"sheet_names": ["Data"]}));
+    let workbook_id = created["workbook"]["workbook_id"].as_str().unwrap();
+    assert_eq!(
+        s.call(
+            "write_cell",
+            json!({"workbook_id": workbook_id, "sheet_name": "Data", "cell": "A1", "value": "id"}),
+        )["success"],
+        true
+    );
+    assert_eq!(
+        s.call(
+            "write_cell",
+            json!({"workbook_id": workbook_id, "sheet_name": "Data", "cell": "A2", "value": 7}),
+        )["success"],
+        true
+    );
+    let path = dir.path().join("valid.xlsx");
+    assert_eq!(
+        s.call(
+            "save_excel",
+            json!({"workbook_id": workbook_id, "file_path": path.to_string_lossy()}),
+        )["success"],
+        true
+    );
+
+    let report = s.call(
+        "validate_excel",
+        json!({"file_path": path.to_string_lossy()}),
+    );
+    assert_eq!(report["success"], true, "validate={report}");
+    assert_eq!(report["report"]["openable"], true);
+    assert_eq!(report["report"]["sheet_count"], 1);
+    assert_eq!(report["report"]["sheets"][0]["name"], "Data");
+    assert_eq!(report["report"]["sheets"][0]["used_range"], "A1:A2");
+
+    // A file that is not an XLSX package is reported, not crashed on.
+    let garbage = dir.path().join("garbage.xlsx");
+    std::fs::write(&garbage, b"not a zip package").unwrap();
+    let broken = s.call(
+        "validate_excel",
+        json!({"file_path": garbage.to_string_lossy()}),
+    );
+    assert_eq!(broken["success"], false, "broken={broken}");
+    assert_eq!(broken["code"], "excel_read_error");
+
+    // A missing path keeps the stable io_error code.
+    let missing = dir.path().join("missing.xlsx");
+    let absent = s.call(
+        "validate_excel",
+        json!({"file_path": missing.to_string_lossy()}),
+    );
+    assert_eq!(absent["success"], false, "absent={absent}");
+    assert_eq!(absent["code"], "io_error");
+}
+
+#[test]
 fn cell_and_range_tools_work_over_mcp() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = Server::start();

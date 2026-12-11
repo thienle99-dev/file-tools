@@ -187,7 +187,7 @@ pub(super) fn sheet_protection_state(protection: &SheetProtectionState) -> &'sta
     }
 }
 
-fn excel_column_name(mut column: usize) -> String {
+pub(super) fn excel_column_name(mut column: usize) -> String {
     let mut name = Vec::new();
     while column > 0 {
         column -= 1;

@@ -25,6 +25,22 @@ impl FileToolsServer {
         }
     }
 
+    #[tool(
+        description = "Check that an Excel workbook opens without creating a session; reports sheets, dimensions, used ranges and merged-range counts."
+    )]
+    fn validate_excel(
+        &self,
+        Parameters(p): Parameters<ValidateExcelParams>,
+    ) -> Json<serde_json::Value> {
+        match crate::features::excel::validate::validate_workbook(
+            std::path::Path::new(&p.file_path),
+            self.info.max_file_size_bytes,
+        ) {
+            Ok(report) => Json(serde_json::json!({"success": true, "report": report})),
+            Err(error) => Json(error_response(&error, "excel_read_error")),
+        }
+    }
+
     #[tool(description = "Create an in-memory workbook session with one or more empty sheets.")]
     async fn create_excel(
         &self,

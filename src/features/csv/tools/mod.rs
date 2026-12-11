@@ -259,6 +259,7 @@ mod tests {
             "health_check",
             "get_server_info",
             "load_excel",
+            "validate_excel",
             "create_excel",
             "get_workbook_info",
             "save_excel",

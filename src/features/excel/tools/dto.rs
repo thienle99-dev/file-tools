@@ -7,6 +7,11 @@ pub struct LoadExcelParams {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct ValidateExcelParams {
+    pub file_path: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct CreateExcelParams {
     #[serde(default)]
     pub sheet_names: Vec<String>,
