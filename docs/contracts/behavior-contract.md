@@ -223,23 +223,28 @@ Grammar đầy đủ, danh sách hàm và mã lỗi: [Grammar công thức](form
 
 ## 7. Envelope output
 
-Đề xuất chốt một envelope chung:
+Envelope thực tế là JSON phẳng, không lồng `data`:
 
-```json
-{
-  "success": true,
-  "message": "...",
-  "session_id": "...",
-  "revision_id": "...",
-  "data": { },
-  "error": null,
-  "warnings": []
-}
-```
+- Thành công: `{"success": true, ...khoá nghiệp vụ...}`.
+- Lỗi: `{"success": false, "error": "...", "code": "..."}`, với `code` là tiền tố trước dấu `:` của `error` (helper `error_response`/`result_response` trong `src/features/adapter.rs`).
 
-- Giữ khoá cũ trong `data` khi cần tương thích.
 - `revision_id` chỉ có với thao tác **D**/**U**.
 - Lỗi dùng mã ổn định: `invalid_session`, `column_not_found`, `file_conflict`, `unsupported_expression`, `no_operations_to_undo`, `no_operations_to_redo`, `save_failed`, `durability_unknown`, `cancelled`, `invalid_key`, `duplicate_key`, `key_not_found`, `unsupported_format`, `invalid_jsonl`, `unsupported_jsonl_value`, `invalid_parquet`, `unsupported_parquet_dtype`, `invalid_join_type`, `invalid_pivot`, `result_too_large`, `unsupported_encoding`.
+
+## 7.3 Envelope thành công theo nhóm
+
+Ba dạng đang tồn tại:
+
+| Dạng | Ví dụ | Nhóm |
+| --- | --- | --- |
+| Phẳng, nhiều khoá nghiệp vụ | `{success, session_id, revision_id, rows, columns, save}` | CSV (39 tool) |
+| Một khoá nghiệp vụ | `{success, workbook}`, `{success, sheet}`, `{success, info}`, `{success, path}`, `{success, comparison}` | Excel, PDF, filesystem |
+| Bọc `result` | `{success, result}` | Excel cells, text archive, PBIX, report, powerbi_model |
+
+Quyết định:
+
+- **CSV**: dạng phẳng là **chủ ý tương thích API** — khác biệt có chủ đích #4 trong [matrix](compatibility-matrix.md), đối chiếu ở [rust-parity](rust-parity.md). Không đổi.
+- **Nhóm Rust-only** (Excel, text, filesystem, structured, PDF, PBIX, powerbi_model, report): không có contract matrix; khác biệt giữa ba dạng là **ngẫu nhiên, không chủ ý**. Giữ nguyên làm contract de-facto hiện tại; nếu muốn chuẩn hoá thì làm **đợt riêng** kèm bump version, vì đổi khoá thành công là breaking change cho MCP client.
 
 ## 7.1 JSON và số không hữu hạn
 

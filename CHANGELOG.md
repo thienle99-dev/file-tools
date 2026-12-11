@@ -4,6 +4,19 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 
 ## Unreleased
 
+### 2026-12-11 — Chia `csv_data.rs` theo nhóm tool
+
+#### Changed
+
+- `src/features/csv/tools/csv_data.rs` (702 dòng, 21 tool) tách thành thư mục `csv_data/` theo năng lực: `load.rs` (4 tool: `load_csv`, `load_csv_from_content`, `load_csv_from_url`, `load_data_file`), `session.rs` (3: `get_session_info`, `list_sessions`, `close_session`), `inspection.rs` (4: `preview_data`, `get_schema`, `describe_data`, `get_unique_values`), `analytics.rs` (6: `get_statistics`, `get_column_statistics`, `get_correlation_matrix`, `get_value_counts`, `detect_outliers`, `profile_data`), `validation.rs` (3: `validate_schema`, `check_data_quality`, `find_anomalies`) và `compare.rs` (1: `compare_csv_sessions`).
+- Mỗi nhóm có router riêng (`tool_router_csv_load`/`_session`/`_inspection`/`_analytics`/`_validation`/`_compare`); `csv_data/mod.rs` gộp chúng thành `router()` và `csv/tools/mod.rs` gọi `csv_data::router()`. Tên tool, schema và catalog không đổi (catalog regenerate trùng khít).
+
+### 2026-12-11 — Ghi nhận envelope thành công theo nhóm
+
+#### Docs
+
+- `docs/contracts/behavior-contract.md` §7: thay "đề xuất envelope chung" bằng envelope thực tế (JSON phẳng, lỗi có `code`), thêm §7.3 phân loại ba dạng thành công theo nhóm và quyết định: CSV phẳng là chủ ý tương thích API; các nhóm Rust-only giữ nguyên, chuẩn hoá (nếu muốn) làm đợt riêng vì là breaking change.
+
 ### 2026-12-10 — Tách server state trung lập khỏi feature CSV
 
 #### Changed
