@@ -18,6 +18,13 @@ static CELL_REFERENCE_REGEX: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(r"\$?[A-Za-z]{1,3}\$?[1-9][0-9]*")
         .expect("static formula cell reference regex")
 });
+/// Ranges first, then single cells, so `A1:B2` is not read as two cells.
+static FORMULA_REFERENCE_REGEX: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(
+        r"(\$?[A-Za-z]{1,3}\$?[1-9][0-9]*):(\$?[A-Za-z]{1,3}\$?[1-9][0-9]*)|(\$?[A-Za-z]{1,3}\$?[1-9][0-9]*)",
+    )
+    .expect("static formula reference regex")
+});
 
 impl WorkbookManager {
     pub async fn set_formula(
@@ -920,16 +927,175 @@ fn translate_formula(
     Ok(output)
 }
 
+/// A parsed cell reference with its `$` anchors.
+#[derive(Debug, Clone, Copy)]
+struct FormulaRef {
+    row: usize,
+    column: usize,
+    row_abs: bool,
+    col_abs: bool,
+}
+
+impl FormulaRef {
+    fn parse(reference: &str) -> Result<Self, String> {
+        let col_abs = reference.starts_with('$');
+        let row_abs = reference.as_bytes().iter().rev().nth(1) == Some(&b'$');
+        let (row, column) = parse_cell(reference)?;
+        Ok(Self {
+            row,
+            column,
+            row_abs,
+            col_abs,
+        })
+    }
+
+    fn render(&self) -> String {
+        let mut out = String::new();
+        if self.col_abs {
+            out.push('$');
+        }
+        out.push_str(&column_name(self.column));
+        if self.row_abs {
+            out.push('$');
+        }
+        out.push_str(&self.row.to_string());
+        out
+    }
+
+    fn coord(&self, rows_axis: bool) -> usize {
+        if rows_axis {
+            self.row
+        } else {
+            self.column
+        }
+    }
+
+    fn anchored(&self, rows_axis: bool) -> bool {
+        if rows_axis {
+            self.row_abs
+        } else {
+            self.col_abs
+        }
+    }
+
+    fn with_coord(&self, coord: usize, rows_axis: bool) -> Self {
+        let mut next = *self;
+        if rows_axis {
+            next.row = coord;
+        } else {
+            next.column = coord;
+        }
+        next
+    }
+
+    fn check_limits(&self) -> Result<(), String> {
+        if self.row > 1_048_576 || self.column > 16_384 {
+            return Err("formula_reference_error: shifted reference exceeds Excel limits".into());
+        }
+        Ok(())
+    }
+}
+
+/// Moves one coordinate on the shifted axis. `None` means the cell was deleted.
+fn shift_coord(
+    coord: usize,
+    anchored: bool,
+    start: usize,
+    count: usize,
+    insert: bool,
+) -> Option<usize> {
+    if insert {
+        if coord >= start && !anchored {
+            coord.checked_add(count)
+        } else {
+            Some(coord)
+        }
+    } else if coord >= start && coord < start + count {
+        None
+    } else if coord >= start + count && !anchored {
+        Some(coord - count)
+    } else {
+        Some(coord)
+    }
+}
+
+fn shift_single(
+    reference: &FormulaRef,
+    start: usize,
+    count: usize,
+    insert: bool,
+    rows_axis: bool,
+) -> Result<String, String> {
+    let coord = reference.coord(rows_axis);
+    match shift_coord(coord, reference.anchored(rows_axis), start, count, insert) {
+        None => Ok("#REF!".to_string()),
+        Some(new_coord) => {
+            let next = reference.with_coord(new_coord, rows_axis);
+            next.check_limits()?;
+            Ok(next.render())
+        }
+    }
+}
+
+fn shift_range(
+    first: &FormulaRef,
+    last: &FormulaRef,
+    start: usize,
+    count: usize,
+    insert: bool,
+    rows_axis: bool,
+) -> Result<String, String> {
+    let first_coord = first.coord(rows_axis);
+    let last_coord = last.coord(rows_axis);
+    // A deleted endpoint collapses to the edge of the surviving range, as Excel
+    // does; when the two edges cross, the whole range is gone.
+    let new_first =
+        shift_coord(first_coord, first.anchored(rows_axis), start, count, insert).unwrap_or(start);
+    let new_last = shift_coord(last_coord, last.anchored(rows_axis), start, count, insert)
+        .unwrap_or_else(|| start.saturating_sub(1));
+    if new_first > new_last {
+        return Ok("#REF!".to_string());
+    }
+    let a = first.with_coord(new_first, rows_axis);
+    let b = last.with_coord(new_last, rows_axis);
+    a.check_limits()?;
+    b.check_limits()?;
+    Ok(format!("{}:{}", a.render(), b.render()))
+}
+
+/// Sheet spec in front of the `!` at `start`, quoted or bare.
+///
+/// A 3D spec (`Sheet1:Sheet3`) is returned whole, colon included.
+fn sheet_prefix(formula: &str, start: usize) -> Option<&str> {
+    let bang = start.checked_sub(1)?;
+    if formula.as_bytes().get(bang) != Some(&b'!') {
+        return None;
+    }
+    let before = &formula[..bang];
+    if let Some(stripped) = before.strip_suffix('\'') {
+        let open = stripped.rfind('\'')?;
+        return Some(&stripped[open + 1..]);
+    }
+    let name_start = before
+        .rfind(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.' || c == ':'))
+        .map(|index| index + 1)
+        .unwrap_or(0);
+    (name_start < before.len()).then(|| &before[name_start..])
+}
+
 /// Shifts the cell references inside a formula after rows or columns are
 /// inserted or deleted, mirroring Excel:
 ///
 /// - relative references on the shifted axis move with the data;
 /// - absolute references (`$A$1`, `$A1`, `A$1`) keep the anchored part;
-/// - references to deleted cells become `#REF!`.
+/// - references to deleted cells become `#REF!`;
+/// - ranges shrink when an edge is deleted and become `#REF!` when they vanish;
+/// - references to other sheets are left alone.
 ///
 /// References on the other axis never change.
 pub(super) fn shift_formula_references(
     formula: &str,
+    sheet_name: &str,
     start: usize,
     count: usize,
     insert: bool,
@@ -937,7 +1103,7 @@ pub(super) fn shift_formula_references(
 ) -> Result<String, String> {
     let mut output = String::with_capacity(formula.len());
     let mut last = 0;
-    for m in CELL_REFERENCE_REGEX.find_iter(formula) {
+    for m in FORMULA_REFERENCE_REGEX.find_iter(formula) {
         let before = m
             .start()
             .checked_sub(1)
@@ -949,52 +1115,27 @@ pub(super) fn shift_formula_references(
         {
             continue;
         }
-        let reference = &formula[m.start()..m.end()];
-        let col_abs = reference.starts_with('$');
-        let row_abs = reference.as_bytes().iter().rev().nth(1) == Some(&b'$');
-        let (row, column) = parse_cell(reference)?;
-        let (coord, anchored) = if rows_axis {
-            (row, row_abs)
-        } else {
-            (column, col_abs)
-        };
-        let shifted = if anchored {
-            Some(coord)
-        } else if insert {
-            if coord >= start {
-                coord.checked_add(count)
-            } else {
-                Some(coord)
+        // A reference to another sheet is not affected by edits on this one.
+        // A 3D spec (`Sheet1:Sheet3!A1`) spans several sheets, so it is left
+        // alone rather than shifted by a guess about sheet order.
+        if let Some(prefix) = sheet_prefix(formula, m.start()) {
+            if prefix.contains(':') || !prefix.eq_ignore_ascii_case(sheet_name) {
+                continue;
             }
-        } else if coord >= start && coord < start + count {
-            None
-        } else if coord >= start + count {
-            Some(coord - count)
-        } else {
-            Some(coord)
-        };
+        }
+        let text = &formula[m.start()..m.end()];
         output.push_str(&formula[last..m.start()]);
-        match shifted {
-            None => output.push_str("#REF!"),
-            Some(new_coord) => {
-                let (new_row, new_column) = if rows_axis {
-                    (new_coord, column)
-                } else {
-                    (row, new_coord)
-                };
-                if new_row > 1_048_576 || new_column > 16_384 {
-                    return Err(
-                        "formula_reference_error: shifted reference exceeds Excel limits".into(),
-                    );
-                }
-                if col_abs {
-                    output.push('$');
-                }
-                output.push_str(&column_name(new_column));
-                if row_abs {
-                    output.push('$');
-                }
-                output.push_str(&new_row.to_string());
+        match text.split_once(':') {
+            Some((first, second)) => {
+                let first = FormulaRef::parse(first)?;
+                let second = FormulaRef::parse(second)?;
+                output.push_str(&shift_range(
+                    &first, &second, start, count, insert, rows_axis,
+                )?);
+            }
+            None => {
+                let reference = FormulaRef::parse(text)?;
+                output.push_str(&shift_single(&reference, start, count, insert, rows_axis)?);
             }
         }
         last = m.end();
@@ -1037,12 +1178,12 @@ mod tests {
     fn shifts_relative_references_on_insert() {
         // Insert one row at row 2: references at or after row 2 move down.
         assert_eq!(
-            shift_formula_references("=A1+B2+C3", 2, 1, true, true).unwrap(),
+            shift_formula_references("=A1+B2+C3", "Sheet1", 2, 1, true, true).unwrap(),
             "=A1+B3+C4"
         );
         // Insert two columns at column B: references at or after B move right.
         assert_eq!(
-            shift_formula_references("=A1+B1+C1", 2, 2, true, false).unwrap(),
+            shift_formula_references("=A1+B1+C1", "Sheet1", 2, 2, true, false).unwrap(),
             "=A1+D1+E1"
         );
     }
@@ -1051,12 +1192,12 @@ mod tests {
     fn shifts_relative_references_on_delete() {
         // Delete row 2: later references move up, the deleted one becomes #REF!.
         assert_eq!(
-            shift_formula_references("=A1+B2+C3", 2, 1, false, true).unwrap(),
+            shift_formula_references("=A1+B2+C3", "Sheet1", 2, 1, false, true).unwrap(),
             "=A1+#REF!+C2"
         );
         // Delete column B: C1 becomes B1.
         assert_eq!(
-            shift_formula_references("=A1+C1", 2, 1, false, false).unwrap(),
+            shift_formula_references("=A1+C1", "Sheet1", 2, 1, false, false).unwrap(),
             "=A1+B1"
         );
     }
@@ -1065,12 +1206,12 @@ mod tests {
     fn keeps_absolute_references_anchored() {
         // Row axis: $A$1 and A$1 keep their row; $A2 keeps its column only.
         assert_eq!(
-            shift_formula_references("=$A$1+A$1+$A2+A2", 2, 1, true, true).unwrap(),
+            shift_formula_references("=$A$1+A$1+$A2+A2", "Sheet1", 2, 1, true, true).unwrap(),
             "=$A$1+A$1+$A3+A3"
         );
         // Column axis: $A$1 and $A1 keep their column; B$1 keeps its row only.
         assert_eq!(
-            shift_formula_references("=$A$1+$A1+B$1+B1", 2, 1, true, false).unwrap(),
+            shift_formula_references("=$A$1+$A1+B$1+B1", "Sheet1", 2, 1, true, false).unwrap(),
             "=$A$1+$A1+C$1+C1"
         );
     }
@@ -1079,8 +1220,79 @@ mod tests {
     fn leaves_other_axis_and_function_names_alone() {
         // Row insert must not touch column letters, and LOG10 is not a cell.
         assert_eq!(
-            shift_formula_references("=LOG10(A2)+SUM(B2:B4)", 2, 1, true, true).unwrap(),
+            shift_formula_references("=LOG10(A2)+SUM(B2:B4)", "Sheet1", 2, 1, true, true).unwrap(),
             "=LOG10(A3)+SUM(B3:B5)"
+        );
+    }
+
+    #[test]
+    fn shrinks_ranges_when_an_edge_is_deleted() {
+        // Deleting rows 2-3 from A1:A5 leaves A1:A3.
+        assert_eq!(
+            shift_formula_references("=SUM(A1:A5)", "Sheet1", 2, 2, false, true).unwrap(),
+            "=SUM(A1:A3)"
+        );
+        // The first edge inside the deleted block collapses to the block start.
+        assert_eq!(
+            shift_formula_references("=SUM(A2:A5)", "Sheet1", 2, 2, false, true).unwrap(),
+            "=SUM(A2:A3)"
+        );
+        // A range fully inside the deleted block is gone.
+        assert_eq!(
+            shift_formula_references("=SUM(A2:A3)", "Sheet1", 2, 2, false, true).unwrap(),
+            "=SUM(#REF!)"
+        );
+        // Ranges move as a whole on insert.
+        assert_eq!(
+            shift_formula_references("=SUM(A1:A5)", "Sheet1", 2, 1, true, true).unwrap(),
+            "=SUM(A1:A6)"
+        );
+    }
+
+    #[test]
+    fn leaves_references_to_other_sheets_alone() {
+        // Editing Sheet1 must not move a reference into Sheet2.
+        assert_eq!(
+            shift_formula_references("=Sheet2!A5+A5", "Sheet1", 2, 1, true, true).unwrap(),
+            "=Sheet2!A5+A6"
+        );
+        // A reference back into the edited sheet does move.
+        assert_eq!(
+            shift_formula_references("=Sheet1!A5", "Sheet1", 2, 1, true, true).unwrap(),
+            "=Sheet1!A6"
+        );
+        // Quoted sheet names work too, and matching is case-insensitive.
+        assert_eq!(
+            shift_formula_references("='My Sheet'!A5+'my sheet'!A5", "My Sheet", 2, 1, true, true)
+                .unwrap(),
+            "='My Sheet'!A6+'my sheet'!A6"
+        );
+    }
+
+    #[test]
+    fn leaves_3d_references_alone() {
+        // A 3D spec spans several sheets; sheet order is unknown here, so the
+        // reference is kept as written instead of shifted by a guess.
+        assert_eq!(
+            shift_formula_references("=SUM(Sheet1:Sheet3!A5)", "Sheet1", 2, 1, true, true).unwrap(),
+            "=SUM(Sheet1:Sheet3!A5)"
+        );
+        assert_eq!(
+            shift_formula_references("=SUM(Sheet1:Sheet3!A5)", "Sheet3", 2, 1, true, true).unwrap(),
+            "=SUM(Sheet1:Sheet3!A5)"
+        );
+    }
+
+    #[test]
+    fn shifts_spill_reference_anchors() {
+        // `A5#` refers to the spill range of A5, so the anchor moves with it.
+        assert_eq!(
+            shift_formula_references("=SUM(A5#)", "Sheet1", 2, 1, true, true).unwrap(),
+            "=SUM(A6#)"
+        );
+        assert_eq!(
+            shift_formula_references("=SUM(B1#)", "Sheet1", 2, 1, true, false).unwrap(),
+            "=SUM(C1#)"
         );
     }
 }

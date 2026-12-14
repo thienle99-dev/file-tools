@@ -1046,6 +1046,7 @@ fn remap_sheet_metadata(
             Some(index)
         }
     };
+    let sheet_name = sheet.name.clone();
     let mut metadata = std::collections::BTreeMap::new();
     for ((row, column), mut value) in std::mem::take(&mut sheet.cell_metadata) {
         let key = if rows_axis {
@@ -1058,7 +1059,12 @@ fn remap_sheet_metadata(
             // cannot be parsed is left untouched rather than failing the edit.
             if let Some(formula) = value.formula.as_deref() {
                 if let Ok(shifted) = super::formulas::shift_formula_references(
-                    formula, start, count, insert, rows_axis,
+                    formula,
+                    &sheet_name,
+                    start,
+                    count,
+                    insert,
+                    rows_axis,
                 ) {
                     value.formula = Some(shifted);
                 }
