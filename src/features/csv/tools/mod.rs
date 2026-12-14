@@ -214,7 +214,7 @@ impl FileToolsServer {
     pub(crate) fn csv_tool_router() -> rmcp::handler::server::router::tool::ToolRouter<Self> {
         Self::tool_router_core()
             + csv_data::router()
-            + Self::tool_router_csv_transform()
+            + csv_transform::router()
             + Self::tool_router_csv_history()
             + Self::tool_router_csv_persistence()
             + Self::tool_router_autosave()

@@ -4,6 +4,13 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 
 ## Unreleased
 
+### 2026-12-14 — Chia `csv_transform.rs` theo nhóm tool
+
+#### Changed
+
+- `src/features/csv/tools/csv_transform.rs` (607 dòng, 13 tool) tách thành thư mục `csv_transform/`: `csv_columns.rs` (6 tool: `select_columns`, `rename_columns`, `remove_columns`, `add_column`, `change_column_type`, `update_column`), `csv_rows.rs` (4: `filter_rows`, `sort_data`, `fill_missing_values`, `remove_duplicates`) và `csv_aggregate.rs` (3: `group_by_aggregate`, `join_sessions`, `pivot_table`).
+- Mỗi nhóm có router riêng (`tool_router_csv_columns`/`_rows`/`_aggregate`); `csv_transform/mod.rs` gộp thành `router()` và `csv/tools/mod.rs` gọi `csv_transform::router()`. Tên tool, schema và catalog không đổi (catalog regenerate trùng khít, tập 13 tool trùng khít).
+
 ### 2026-12-14 — Insert/delete row/column cập nhật công thức
 
 #### Fixed
