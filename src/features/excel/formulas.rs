@@ -875,7 +875,7 @@ fn translate_formula(
             .copied();
         let after = formula.as_bytes().get(m.end()).copied();
         if before.is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_')
-            || after.is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_')
+            || after.is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'(')
         {
             continue;
         }
@@ -920,6 +920,89 @@ fn translate_formula(
     Ok(output)
 }
 
+/// Shifts the cell references inside a formula after rows or columns are
+/// inserted or deleted, mirroring Excel:
+///
+/// - relative references on the shifted axis move with the data;
+/// - absolute references (`$A$1`, `$A1`, `A$1`) keep the anchored part;
+/// - references to deleted cells become `#REF!`.
+///
+/// References on the other axis never change.
+pub(super) fn shift_formula_references(
+    formula: &str,
+    start: usize,
+    count: usize,
+    insert: bool,
+    rows_axis: bool,
+) -> Result<String, String> {
+    let mut output = String::with_capacity(formula.len());
+    let mut last = 0;
+    for m in CELL_REFERENCE_REGEX.find_iter(formula) {
+        let before = m
+            .start()
+            .checked_sub(1)
+            .and_then(|i| formula.as_bytes().get(i))
+            .copied();
+        let after = formula.as_bytes().get(m.end()).copied();
+        if before.is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_')
+            || after.is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'(')
+        {
+            continue;
+        }
+        let reference = &formula[m.start()..m.end()];
+        let col_abs = reference.starts_with('$');
+        let row_abs = reference.as_bytes().iter().rev().nth(1) == Some(&b'$');
+        let (row, column) = parse_cell(reference)?;
+        let (coord, anchored) = if rows_axis {
+            (row, row_abs)
+        } else {
+            (column, col_abs)
+        };
+        let shifted = if anchored {
+            Some(coord)
+        } else if insert {
+            if coord >= start {
+                coord.checked_add(count)
+            } else {
+                Some(coord)
+            }
+        } else if coord >= start && coord < start + count {
+            None
+        } else if coord >= start + count {
+            Some(coord - count)
+        } else {
+            Some(coord)
+        };
+        output.push_str(&formula[last..m.start()]);
+        match shifted {
+            None => output.push_str("#REF!"),
+            Some(new_coord) => {
+                let (new_row, new_column) = if rows_axis {
+                    (new_coord, column)
+                } else {
+                    (row, new_coord)
+                };
+                if new_row > 1_048_576 || new_column > 16_384 {
+                    return Err(
+                        "formula_reference_error: shifted reference exceeds Excel limits".into(),
+                    );
+                }
+                if col_abs {
+                    output.push('$');
+                }
+                output.push_str(&column_name(new_column));
+                if row_abs {
+                    output.push('$');
+                }
+                output.push_str(&new_row.to_string());
+            }
+        }
+        last = m.end();
+    }
+    output.push_str(&formula[last..]);
+    Ok(output)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -948,5 +1031,56 @@ mod tests {
     #[test]
     fn extracts_cell_references() {
         assert_eq!(formula_references("=A2+B2").unwrap(), vec![(2, 1), (2, 2)]);
+    }
+
+    #[test]
+    fn shifts_relative_references_on_insert() {
+        // Insert one row at row 2: references at or after row 2 move down.
+        assert_eq!(
+            shift_formula_references("=A1+B2+C3", 2, 1, true, true).unwrap(),
+            "=A1+B3+C4"
+        );
+        // Insert two columns at column B: references at or after B move right.
+        assert_eq!(
+            shift_formula_references("=A1+B1+C1", 2, 2, true, false).unwrap(),
+            "=A1+D1+E1"
+        );
+    }
+
+    #[test]
+    fn shifts_relative_references_on_delete() {
+        // Delete row 2: later references move up, the deleted one becomes #REF!.
+        assert_eq!(
+            shift_formula_references("=A1+B2+C3", 2, 1, false, true).unwrap(),
+            "=A1+#REF!+C2"
+        );
+        // Delete column B: C1 becomes B1.
+        assert_eq!(
+            shift_formula_references("=A1+C1", 2, 1, false, false).unwrap(),
+            "=A1+B1"
+        );
+    }
+
+    #[test]
+    fn keeps_absolute_references_anchored() {
+        // Row axis: $A$1 and A$1 keep their row; $A2 keeps its column only.
+        assert_eq!(
+            shift_formula_references("=$A$1+A$1+$A2+A2", 2, 1, true, true).unwrap(),
+            "=$A$1+A$1+$A3+A3"
+        );
+        // Column axis: $A$1 and $A1 keep their column; B$1 keeps its row only.
+        assert_eq!(
+            shift_formula_references("=$A$1+$A1+B$1+B1", 2, 1, true, false).unwrap(),
+            "=$A$1+$A1+C$1+C1"
+        );
+    }
+
+    #[test]
+    fn leaves_other_axis_and_function_names_alone() {
+        // Row insert must not touch column letters, and LOG10 is not a cell.
+        assert_eq!(
+            shift_formula_references("=LOG10(A2)+SUM(B2:B4)", 2, 1, true, true).unwrap(),
+            "=LOG10(A3)+SUM(B3:B5)"
+        );
     }
 }

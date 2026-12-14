@@ -4,6 +4,16 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 
 ## Unreleased
 
+### 2026-12-14 — Insert/delete row/column cập nhật công thức
+
+#### Fixed
+
+- `insert_excel_rows`/`delete_excel_rows`/`insert_excel_columns`/`delete_excel_columns` giờ viết lại tham chiếu ô trong công thức đã lưu, thay vì chỉ dịch vị trí ô. Trước đây công thức giữ nguyên chuỗi nên sau `save_excel` Excel tính sai (ví dụ chèn dòng 1 làm `=A1+B1` vẫn trỏ `A1` dù dữ liệu đã dời xuống).
+- `shift_formula_references` (`src/features/excel/formulas.rs`): tham chiếu tương đối trên trục bị dịch đi theo dữ liệu; tham chiếu tuyệt đối (`$A$1`, `$A1`, `A$1`) giữ phần được neo; tham chiếu tới ô bị xoá thành `#REF!`; trục còn lại không đổi. Áp dụng trong `remap_sheet_metadata` (`src/features/excel/cells.rs`); công thức không parse được thì giữ nguyên thay vì làm hỏng thao tác.
+- Sửa nhận diện tham chiếu: tên hàm như `LOG10(` không còn bị coi là ô `LOG10` (thêm kiểm tra ký tự `(` sau tham chiếu, áp dụng cho cả `translate_formula` của `fill_formula`).
+- Sửa `grid_frame` (`src/features/excel/cells.rs`): chèn cột làm hàng tiêu đề dịch theo, sinh tên cột trùng (`column_2` xuất hiện hai lần) và Polars từ chối DataFrame. Tên cột trùng giờ được thêm hậu tố `_2`, `_3`, … thay vì làm hỏng thao tác.
+- Test: 4 unit test cho `shift_formula_references` (insert/delete × row/column, tuyệt đối, tên hàm) và integration `row_and_column_edits_shift_stored_formulas` trong `src/features/excel/tests.rs` (phủ insert/delete row và insert column qua manager).
+
 ### 2026-12-11 — Thêm tool `validate_excel`
 
 #### Added

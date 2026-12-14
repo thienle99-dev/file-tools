@@ -1047,13 +1047,22 @@ fn remap_sheet_metadata(
         }
     };
     let mut metadata = std::collections::BTreeMap::new();
-    for ((row, column), value) in std::mem::take(&mut sheet.cell_metadata) {
+    for ((row, column), mut value) in std::mem::take(&mut sheet.cell_metadata) {
         let key = if rows_axis {
             shift(row).map(|r| (r, column))
         } else {
             shift(column).map(|c| (row, c))
         };
         if let Some(key) = key {
+            // Keep stored formulas pointing at the same data. A formula that
+            // cannot be parsed is left untouched rather than failing the edit.
+            if let Some(formula) = value.formula.as_deref() {
+                if let Ok(shifted) = super::formulas::shift_formula_references(
+                    formula, start, count, insert, rows_axis,
+                ) {
+                    value.formula = Some(shifted);
+                }
+            }
             metadata.insert(key, value);
         }
     }
@@ -1296,7 +1305,7 @@ pub(super) fn grid_frame(mut grid: Vec<Vec<Value>>) -> Result<DataFrame, String>
     for row in &mut grid {
         row.resize(width, Value::Null);
     }
-    let headers = (0..width)
+    let mut headers = (0..width)
         .map(|c| {
             grid[0][c]
                 .as_str()
@@ -1305,6 +1314,24 @@ pub(super) fn grid_frame(mut grid: Vec<Vec<Value>>) -> Result<DataFrame, String>
                 .unwrap_or_else(|| format!("column_{}", c + 1))
         })
         .collect::<Vec<_>>();
+    // Inserting a column shifts the header row, so a generated name can collide
+    // with a shifted one. Keep names unique instead of failing the DataFrame.
+    let mut seen = std::collections::HashSet::new();
+    for name in &mut headers {
+        if seen.insert(name.clone()) {
+            continue;
+        }
+        let base = name.clone();
+        let mut suffix = 2;
+        loop {
+            let candidate = format!("{base}_{suffix}");
+            if seen.insert(candidate.clone()) {
+                *name = candidate;
+                break;
+            }
+            suffix += 1;
+        }
+    }
     let mut columns = Vec::new();
     for (c, name) in headers.into_iter().enumerate() {
         let vals = grid

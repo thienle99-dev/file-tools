@@ -228,3 +228,72 @@ async fn manages_worksheet_order_visibility_and_protection() {
     );
     assert!(manager.close(&workbook.workbook_id).await);
 }
+
+#[tokio::test]
+async fn row_and_column_edits_shift_stored_formulas() {
+    fn formula_at(formulas: &serde_json::Value, cell: &str) -> Option<String> {
+        formulas["formulas"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["cell"] == cell)
+            .map(|entry| entry["formula"].as_str().unwrap().to_string())
+    }
+
+    let manager = WorkbookManager::new(2, Arc::new(WriteCoordinator::new()));
+    let workbook = manager.create(Vec::new()).await.unwrap();
+    let id = &workbook.workbook_id;
+    for (cell, value) in [("A1", 10), ("A2", 20), ("A3", 30)] {
+        manager
+            .write_cell(id, "Sheet1", cell, serde_json::json!(value), None)
+            .await
+            .unwrap();
+    }
+    // B2 references the row below it; E1 references row 3 from a row that the
+    // deletion below will not remove, so its reference can become #REF!.
+    manager
+        .set_formula(id, "Sheet1", "B2", "=A2*2")
+        .await
+        .unwrap();
+    manager
+        .set_formula(id, "Sheet1", "E1", "=A3+1")
+        .await
+        .unwrap();
+
+    // Insert one row at row 2: B2 -> B3 with =A3*2; E1 stays put with =A4+1.
+    manager
+        .edit_excel_rows(id, "Sheet1", 2, 1, true)
+        .await
+        .unwrap();
+    let formulas = manager
+        .get_formulas(id, Some("Sheet1"), None)
+        .await
+        .unwrap();
+    assert_eq!(formula_at(&formulas, "B3").as_deref(), Some("=A3*2"));
+    assert_eq!(formula_at(&formulas, "E1").as_deref(), Some("=A4+1"));
+
+    // Delete row 4 (the A3 data row): B3 is above it and stays put; E1
+    // survives but its A4 reference is gone.
+    manager
+        .edit_excel_rows(id, "Sheet1", 4, 1, false)
+        .await
+        .unwrap();
+    let formulas = manager
+        .get_formulas(id, Some("Sheet1"), None)
+        .await
+        .unwrap();
+    assert_eq!(formula_at(&formulas, "B3").as_deref(), Some("=A3*2"));
+    assert_eq!(formula_at(&formulas, "E1").as_deref(), Some("=#REF!+1"));
+
+    // Insert a column at B: B3 -> C3 and E1 -> F1; the A references stay A.
+    manager
+        .edit_excel_columns(id, "Sheet1", 2, 1, true)
+        .await
+        .unwrap();
+    let formulas = manager
+        .get_formulas(id, Some("Sheet1"), None)
+        .await
+        .unwrap();
+    assert_eq!(formula_at(&formulas, "F1").as_deref(), Some("=#REF!+1"));
+    assert_eq!(formula_at(&formulas, "C3").as_deref(), Some("=A3*2"));
+}
