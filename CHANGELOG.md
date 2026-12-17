@@ -4,6 +4,14 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 
 ## Unreleased
 
+### 2026-12-17 — Chia `report/visuals.rs` và `report/references.rs` theo năng lực
+
+#### Changed
+
+- `src/features/report/visuals.rs` (1.136 dòng) tách thành `visuals.rs` (19 item: đọc/tạo/xoá/sao chép/đổi loại visual, fields, sort), `visual_position.rs` (13: vị trí, kích thước, visibility, z-order, grouping, locking) và `visual_format.rs` (12: đọc/ghi/reset/copy/batch format, title và properties).
+- `src/features/report/references.rs` (970 dòng) tách thành `references.rs` (12: phân tích dependency/reference, duplicate, broken, orphan) và `reference_ops.rs` (14: thay thế field/measure reference, rename batch, batch operations cùng các struct args).
+- `report/mod.rs` vẫn là facade, re-export mọi module nên caller không phải đổi đường dẫn import. Tập hàm và struct trùng khít bản gốc (44 hàm visuals, 22 hàm references, 4 struct), catalog tool không đổi.
+
 ### 2026-12-14 — Chia `csv_transform.rs` theo nhóm tool
 
 #### Changed

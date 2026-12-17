@@ -11,8 +11,11 @@
 //! The implementation is split by business group: [`dto`] holds the parameter
 //! structs, [`layout`] the codec and shared document accessors, and the rest
 //! one module per area (pages, visuals, fields, references, generation,
-//! filters, theme). This module is the facade: it re-exports every item so the
-//! MCP adapters and tests keep importing from `crate::features::report`.
+//! filters, theme). The visual and reference areas are further split by
+//! capability: [`visuals`]/[`visual_position`]/[`visual_format`] and
+//! [`references`]/[`reference_ops`]. This module is the facade: it re-exports
+//! every item so the MCP adapters and tests keep importing from
+//! `crate::features::report`.
 
 pub(crate) mod tools;
 
@@ -22,8 +25,11 @@ mod filters;
 mod generate;
 mod layout;
 mod pages;
+mod reference_ops;
 mod references;
 mod theme;
+mod visual_format;
+mod visual_position;
 mod visuals;
 
 #[cfg(test)]
@@ -35,8 +41,11 @@ pub(crate) use filters::*;
 pub(crate) use generate::*;
 pub(crate) use layout::*;
 pub(crate) use pages::*;
+pub(crate) use reference_ops::*;
 pub(crate) use references::*;
 pub(crate) use theme::*;
+pub(crate) use visual_format::*;
+pub(crate) use visual_position::*;
 pub(crate) use visuals::*;
 
 pub fn registrations() -> Vec<crate::server::ToolRegistration> {
