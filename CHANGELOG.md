@@ -4,6 +4,20 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 
 ## Unreleased
 
+### 2026-12-17 — Phase 4: test bổ sung, CI và hướng dẫn phát hành
+
+#### Added
+
+- Test `redo_branch_is_cleared_by_new_mutation`: undo rồi mutation mới thì `redo` trả `no_operations_to_redo`.
+- Test `concurrent_mutations_on_one_session_serialize`: hai mutation chạy song song trên cùng session được khóa tuần tự, cả hai vào history, undo hai bước về frame gốc.
+- Test `stdout_carries_only_protocol_data_at_debug_log_level`: chạy server với `--log-level debug`, mọi dòng stdout vẫn là JSON-RPC.
+- `.github/workflows/ci.yml`: format + clippy trên Ubuntu, test + release build + smoke test binary trên Ubuntu/macOS/Windows.
+- `docs/guides/install-and-migration.md`: cài đặt, cấu hình client, runtime config, phạm vi HTTP loopback, chuyển từ Python `csv-editor` (auto-save mặc định tắt, audit tách revision, envelope, hủy yêu cầu) và rollback.
+
+#### Changed
+
+- `docs/phases/phase-4-release.md` và bảng trạng thái `docs/README.md`: ghi tiến độ và ngoại lệ (differential test Python/Rust, benchmark, chạy CI thật còn mở).
+
 ### 2026-12-17 — Chia `report/visuals.rs` và `report/references.rs` theo năng lực
 
 #### Changed

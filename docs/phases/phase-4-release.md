@@ -1,7 +1,6 @@
 # Phase 4 — Kiểm chứng và phát hành
 
-Trạng thái: chưa bắt đầu.  
-Tham chiếu: [Plan tổng thể](../csv-rust-migration-plan.md) · [Cấu trúc project](../project-structure.md).
+Trạng thái: đang thực hiện (2026-12-17). Đã có test bổ sung, CI workflow và hướng dẫn cài đặt/chuyển đổi/rollback; còn differential test Python/Rust, benchmark và chạy CI thật.
 
 ## Điều kiện bắt đầu
 
@@ -9,12 +8,12 @@ Phase 3 đã hoàn thiện mapping public API. Có binary đủ tính năng đ�
 
 ## Công việc
 
-- [ ] Unit test cho quy tắc dữ liệu; differential test Python/Rust cho contract hợp lệ.
-- [ ] Test undo/redo qua nhiều checkpoint, redo branch, concurrent mutation, save lỗi, hai session cùng đích ghi và file bị sửa bên ngoài.
-- [ ] Integration test MCP trên stdio và HTTP, không ghi log vào stdout stdio; xác minh khởi động từ chối tool trùng tên trước khi router chèn route và mọi feature ghi file dùng cùng coordinator.
-- [ ] Chạy lại benchmark với bản đủ tính năng và cùng đảm bảo history/auto-save.
-- [ ] CI gồm format, lint, tests và release build; kiểm tra binary trên từng OS/architecture dự kiến hỗ trợ.
-- [ ] Viết hướng dẫn cài đặt, cấu hình client, chuyển đổi và rollback. Ghi rõ mặc định auto-save mới cùng phạm vi HTTP loopback cho người dùng cục bộ.
+- [x] Unit test cho quy tắc dữ liệu. Differential test Python/Rust: **chưa làm** — checkout Python `csv-editor` không nằm trong repo này; cần chạy ở môi trường có cả hai nguồn.
+- [x] Test undo/redo qua nhiều checkpoint (`undo_restores_exactly_one_step`, `restart_recovery_edit_undo_redo`), redo branch (`redo_branch_is_cleared_by_new_mutation`), concurrent mutation (`concurrent_mutations_on_one_session_serialize`), save lỗi (`autosave_failure_reports_dirty_revision`), hai session cùng đích ghi (`second_owner_gets_conflict`), file bị sửa bên ngoài (`detects_external_modification`).
+- [x] Integration test MCP trên stdio và HTTP; stdout chỉ chứa protocol (`stdout_carries_only_protocol_data_at_debug_log_level`); khởi động từ chối tool trùng tên (`check_unique` + unit test); mọi feature ghi file dùng chung `WriteCoordinator`.
+- [ ] Chạy lại benchmark với bản đủ tính năng và cùng đảm bảo history/auto-save — **chưa làm**; cần `benchmarks/.deps` (Python 3.11) không có trong môi trường hiện tại.
+- [x] CI gồm format, lint, tests và release build trên Linux/macOS/Windows (`.github/workflows/ci.yml`). Chưa chạy thật trên GitHub Actions; smoke test binary nằm trong workflow.
+- [x] Hướng dẫn cài đặt, cấu hình client, chuyển đổi và rollback: [docs/guides/install-and-migration.md](../guides/install-and-migration.md). Ghi rõ auto-save mặc định tắt và phạm vi HTTP loopback.
 
 ## Đầu ra
 

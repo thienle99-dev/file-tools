@@ -974,3 +974,73 @@ fn config_env_is_honoured() {
     let _ = child.kill();
     let _ = child.wait();
 }
+
+#[test]
+fn stdout_carries_only_protocol_data_at_debug_log_level() {
+    // Debug logging is the noisiest setting; every stdout line must still be a
+    // JSON-RPC message, because a log line there would corrupt the transport.
+    let mut child = Command::new(bin_path())
+        .args([
+            "--transport",
+            "stdio",
+            "--tool-mode",
+            "full",
+            "--log-level",
+            "debug",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn");
+    let mut stdin = child.stdin.take().expect("stdin");
+    let mut stdout = BufReader::new(child.stdout.take().expect("stdout"));
+
+    writeln!(
+        stdin,
+        "{}",
+        json!({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {"protocolVersion": "2026-07-28", "capabilities": {},
+                       "clientInfo": {"name": "test", "version": "1.0"}}
+        })
+    )
+    .unwrap();
+    writeln!(
+        stdin,
+        "{}",
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}})
+    )
+    .unwrap();
+    writeln!(
+        stdin,
+        "{}",
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+               "params": {"name": "health_check", "arguments": {}}})
+    )
+    .unwrap();
+    stdin.flush().unwrap();
+
+    let mut seen_health = false;
+    for _ in 0..8 {
+        let mut line = String::new();
+        if stdout.read_line(&mut line).unwrap() == 0 {
+            break;
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let message: Value = serde_json::from_str(trimmed)
+            .unwrap_or_else(|e| panic!("stdout line is not JSON-RPC: {e}\n{trimmed}"));
+        assert_eq!(message["jsonrpc"], "2.0", "line={trimmed}");
+        if message.get("id").and_then(Value::as_u64) == Some(2) {
+            seen_health = true;
+            break;
+        }
+    }
+    assert!(seen_health, "health_check response never arrived on stdout");
+
+    let _ = child.kill();
+    let _ = child.wait();
+}

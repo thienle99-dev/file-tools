@@ -38,7 +38,7 @@ File Tools chạy các thao tác CSV, workbook và định dạng dữ liệu qu
 | 1 | [Prototype một luồng hoàn chỉnh](phases/phase-1-prototype.md) | Phase 0 nghiệm thu | Prototype và benchmark một phần đã có; cổng quyết định còn đóng |
 | 2 | [Hoàn thiện engine và persistence](phases/phase-2-engine-persistence.md) | Phase 1 quyết định tiếp tục | Hoàn tất implementation và nghiệm thu correctness (2026-12-07); O-10/O-11 còn là follow-up performance |
 | 3 | [Analytics, validation và MCP parity](phases/phase-3-mcp-parity.md) | Phase 2 nghiệm thu | Hoàn tất implementation và nghiệm thu (2026-12-08): analytics/validation/parity/HTTP/cancellation |
-| 4 | [Kiểm chứng và phát hành](phases/phase-4-release.md) | Phase 3 nghiệm thu | Chưa bắt đầu |
+| 4 | [Kiểm chứng và phát hành](phases/phase-4-release.md) | Phase 3 nghiệm thu | Đang thực hiện (2026-12-17): test bổ sung, CI workflow và hướng dẫn cài đặt/chuyển đổi/rollback đã có; còn differential test, benchmark và chạy CI thật |
 
 ## Kế hoạch mở rộng
 

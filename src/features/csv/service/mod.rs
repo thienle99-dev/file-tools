@@ -585,6 +585,64 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn redo_branch_is_cleared_by_new_mutation() {
+        let (svc, _) = service();
+        let id = svc.sessions().create().await.unwrap();
+        svc.load(&id, frame(&[1, 2, 3, 4]), None).await.unwrap();
+        svc.commit(&id, "filter", |df| gt_filter(df, 1))
+            .await
+            .unwrap();
+        svc.commit(&id, "filter", |df| gt_filter(df, 2))
+            .await
+            .unwrap();
+
+        // Undo once, then mutate: the undone step must not stay redoable.
+        svc.undo(&id).await.unwrap();
+        svc.commit(&id, "filter", |df| gt_filter(df, 0))
+            .await
+            .unwrap();
+        let err = svc.redo(&id).await.unwrap_err();
+        assert!(
+            matches!(err, ServiceError::NoRedo),
+            "redo sau mutation mới phải là NoRedo, nhận {err:?}"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn concurrent_mutations_on_one_session_serialize() {
+        let (svc, _) = service();
+        let svc = Arc::new(svc);
+        let id = svc.sessions().create().await.unwrap();
+        svc.load(&id, frame(&[1, 2, 3, 4]), None).await.unwrap();
+
+        // Two mutations race on the same session; the per-session lock must
+        // serialize them so both land in history and neither is lost.
+        let first = {
+            let svc = svc.clone();
+            let id = id.clone();
+            tokio::spawn(async move { svc.commit(&id, "filter", |df| gt_filter(df, 1)).await })
+        };
+        let second = {
+            let svc = svc.clone();
+            let id = id.clone();
+            tokio::spawn(async move { svc.commit(&id, "filter", |df| gt_filter(df, 2)).await })
+        };
+        first.await.unwrap().unwrap();
+        second.await.unwrap().unwrap();
+
+        // Both commits are in history: undoing twice reaches the loaded frame,
+        // whichever order the lock granted them.
+        let first_undo = svc.undo(&id).await.unwrap();
+        assert!(
+            first_undo.rows == 2 || first_undo.rows == 3,
+            "undo một bước phải về trạng thái trung gian: {}",
+            first_undo.rows
+        );
+        let r = svc.undo(&id).await.unwrap();
+        assert_eq!(r.rows, 4, "undo hai bước phải về 4 dòng: {}", r.rows);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn failed_apply_keeps_frame_and_history() {
         let (svc, _) = service();
         let id = svc.sessions().create().await.unwrap();
