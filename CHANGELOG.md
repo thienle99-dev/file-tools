@@ -4,6 +4,23 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 
 ## Unreleased
 
+### 2026-12-22 — Benchmark lại trên binary đủ tính năng và sửa harness
+
+#### Fixed
+
+- Harness benchmark không thấy tool CSV: server mặc định `--tool-mode discovery` (chỉ meta-tool), nên `tools/list` không có `load_csv`/`filter_rows`/… và preflight báo thiếu tool. `run.py`, `flow.py`, `multi_session.py`, `startup.py` giờ truyền `--tool-mode full`; `startup.py` đo cả hai chế độ catalog.
+- Harness ghi rác vào repo: server ghi và **phục hồi** `.csv_checkpoints/` theo thư mục làm việc, mà cả bốn script chạy với cwd = repo root. Mỗi lần đo đổ checkpoint vào repo (đã có lúc phình 94 GB) và lần đo sau còn phục hồi session cũ lúc khởi động, làm sai cả startup lẫn RSS. Cả bốn script giờ chạy server/engine trong thư mục tạm riêng và tự dọn.
+- `bench_rust_engine` đổi cwd nhưng `--csv` vẫn là đường dẫn tương đối → `No such file or directory`. Fixture được resolve thành đường dẫn tuyệt đối trước khi đổi cwd.
+
+#### Added
+
+- `docs/benchmarks/phase-4-benchmark.md`: đo lại Rust engine và Rust MCP trên binary đủ tính năng (10/100/500 MB, auto-save tắt/bật, startup, luồng liên tục qua stdio, nhiều session), 0 invalid run trên 96 ca. Ghi rõ hai điểm mở: baseline pandas/Python + Polars không còn trong harness nên chưa đối chiếu lại được cổng quyết định, và peak RSS của `rust_engine` không tái lập giữa hai lần đo cùng binary (1.767 MB so với 5.472 MB ở 100 MB).
+
+#### Changed
+
+- `docs/README.md`: mô tả `visuals/performance-and-tools.html` là snapshot Phase 1 (artifact 2026-12-03, 182 tool lúc đó) thay vì ghi đè con số vào biểu đồ cũ; trỏ tới `docs/tool-catalog.md` cho catalog hiện hành (259 tool / 12 nhóm, đã xác minh khớp `--command catalog`); thêm link báo cáo benchmark Phase 4.
+- `docs/phases/phase-4-release.md`: ghi tiến độ benchmark lại (Rust đã xong, đối chiếu baseline còn mở).
+
 ### 2026-12-17 — Phase 4: test bổ sung, CI và hướng dẫn phát hành
 
 #### Added

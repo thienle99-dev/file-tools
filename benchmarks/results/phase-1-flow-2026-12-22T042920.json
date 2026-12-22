@@ -1,0 +1,114 @@
+{
+  "manifest": {
+    "command": "/opt/homebrew/opt/python@3.11/bin/python3.11 benchmarks/flow.py --sizes 100 500 --runs 10 --warmup 3",
+    "commit": "7e02f83e4f5a79c55a2f3342365e0811fe120410",
+    "working_tree_dirty": true,
+    "binary_sha256": "70fda3eb0d0ef667f3e75a2bee13ec1caa45b614e65c873bdf7f57cff65fd250",
+    "fixture_sha256": {
+      "fixture_100mb.csv": "d818447cd4e61b2fc6fd10eaff7b409bdf9e33363203676272287c890f569eed",
+      "fixture_500mb.csv": "bc4ad8dbc6f4dd40e1a6b7d9cfd3fffdf9d95863295299371923cddef5a8a1d6"
+    },
+    "python_executable": "/opt/homebrew/opt/python@3.11/bin/python3.11",
+    "python_version": "3.11.18",
+    "os": "Darwin 27.2.0",
+    "machine": "arm64",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25) (Homebrew)",
+    "cargo": "cargo 1.100.1 (3acc79c0c 2026-11-05) (Homebrew)"
+  },
+  "runs": 10,
+  "warmup": 3,
+  "sizes_mb": [
+    100.0,
+    500.0
+  ],
+  "results": [
+    {
+      "config": "rust",
+      "size_mb": 100.0,
+      "autosave": false,
+      "runs": 10,
+      "median_ms": 310.11,
+      "min_ms": 297.67,
+      "max_ms": 325.82,
+      "invalid_runs": 0,
+      "samples_ms": [
+        325.82,
+        306.57,
+        320.81,
+        297.67,
+        315.96,
+        297.86,
+        298.26,
+        321.97,
+        299.11,
+        313.65
+      ]
+    },
+    {
+      "config": "rust",
+      "size_mb": 100.0,
+      "autosave": true,
+      "runs": 10,
+      "median_ms": 584.13,
+      "min_ms": 539.69,
+      "max_ms": 771.49,
+      "invalid_runs": 0,
+      "samples_ms": [
+        771.49,
+        651.8,
+        756.64,
+        609.56,
+        609.67,
+        539.82,
+        553.27,
+        542.77,
+        539.69,
+        558.7
+      ]
+    },
+    {
+      "config": "rust",
+      "size_mb": 500.0,
+      "autosave": false,
+      "runs": 10,
+      "median_ms": 879.73,
+      "min_ms": 865.1,
+      "max_ms": 909.22,
+      "invalid_runs": 0,
+      "samples_ms": [
+        876.5,
+        876.83,
+        892.03,
+        882.62,
+        870.0,
+        870.97,
+        888.53,
+        865.1,
+        909.22,
+        888.46
+      ]
+    },
+    {
+      "config": "rust",
+      "size_mb": 500.0,
+      "autosave": true,
+      "runs": 10,
+      "median_ms": 1640.11,
+      "min_ms": 1607.66,
+      "max_ms": 1678.15,
+      "invalid_runs": 0,
+      "samples_ms": [
+        1641.94,
+        1610.83,
+        1647.43,
+        1645.38,
+        1633.1,
+        1678.15,
+        1625.67,
+        1638.27,
+        1607.66,
+        1652.26
+      ]
+    }
+  ]
+}

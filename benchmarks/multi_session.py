@@ -54,8 +54,20 @@ class AsyncClient:
     """
 
     def __init__(self) -> None:
+        # The server writes `.csv_checkpoints/` relative to its working directory and
+        # recovers sessions from it at startup; run it in a throwaway directory.
+        self.workdir = Path(tempfile.mkdtemp(prefix="filetools_ms_cwd_"))
         self.proc = subprocess.Popen(
-            [str(BIN), "--transport", "stdio", "--log-level", "error"],
+            [
+                str(BIN),
+                "--transport",
+                "stdio",
+                "--log-level",
+                "error",
+                "--tool-mode",
+                "full",
+            ],
+            cwd=str(self.workdir),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -140,6 +152,9 @@ class AsyncClient:
         try:
             _, _, usage = os.wait4(self.proc.pid, 0)
         except (ChildProcessError, OSError):
+            usage = None
+        shutil.rmtree(self.workdir, ignore_errors=True)
+        if usage is None:
             return 0
         if sys.platform == "darwin":
             return int(usage.ru_maxrss) // 1024

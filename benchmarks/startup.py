@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -30,9 +32,14 @@ INITIALIZE = {
 
 def measure_once(cmd: list[str], env: dict | None = None) -> float:
     """Spawn the server, send initialize, wait for the response. Returns ms from spawn to response."""
+    # Run in a throwaway directory: the server recovers sessions from
+    # `.csv_checkpoints/` in its working directory at startup, so a polluted repo
+    # root would measure recovery time instead of startup.
+    workdir = tempfile.mkdtemp(prefix="filetools_startup_cwd_")
     t0 = time.perf_counter()
     proc = subprocess.Popen(
         cmd,
+        cwd=workdir,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
@@ -61,6 +68,7 @@ def measure_once(cmd: list[str], env: dict | None = None) -> float:
             proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             proc.kill()
+        shutil.rmtree(workdir, ignore_errors=True)
 
 
 def summarize(name: str, times: list[float]) -> dict:
@@ -89,16 +97,28 @@ def main() -> int:
         print(f"Thiếu binary {BIN}; chạy `cargo build --release` trước.")
         return 1
 
-    cmd = [str(BIN), "--transport", "stdio", "--log-level", "error"]
-    # One run warms the binary page cache and is not included in the samples.
-    measure_once(cmd)
-    times = [measure_once(cmd) for _ in range(args.runs)]
-    r = summarize("rust", times)
-    results = [r]
-    print(
-        f"  rust           startup median={r['median_ms']:8.2f} ms"
-        f"  min={r['min_ms']:8.2f}  max={r['max_ms']:8.2f}  runs={r['runs']}"
-    )
+    # Đo cả hai chế độ catalog: `discovery` là mặc định của server, `full` là chế
+    # độ mà run.py/flow.py/multi_session.py dùng để gọi tool trực tiếp.
+    results = []
+    for mode in ("discovery", "full"):
+        cmd = [
+            str(BIN),
+            "--transport",
+            "stdio",
+            "--log-level",
+            "error",
+            "--tool-mode",
+            mode,
+        ]
+        # One run warms the binary page cache and is not included in the samples.
+        measure_once(cmd)
+        times = [measure_once(cmd) for _ in range(args.runs)]
+        r = summarize(f"rust_{mode}", times)
+        results.append(r)
+        print(
+            f"  rust_{mode:10s} startup median={r['median_ms']:8.2f} ms"
+            f"  min={r['min_ms']:8.2f}  max={r['max_ms']:8.2f}  runs={r['runs']}"
+        )
 
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)

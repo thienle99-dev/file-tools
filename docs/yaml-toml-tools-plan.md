@@ -1,5 +1,7 @@
 # Kế hoạch thêm YAML/TOML tools
 
+Trạng thái: đề xuất.
+
 ## Tóm tắt
 
 Thêm YAML và TOML vào nhóm `structured` hiện có. Người dùng có thể đọc nội dung, truy vấn theo đường dẫn và preview hoặc áp dụng chỉnh sửa. Bản đầu tập trung vào chỉnh sửa giá trị và giữ nguyên comment/định dạng khi thư viện hỗ trợ.

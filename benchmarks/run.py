@@ -147,9 +147,23 @@ class McpError(RuntimeError):
 
 
 class RustClient:
-    def __init__(self) -> None:
+    def __init__(self, workdir: Path | None = None) -> None:
+        # The server writes `.csv_checkpoints/` relative to its working directory and
+        # recovers sessions from it at startup. Run it in a throwaway directory so a
+        # benchmark never pollutes the repo and startup never scans stale artifacts.
+        self.workdir = workdir or Path(tempfile.mkdtemp(prefix="filetools_bench_cwd_"))
+        self._owns_workdir = workdir is None
         self.proc = subprocess.Popen(
-            [str(BIN), "--transport", "stdio", "--log-level", "error"],
+            [
+                str(BIN),
+                "--transport",
+                "stdio",
+                "--log-level",
+                "error",
+                "--tool-mode",
+                "full",
+            ],
+            cwd=str(self.workdir),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -219,6 +233,10 @@ class RustClient:
         try:
             _, _, usage = os.wait4(self.proc.pid, 0)
         except (ChildProcessError, OSError):
+            usage = None
+        if self._owns_workdir:
+            shutil.rmtree(self.workdir, ignore_errors=True)
+        if usage is None:
             return 0
         if sys.platform == "darwin":
             return int(usage.ru_maxrss) // 1024
@@ -383,6 +401,8 @@ def bench_rust_mcp(csv: Path, size_mb: float, runs: int, warmup: int, autosave: 
 
 
 def bench_rust_engine(csv: Path, size_mb: float, runs: int, warmup: int, autosave: bool) -> dict:
+    # Resolve before changing cwd: the fixture path may be relative to the repo.
+    csv = csv.resolve()
     cmd = [
         str(BIN),
         "--command",
@@ -397,7 +417,15 @@ def bench_rust_engine(csv: Path, size_mb: float, runs: int, warmup: int, autosav
     if autosave:
         cmd.append("--autosave")
 
-    out = subprocess.run(cmd, capture_output=True, text=True, timeout=7200)
+    # Same reason as RustClient: the bench subcommand also writes
+    # `.csv_checkpoints/` relative to its working directory.
+    workdir = tempfile.mkdtemp(prefix="filetools_engine_cwd_")
+    try:
+        out = subprocess.run(
+            cmd, capture_output=True, text=True, timeout=7200, cwd=workdir
+        )
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
     if out.returncode != 0:
         raise RuntimeError(f"bench engine lỗi: {out.stderr[:400]}")
 

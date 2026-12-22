@@ -7,7 +7,7 @@ File Tools chạy các thao tác CSV, workbook và định dạng dữ liệu qu
 - [Plan tổng thể](csv-rust-migration-plan.md): mục tiêu, tương thích, benchmark, kiến trúc và điều kiện hoàn thành.
 - [Technical stack và packages](technical-stack.md): crate Rust, feature flags, mapping công cụ CSV, toolchain và test/benchmark dependencies.
 - [Cấu trúc project](project-structure.md): tổ chức theo `features/`, trách nhiệm module, hướng phụ thuộc và cách thêm tool/nhóm mới.
-- [Bản đồ tool và performance](visuals/performance-and-tools.html): sơ đồ 182 tool theo feature, chart latency/RSS/startup/multi-session và đối chiếu ngưỡng quyết định (bản PNG: [performance-and-tools.png](visuals/performance-and-tools.png)).
+- [Bản đồ tool và performance](visuals/performance-and-tools.html): snapshot Phase 1 (artifact 2026-12-03, git `7ddcabc`) — sơ đồ 182 tool theo feature lúc đó, chart latency/RSS/startup/multi-session và đối chiếu ngưỡng quyết định (bản PNG: [performance-and-tools.png](visuals/performance-and-tools.png)). Catalog hiện hành có 259 tool / 12 nhóm, xem [tool catalog](tool-catalog.md).
 - [Changelog](../CHANGELOG.md): các thay đổi đã thực hiện trong project.
 
 ## Artifact Phase 0
@@ -20,6 +20,7 @@ File Tools chạy các thao tác CSV, workbook và định dạng dữ liệu qu
 - [Grammar công thức](contracts/formula-grammar.md): kiểm kê cú pháp đang dùng, grammar đóng, hàm hỗ trợ, quy tắc null/dtype, mã lỗi và fixture F-19…F-21.
 - [Báo cáo baseline](benchmarks/phase-0-baseline-report.md): baseline nguyên trạng, baseline tương đương chức năng, provenance, ngưỡng cổng quyết định.
 - [Hồ sơ performance Phase 1](benchmarks/phase-1-performance.md): lưu kết quả và giới hạn của đợt đo cũ; benchmark hiện hành chỉ chạy cấu hình Rust.
+- [Báo cáo benchmark Phase 4](benchmarks/phase-4-benchmark.md): đo lại Rust engine và Rust MCP trên binary đủ tính năng (2026-12-22), 0 invalid run; ghi rõ phần đối chiếu baseline pandas/Polars còn mở.
 - [Quyết định Phase 0](decisions/phase-0-decisions.md): 10 quyết định kỹ thuật kèm tradeoff và việc còn mở.
 - [Quyết định Phase 1](decisions/phase-1-decisions.md): hồ sơ quyết định và tradeoff trong giai đoạn prototype.
 - [Review độc lập baseline patch](reviews/phase-0-baseline-patch-review.md): 8 finding Major + 2 Minor, kết luận chưa chấp nhận patch.
@@ -42,6 +43,10 @@ File Tools chạy các thao tác CSV, workbook và định dạng dữ liệu qu
 
 ## Kế hoạch mở rộng
 
+- [Kế hoạch hỗ trợ PBIR cho Report Layout](pbir-report-tools-plan.md) (đề xuất).
+- [Kế hoạch YAML/TOML](yaml-toml-tools-plan.md) (đề xuất).
+- [Kế hoạch encoding khi import CSV/TSV](csv-import-encoding-plan.md) (đề xuất).
+- [Kế hoạch đọc semantic model nhúng trong PBIX](pbix-model-extraction-plan.md) (đề xuất; cần feasibility spike).
 - [Mở rộng tính năng CSV](feature-expansion-plans.md): đối chiếu bảng theo khóa, import JSONL/TSV/Parquet, join và pivot (đã triển khai).
 - [MCP tools quản lý file](filesystem-tools-plan.md): nhóm `filesystem` với allowlist `FILE_ALLOWED_ROOTS` (đã triển khai).
 - [MCP tools PDF](pdf-tools-plan.md): đọc thông tin, trích xuất văn bản theo trang và tìm kiếm nội dung PDF (chỉ đọc, đã triển khai).

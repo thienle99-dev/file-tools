@@ -28,8 +28,12 @@ class Client:
     """Minimal MCP stdio client, waiting for each response by id."""
 
     def __init__(self, cmd: list[str], env: dict | None = None) -> None:
+        # The server writes `.csv_checkpoints/` relative to its working directory and
+        # recovers sessions from it at startup; run it in a throwaway directory.
+        self.workdir = Path(tempfile.mkdtemp(prefix="filetools_flow_cwd_"))
         self.proc = subprocess.Popen(
             cmd,
+            cwd=str(self.workdir),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -102,6 +106,7 @@ class Client:
             self.proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             self.proc.kill()
+        shutil.rmtree(self.workdir, ignore_errors=True)
 
 
 def count_csv_rows(path: Path) -> int:
@@ -214,7 +219,17 @@ def main() -> int:
         ap.error("--runs phải >= 5 để báo median")
 
     def rust_client() -> Client:
-        return Client([str(BIN), "--transport", "stdio", "--log-level", "error"])
+        return Client(
+            [
+                str(BIN),
+                "--transport",
+                "stdio",
+                "--log-level",
+                "error",
+                "--tool-mode",
+                "full",
+            ]
+        )
 
     if not BIN.exists():
         print(f"Thiếu binary {BIN}; chạy `cargo build --release` trước.")
