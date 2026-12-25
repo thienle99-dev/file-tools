@@ -101,7 +101,13 @@ fn node_to_json(node: &YamlNode, warnings: &mut Vec<String>) -> Value {
         YamlNode::Mapping(mapping) => {
             let mut object = Map::new();
             for (key, value) in mapping.iter() {
-                object.insert(key.to_string(), node_to_json(&value, warnings));
+                // A quoted key keeps its quotes in the raw text; unquote scalars
+                // so the JSON key is the key's value.
+                let key = key
+                    .as_scalar()
+                    .map(|scalar| scalar.as_string())
+                    .unwrap_or_else(|| key.to_string());
+                object.insert(key, node_to_json(&value, warnings));
             }
             Value::Object(object)
         }

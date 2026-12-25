@@ -41,13 +41,24 @@ File Tools chạy các thao tác CSV, workbook và định dạng dữ liệu qu
 | 3 | [Analytics, validation và MCP parity](phases/phase-3-mcp-parity.md) | Phase 2 nghiệm thu | Hoàn tất implementation và nghiệm thu (2026-12-08): analytics/validation/parity/HTTP/cancellation |
 | 4 | [Kiểm chứng và phát hành](phases/phase-4-release.md) | Phase 3 nghiệm thu | Đang thực hiện (2026-12-17): test bổ sung, CI workflow và hướng dẫn cài đặt/chuyển đổi/rollback đã có; còn differential test, benchmark và chạy CI thật |
 
+## [Roadmap Phase 5–10](roadmap.md)
+
+| Phase | Kế hoạch | Phụ thuộc | Ưu tiên | Trạng thái |
+| --- | --- | --- | --- | --- |
+| 5 | [Bảo toàn dữ liệu, tài nguyên và tìm kiếm tool](phases/phase-5-core-improvements.md) | 4 | P0 | Đề xuất |
+| 6 | [Kết nối và xử lý dữ liệu](phases/phase-6-data-engineering.md) | 5 | P0 | Đề xuất |
+| 7 | [Excel nâng cao](phases/phase-7-excel-advanced.md) | 5 | P1 | Đề xuất |
+| 8 | [Power BI nâng cao](phases/phase-8-powerbi-advanced.md) | 5 | P1 | Đề xuất |
+| 9 | [Word, PowerPoint và PDF](phases/phase-9-document-tools.md) | 6 và 7 | P2 | Đề xuất |
+| 10 | [SQLite, hình ảnh và định dạng mở rộng](phases/phase-10-extended-formats.md) | 5 | P2 | Đề xuất |
+
 ## Kế hoạch mở rộng
 
 - [Kế hoạch hỗ trợ PBIR cho Report Layout](pbir-report-tools-plan.md) (đề xuất).
-- [Kế hoạch YAML/TOML](yaml-toml-tools-plan.md) (đề xuất).
 - [Kế hoạch encoding khi import CSV/TSV](csv-import-encoding-plan.md) (đề xuất).
 - [Kế hoạch đọc semantic model nhúng trong PBIX](pbix-model-extraction-plan.md) (đề xuất; cần feasibility spike).
 - [Mở rộng tính năng CSV](feature-expansion-plans.md): đối chiếu bảng theo khóa, import JSONL/TSV/Parquet, join và pivot (đã triển khai).
+- [MCP tools YAML/TOML](yaml-toml-tools-plan.md): nhóm `yaml_toml` với `read_yaml`, `patch_yaml`, `read_toml`, `patch_toml` (đã triển khai).
 - [MCP tools quản lý file](filesystem-tools-plan.md): nhóm `filesystem` với allowlist `FILE_ALLOWED_ROOTS` (đã triển khai).
 - [MCP tools PDF](pdf-tools-plan.md): đọc thông tin, trích xuất văn bản theo trang và tìm kiếm nội dung PDF (chỉ đọc, đã triển khai).
 

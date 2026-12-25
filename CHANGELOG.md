@@ -4,6 +4,23 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 
 ## Unreleased
 
+### 2026-12-22 — Thêm tool YAML/TOML vào nhóm `structured`
+
+#### Added
+
+- Nhóm discovery mới `yaml_toml` với 4 tool: `read_yaml`, `patch_yaml`, `read_toml`, `patch_toml`.
+- `read_yaml`/`read_toml` đọc cả file hoặc một nhánh theo cú pháp path chung dot + index (`server.ports[0].name`, `items.0`, escape `a\.b` cho key có dấu chấm). Trả `{success, file_path, path, type, value, size_bytes, had_bom}`; `type` là `mapping`/`sequence`/`scalar` (YAML thêm `alias`/`tagged`); `value` là JSON.
+- `patch_yaml`/`patch_toml` áp các thao tác `set`/`remove`/`insert` theo thứ tự; `dry_run` mặc định `true` nên chỉ preview, ghi khi `dry_run: false`. Trả `{success, applied, changed, operations, before_bytes, after_bytes, content, truncated}` với `content` cắt ở 64 KiB.
+- `src/features/structured/path.rs`: parser path dùng chung, cùng luật với `yaml_edit::path::try_parse_path`.
+- `src/features/structured/yaml.rs` (dùng `yaml-edit` 0.3) và `src/features/structured/toml.rs` (dùng `toml_edit` 0.25): giữ comment, thứ tự key, whitespace và line ending ngoài vùng sửa; đọc và patch toàn bộ tài liệu trong bộ nhớ trước khi ghi, ghi qua `WriteCoordinator` + atomic write.
+- Test: 32 unit test cho `path`/`yaml`/`toml` (đọc cả file và nhánh, `set`/`remove`/`insert` preview và apply, round-trip comment/thứ tự key, cú pháp lỗi, path sai, `value: null` cho TOML, file vượt giới hạn) và integration `structured_yaml_and_toml_tools_work_over_mcp` trong `tests/csv_flow.rs`.
+
+#### Changed
+
+- `src/features/structured/mod.rs`: thêm module `path`/`yaml`/`toml`; `deserialize_present_value` chuyển từ `json.rs` ra dùng chung để phân biệt "không có value" với `value: null`.
+- `src/features/discovery.rs`: `tool_group()` trả `yaml_toml` cho tool có `yaml`/`toml` trong tên; thêm `yaml_toml` vào danh sách group của `search_tools`.
+- `README.md`, `docs/tool-catalog.md` (regenerate, 263 tool / 13 nhóm), `docs/README.md`, `docs/yaml-toml-tools-plan.md` (đề xuất → đã triển khai).
+
 ### 2026-12-22 — Benchmark lại trên binary đủ tính năng và sửa harness
 
 #### Fixed

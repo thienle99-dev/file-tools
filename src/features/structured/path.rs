@@ -195,6 +195,53 @@ mod tests {
     }
 
     #[test]
+    fn stays_in_sync_with_yaml_edit_path_parser() {
+        // Keep this parser aligned with the crate that executes YAML paths, so a
+        // path accepted here means the same thing there.
+        let corpus = [
+            "server.host",
+            "items[0].name",
+            "items.0",
+            "[0]",
+            "zip.01",
+            r"key\.with\.dots",
+            "a.b.c[12]",
+            "a..b",
+            "a[",
+            "a[]",
+            "a[x]",
+            "",
+        ];
+        for path in corpus {
+            let ours = parse_path(path).map(|segments| {
+                segments
+                    .into_iter()
+                    .map(|segment| match segment {
+                        Segment::Key(key) => key,
+                        Segment::Index(index) => index.to_string(),
+                    })
+                    .collect::<Vec<_>>()
+            });
+            let theirs = yaml_edit::path::try_parse_path(path).map(|segments| {
+                segments
+                    .into_iter()
+                    .map(|segment| match segment {
+                        yaml_edit::path::PathSegment::Key(key) => key,
+                        yaml_edit::path::PathSegment::Index(index) => index.to_string(),
+                    })
+                    .collect::<Vec<_>>()
+            });
+            match (ours, theirs) {
+                (Ok(ours), Ok(theirs)) => {
+                    assert_eq!(ours, theirs, "path {path:?} parsed differently")
+                }
+                (Err(_), Err(_)) => {}
+                (ours, theirs) => panic!("path {path:?}: ours={ours:?} theirs={theirs:?}"),
+            }
+        }
+    }
+
+    #[test]
     fn format_round_trips_escaped_keys() {
         let segments = vec![
             Segment::Key("a.b".into()),

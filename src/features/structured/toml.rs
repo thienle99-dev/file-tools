@@ -10,7 +10,7 @@ use std::path::Path;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as JsonValue};
-use toml_edit::{Array, DocumentMut, InlineTable, Item, TableLike, Value};
+use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, Value};
 
 use crate::shared::file_io::write_coordinator::WriteCoordinator;
 
@@ -199,16 +199,18 @@ fn json_to_toml_value(value: &JsonValue) -> Result<Value, String> {
 
 /// A container a path segment can be applied to.
 enum Parent<'a> {
-    /// A table or inline table, which share the `TableLike` interface.
-    Table(&'a mut dyn TableLike),
-    /// An inline array.
+    /// A standard table, which can gain new sub-tables.
+    Table(&'a mut Table),
+    /// An inline table, which can only hold values.
+    InlineTable(&'a mut InlineTable),
+    /// An array.
     Array(&'a mut Array),
 }
 
 fn parent_of(item: &mut Item) -> Option<Parent<'_>> {
     match item {
         Item::Table(table) => Some(Parent::Table(table)),
-        Item::Value(Value::InlineTable(table)) => Some(Parent::Table(table)),
+        Item::Value(Value::InlineTable(table)) => Some(Parent::InlineTable(table)),
         Item::Value(Value::Array(array)) => Some(Parent::Array(array)),
         _ => None,
     }
@@ -216,50 +218,47 @@ fn parent_of(item: &mut Item) -> Option<Parent<'_>> {
 
 fn parent_of_value(value: &mut Value) -> Option<Parent<'_>> {
     match value {
-        Value::InlineTable(table) => Some(Parent::Table(table)),
+        Value::InlineTable(table) => Some(Parent::InlineTable(table)),
         Value::Array(array) => Some(Parent::Array(array)),
         _ => None,
     }
 }
 
-fn descend<'a>(parent: Parent<'a>, segment: &Segment) -> Option<Parent<'a>> {
+/// Follows one segment. When `create` is set, a missing mapping key gains an
+/// empty container so `set` can build intermediate tables.
+fn descend<'a>(parent: Parent<'a>, segment: &Segment, create: bool) -> Option<Parent<'a>> {
     match (parent, segment) {
-        (Parent::Table(table), Segment::Key(key)) => table.get_mut(key).and_then(parent_of),
+        (Parent::Table(table), Segment::Key(key)) => {
+            if create && !table.contains_key(key) {
+                table.insert(key, Item::Table(Table::new()));
+            }
+            table.get_mut(key).and_then(parent_of)
+        }
         (Parent::Table(table), Segment::Index(index)) => {
             // Fallback: a numeric segment used as a table key.
-            table.get_mut(&index.to_string()).and_then(parent_of)
+            let key = index.to_string();
+            if create && !table.contains_key(&key) {
+                table.insert(&key, Item::Table(Table::new()));
+            }
+            table.get_mut(&key).and_then(parent_of)
+        }
+        (Parent::InlineTable(table), Segment::Key(key)) => {
+            if create && !table.contains_key(key) {
+                table.insert(key, Value::InlineTable(InlineTable::new()));
+            }
+            table.get_mut(key).and_then(parent_of_value)
+        }
+        (Parent::InlineTable(table), Segment::Index(index)) => {
+            let key = index.to_string();
+            if create && !table.contains_key(&key) {
+                table.insert(&key, Value::InlineTable(InlineTable::new()));
+            }
+            table.get_mut(&key).and_then(parent_of_value)
         }
         (Parent::Array(array), Segment::Index(index)) => {
             array.get_mut(*index).and_then(parent_of_value)
         }
         _ => None,
-    }
-}
-
-/// Walks every segment from the document root, returning the item the path
-/// names.
-fn resolve_item_mut<'a>(
-    root: &'a mut DocumentMut,
-    segments: &[Segment],
-) -> Result<&'a mut Item, String> {
-    let (last, rest) = segments
-        .split_last()
-        .ok_or_else(|| "invalid_operation: the whole document cannot be replaced".to_string())?;
-    let mut parent = Parent::Table(root.as_table_mut());
-    for segment in rest {
-        parent = descend(parent, segment)
-            .ok_or_else(|| format!("path_not_found: no container at {}", format_path(rest)))?;
-    }
-    match (parent, last) {
-        (Parent::Table(table), Segment::Key(key)) => table
-            .get_mut(key)
-            .ok_or_else(|| format!("path_not_found: no key {key}")),
-        (Parent::Table(table), Segment::Index(index)) => table
-            .get_mut(&index.to_string())
-            .ok_or_else(|| format!("path_not_found: no key {index}")),
-        (Parent::Array(_), _) => {
-            Err("invalid_operation: cannot insert into an element of an array".to_string())
-        }
     }
 }
 
@@ -274,17 +273,19 @@ fn replace_value(item: &mut Item, value: Value) {
 }
 
 /// Walks all but the last segment, returning the container that holds the last
-/// one and the last segment itself.
+/// one and the last segment itself. `create` lets `set` build missing
+/// intermediate tables.
 fn resolve_parent<'a>(
     root: &'a mut DocumentMut,
     segments: &[Segment],
+    create: bool,
 ) -> Result<(Parent<'a>, Segment), String> {
     let (last, rest) = segments
         .split_last()
         .ok_or_else(|| "invalid_operation: the whole document cannot be replaced".to_string())?;
     let mut parent = Parent::Table(root.as_table_mut());
     for segment in rest {
-        parent = descend(parent, segment)
+        parent = descend(parent, segment, create)
             .ok_or_else(|| format!("path_not_found: no container at {}", format_path(rest)))?;
     }
     Ok((parent, last.clone()))
@@ -302,7 +303,7 @@ fn apply_operation(
                 .as_ref()
                 .ok_or_else(|| "invalid_operation: set needs a value".to_string())?;
             let value = json_to_toml_value(value)?;
-            let (parent, last) = resolve_parent(document, &segments)?;
+            let (parent, last) = resolve_parent(document, &segments, true)?;
             match (parent, last) {
                 (Parent::Table(table), Segment::Key(key)) => {
                     match table.get_mut(&key) {
@@ -323,6 +324,14 @@ fn apply_operation(
                     }
                     Ok(())
                 }
+                (Parent::InlineTable(table), Segment::Key(key)) => {
+                    table.insert(key, value);
+                    Ok(())
+                }
+                (Parent::InlineTable(table), Segment::Index(index)) => {
+                    table.insert(index.to_string(), value);
+                    Ok(())
+                }
                 (Parent::Array(array), Segment::Index(index)) => {
                     if index < array.len() {
                         array.remove(index);
@@ -340,13 +349,21 @@ fn apply_operation(
             }
         }
         "remove" => {
-            let (parent, last) = resolve_parent(document, &segments)?;
+            let (parent, last) = resolve_parent(document, &segments, false)?;
             match (parent, last) {
                 (Parent::Table(table), Segment::Key(key)) => table
                     .remove(&key)
                     .map(|_| ())
                     .ok_or_else(|| format!("path_not_found: no key {key}")),
                 (Parent::Table(table), Segment::Index(index)) => table
+                    .remove(&index.to_string())
+                    .map(|_| ())
+                    .ok_or_else(|| format!("path_not_found: no key {index}")),
+                (Parent::InlineTable(table), Segment::Key(key)) => table
+                    .remove(&key)
+                    .map(|_| ())
+                    .ok_or_else(|| format!("path_not_found: no key {key}")),
+                (Parent::InlineTable(table), Segment::Index(index)) => table
                     .remove(&index.to_string())
                     .map(|_| ())
                     .ok_or_else(|| format!("path_not_found: no key {index}")),
@@ -372,28 +389,85 @@ fn apply_operation(
                 .ok_or_else(|| "invalid_operation: insert needs a value".to_string())?;
             let value = json_to_toml_value(value)?;
             // The path names the array to insert into.
-            let target = resolve_item_mut(document, &segments)?;
-            match target {
-                Item::Value(Value::Array(array)) => {
-                    let index = operation.index.unwrap_or(array.len());
-                    if index > array.len() {
-                        return Err(format!(
-                            "path_not_found: index {index} is past the end of the array"
-                        ));
-                    }
-                    array.insert(index, value);
-                    Ok(())
+            let (parent, last) = resolve_parent(document, &segments, false)?;
+            match (parent, last) {
+                (Parent::Table(table), Segment::Key(key)) => {
+                    insert_into_array(table.get_mut(&key), value, operation)
                 }
-                _ => Err(format!(
-                    "invalid_operation: {} is not a sequence",
-                    operation.path
-                )),
+                (Parent::Table(table), Segment::Index(index)) => {
+                    insert_into_array(table.get_mut(&index.to_string()), value, operation)
+                }
+                (Parent::InlineTable(table), Segment::Key(key)) => match table.get_mut(&key) {
+                    Some(value_at) => insert_into_value(value_at, value, operation),
+                    None => Err(format!("path_not_found: no value at {}", operation.path)),
+                },
+                (Parent::InlineTable(table), Segment::Index(index)) => {
+                    match table.get_mut(&index.to_string()) {
+                        Some(value_at) => insert_into_value(value_at, value, operation),
+                        None => Err(format!("path_not_found: no value at {}", operation.path)),
+                    }
+                }
+                (Parent::Array(array), Segment::Index(index)) => {
+                    let Some(value_at) = array.get_mut(index) else {
+                        return Err(format!("path_not_found: no value at {}", operation.path));
+                    };
+                    insert_into_value(value_at, value, operation)
+                }
+                (Parent::Array(_), Segment::Key(key)) => {
+                    Err(format!("invalid_operation: {key} is not an array index"))
+                }
             }
         }
         other => Err(format!(
             "invalid_operation: expected set, remove or insert, got {other}"
         )),
     }
+}
+
+/// Inserts `value` into the array held by `item`.
+fn insert_into_array(
+    item: Option<&mut Item>,
+    value: Value,
+    operation: &TomlPatchOperation,
+) -> Result<(), String> {
+    let item = item.ok_or_else(|| format!("path_not_found: no value at {}", operation.path))?;
+    let Item::Value(Value::Array(array)) = item else {
+        return Err(format!(
+            "invalid_operation: {} is not a sequence",
+            operation.path
+        ));
+    };
+    insert_at(array, value, operation)
+}
+
+/// Inserts `value` into `value` when it is an array.
+fn insert_into_value(
+    value: &mut Value,
+    new_value: Value,
+    operation: &TomlPatchOperation,
+) -> Result<(), String> {
+    let Value::Array(array) = value else {
+        return Err(format!(
+            "invalid_operation: {} is not a sequence",
+            operation.path
+        ));
+    };
+    insert_at(array, new_value, operation)
+}
+
+fn insert_at(
+    array: &mut Array,
+    value: Value,
+    operation: &TomlPatchOperation,
+) -> Result<(), String> {
+    let index = operation.index.unwrap_or(array.len());
+    if index > array.len() {
+        return Err(format!(
+            "path_not_found: index {index} is past the end of the array"
+        ));
+    }
+    array.insert(index, value);
+    Ok(())
 }
 
 /// Applies patch operations to a TOML file; writes only when `dry_run` is false.
@@ -610,6 +684,46 @@ mod tests {
 
         let too_large = read_toml(&path, 1, None).unwrap_err();
         assert!(too_large.starts_with("file_too_large:"), "{too_large}");
+    }
+
+    #[test]
+    fn set_creates_missing_intermediate_tables() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_temp(&dir, "app.toml", "# keep me\na = 1\n");
+        let coordinator = coordinator();
+        patch_toml(
+            &coordinator,
+            &path,
+            10_000,
+            &[operation(
+                "set",
+                "new.nested.key",
+                Some(JsonValue::from("v")),
+            )],
+            false,
+        )
+        .unwrap();
+
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(saved.contains("# keep me"), "{saved}");
+        let reread = read_toml(&path, 10_000, Some("new.nested.key")).unwrap();
+        assert_eq!(reread.value, JsonValue::from("v"));
+    }
+
+    #[test]
+    fn insert_into_a_mapping_is_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_temp(&dir, "app.toml", "[server]\nhost = \"h\"\n");
+        let coordinator = coordinator();
+        let error = patch_toml(
+            &coordinator,
+            &path,
+            10_000,
+            &[operation("insert", "server", Some(JsonValue::from(1)))],
+            true,
+        )
+        .unwrap_err();
+        assert!(error.starts_with("invalid_operation:"), "{error}");
     }
 
     #[test]

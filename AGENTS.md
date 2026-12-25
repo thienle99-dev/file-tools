@@ -85,3 +85,21 @@ Fixture data is generated deterministically (fixed seed) in `benchmarks/data/` â
 ## Commits
 
 Concise imperative subjects, sometimes with Conventional Commit prefix (e.g. `perf(bench): â€¦`). One concern per commit. PRs should list validation commands and results, and include benchmark config + raw artifacts for performance claims.
+
+## Multi-Agent Orchestration
+
+The lead agent owns requirement analysis, architecture decisions, task decomposition, dependency management, integration, final review, and acceptance verification.
+
+### Delegation
+
+- Use Luna subagents for codebase exploration, boilerplate implementation, independent feature work, unit tests, documentation, small bug fixes, and refactoring.
+- Delegate independent tasks in parallel when that improves execution speed or efficiency.
+- Keep trivial tasks with the lead agent when delegation would add overhead.
+
+### Coordination
+
+- Give each subagent explicit responsibilities, file ownership, and acceptance criteria.
+- Respect dependencies between tasks and avoid overlapping file ownership.
+- Wait for required subagents to finish, then review and integrate their changes.
+- Delegate fixes when verification fails and escalate complex issues to the lead agent.
+- Do not finish until all acceptance criteria have been verified.

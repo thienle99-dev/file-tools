@@ -1,6 +1,6 @@
 # Kế hoạch thêm YAML/TOML tools
 
-Trạng thái: đề xuất.
+Trạng thái: đã triển khai (2026-12-22). Nhóm `yaml_toml` gồm `read_yaml`, `patch_yaml`, `read_toml`, `patch_toml`, dùng `yaml-edit` 0.3 và `toml_edit` 0.25 với cú pháp path chung dot + index.
 
 ## Tóm tắt
 
