@@ -11,7 +11,7 @@ use serde_json::{Map, Value};
 
 use crate::shared::file_io::write_coordinator::WriteCoordinator;
 
-use super::{bounded_limit, read_text, write_text};
+use super::{bounded_limit, deserialize_present_value, read_text, write_text};
 
 /// Result of reading a JSON file, optionally at a JSON Pointer.
 #[derive(Debug, Clone, Serialize)]
@@ -53,15 +53,6 @@ pub struct JsonPatchOperation {
     #[serde(default, deserialize_with = "deserialize_present_value")]
     #[schemars(with = "Option<serde_json::Value>")]
     pub value: Option<Value>,
-}
-
-/// Deserializes a present field, preserving an explicit JSON `null` as
-/// `Some(Value::Null)`. A missing field still yields `None`.
-fn deserialize_present_value<'de, D>(deserializer: D) -> Result<Option<Value>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    Value::deserialize(deserializer).map(Some)
 }
 
 #[derive(Debug, Clone, Serialize)]

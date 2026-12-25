@@ -112,6 +112,8 @@ pub(crate) fn tool_group(name: &str) -> &'static str {
         "powerbi_report"
     } else if name.contains("visual") || name.contains("report") || name.contains("bookmark") {
         "report_layout"
+    } else if name.contains("yaml") || name.contains("toml") {
+        "yaml_toml"
     } else if name.ends_with("json")
         || name.ends_with("xml")
         || name.contains("_json")
@@ -214,6 +216,7 @@ impl FileToolsServer {
                     "powerbi_report",
                     "report_layout",
                     "json_xml",
+                    "yaml_toml",
                     "markdown",
                     "filesystem",
                     "pdf",

@@ -4,7 +4,9 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 pub use crate::features::structured::json::JsonPatchOperation;
+pub use crate::features::structured::toml::TomlPatchOperation;
 pub use crate::features::structured::xml::XmlPatchOperation;
+pub use crate::features::structured::yaml::YamlPatchOperation;
 
 /// `read_json`.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -98,6 +100,50 @@ pub struct PatchXmlParams {
     pub file_path: String,
     /// Operations applied in order; each sees the previous result.
     pub operations: Vec<XmlPatchOperation>,
+    /// Preview only. Defaults to true.
+    #[serde(default)]
+    pub dry_run: Option<bool>,
+}
+
+/// `read_yaml`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ReadYamlParams {
+    /// YAML file path.
+    pub file_path: String,
+    /// Optional dot + index path selecting one subtree, e.g. `server.ports[0].name`.
+    #[serde(default)]
+    pub path: Option<String>,
+}
+
+/// `patch_yaml`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct PatchYamlParams {
+    /// YAML file path.
+    pub file_path: String,
+    /// Operations applied in order; each sees the previous result.
+    pub operations: Vec<YamlPatchOperation>,
+    /// Preview only. Defaults to true.
+    #[serde(default)]
+    pub dry_run: Option<bool>,
+}
+
+/// `read_toml`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ReadTomlParams {
+    /// TOML file path.
+    pub file_path: String,
+    /// Optional dot + index path selecting one subtree, e.g. `server.ports[0].name`.
+    #[serde(default)]
+    pub path: Option<String>,
+}
+
+/// `patch_toml`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct PatchTomlParams {
+    /// TOML file path.
+    pub file_path: String,
+    /// Operations applied in order; each sees the previous result.
+    pub operations: Vec<TomlPatchOperation>,
     /// Preview only. Defaults to true.
     #[serde(default)]
     pub dry_run: Option<bool>,

@@ -148,7 +148,9 @@ Run `file-tools --command catalog` to regenerate this file.
 | `pack_archive` | `archive` | Pack files from a directory into a ZIP archive, preserving relative paths; defaults to preview. |
 | `patch_json` | `json_xml` | Apply RFC 6902 JSON Patch operations to a file; dry_run defaults to true and a failed operation writes nothing. |
 | `patch_pbix_component` | `pbix` | Replace the full contents of an existing UTF-8 Report, Metadata, or DiagramLayout component. Binary and DataModel components cannot be patched. |
+| `patch_toml` | `yaml_toml` | Edit TOML by dot + index path using set, remove or insert; comments and formatting outside the edited value are kept and dry_run defaults to true. |
 | `patch_xml` | `json_xml` | Edit XML by selector using set_text, set_attribute, remove_attribute, remove_element, insert_child or replace_element; dry_run defaults to true. |
+| `patch_yaml` | `yaml_toml` | Edit YAML by dot + index path using set, remove or insert; comments and formatting outside the edited value are kept and dry_run defaults to true. |
 | `pdf_info` | `pdf` | Inspect a PDF: version, page count, encryption flag and document metadata. |
 | `pivot_table` | `csv` | Pivot a CSV session from long to wide format into a new session. |
 | `powerbi_dax_dependency` | `powerbi_model` | Build a measure dependency graph by matching bracket references to measures in a static semantic model. |
@@ -181,7 +183,9 @@ Run `file-tools --command catalog` to regenerate this file.
 | `read_markdown_section` | `markdown` | Read the body under a Markdown heading, up to the next heading of the same or higher level. |
 | `read_pbix_component` | `pbix` | Read a PBIX component as UTF-8 text or base64, limited to 4 MiB. |
 | `read_range` | `excel` | Read a bounded A1-style worksheet range. |
+| `read_toml` | `yaml_toml` | Read a TOML file, optionally narrowing to one dot + index path such as server.ports[0].name. |
 | `read_xml` | `json_xml` | Read an XML file as a nested tree, optionally narrowed by an element selector such as /root/item[2] or //item. |
+| `read_yaml` | `yaml_toml` | Read a YAML file, optionally narrowing to one dot + index path such as server.ports[0].name. |
 | `recommend_visual_types` | `report_layout` | Recommend Power BI visual types deterministically from column names, data_type values, and an optional analytical intent. |
 | `redo` | `csv` | Redo a previously undone operation. |
 | `remove_columns` | `csv` | Remove columns from the dataframe. |

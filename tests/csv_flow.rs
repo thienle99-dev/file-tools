@@ -2315,6 +2315,90 @@ fn structured_json_and_xml_tools_work_over_mcp() {
 }
 
 #[test]
+fn structured_yaml_and_toml_tools_work_over_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let yaml_path = dir.path().join("app.yaml");
+    std::fs::write(
+        &yaml_path,
+        "# keep me\nserver:\n  host: localhost\n  ports:\n    - 80\n",
+    )
+    .unwrap();
+    let toml_path = dir.path().join("app.toml");
+    std::fs::write(
+        &toml_path,
+        "# keep me\n[server]\nhost = \"localhost\"\nports = [80]\n",
+    )
+    .unwrap();
+    let mut s = Server::start_in(Some(dir.path()));
+    let yaml_arg = yaml_path.to_string_lossy().to_string();
+    let toml_arg = toml_path.to_string_lossy().to_string();
+
+    let yaml_read = s.call(
+        "read_yaml",
+        json!({"file_path": yaml_arg, "path": "server.host"}),
+    );
+    assert_eq!(yaml_read["success"], true, "read_yaml={yaml_read}");
+    assert_eq!(yaml_read["value"], "localhost");
+    assert_eq!(yaml_read["type"], "scalar");
+
+    let yaml_patch = s.call(
+        "patch_yaml",
+        json!({
+            "file_path": yaml_arg,
+            "operations": [
+                {"op": "set", "path": "server.host", "value": "example.com"},
+                {"op": "insert", "path": "server.ports", "value": 443}
+            ],
+            "dry_run": false
+        }),
+    );
+    assert_eq!(yaml_patch["success"], true, "patch_yaml={yaml_patch}");
+    assert_eq!(yaml_patch["applied"], true);
+    let saved = std::fs::read_to_string(&yaml_path).unwrap();
+    assert!(saved.contains("# keep me"), "saved={saved}");
+    assert!(saved.contains("example.com"), "saved={saved}");
+    assert!(saved.contains("443"), "saved={saved}");
+
+    let toml_read = s.call(
+        "read_toml",
+        json!({"file_path": toml_arg, "path": "server.ports[0]"}),
+    );
+    assert_eq!(toml_read["success"], true, "read_toml={toml_read}");
+    assert_eq!(toml_read["value"], 80);
+
+    let toml_patch = s.call(
+        "patch_toml",
+        json!({
+            "file_path": toml_arg,
+            "operations": [
+                {"op": "set", "path": "server.host", "value": "example.com"},
+                {"op": "insert", "path": "server.ports", "value": 443}
+            ],
+            "dry_run": false
+        }),
+    );
+    assert_eq!(toml_patch["success"], true, "patch_toml={toml_patch}");
+    assert_eq!(toml_patch["applied"], true);
+    let saved = std::fs::read_to_string(&toml_path).unwrap();
+    assert!(saved.contains("# keep me"), "saved={saved}");
+    assert!(saved.contains("example.com"), "saved={saved}");
+    assert!(saved.contains("443"), "saved={saved}");
+
+    // A dry run must not touch the file.
+    let before = std::fs::read_to_string(&toml_path).unwrap();
+    let dry = s.call(
+        "patch_toml",
+        json!({
+            "file_path": toml_arg,
+            "operations": [{"op": "set", "path": "server.host", "value": "other"}]
+        }),
+    );
+    assert_eq!(dry["success"], true, "dry={dry}");
+    assert_eq!(dry["applied"], false);
+    assert_eq!(std::fs::read_to_string(&toml_path).unwrap(), before);
+}
+
+#[test]
 fn relational_and_import_tools_work_over_mcp() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = Server::start_in(Some(dir.path()));

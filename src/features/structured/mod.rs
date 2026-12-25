@@ -1,11 +1,16 @@
-//! Structured file operations: JSON and XML.
+//! Structured file operations: JSON, XML, YAML and TOML.
 //!
 //! Report/Layout documents usually nest JSON and XML deeply, so these tools
 //! expose pointer-based reads, JSONPath queries, RFC 6902 patches and
 //! selector-based XML edits without loading the file into a CSV session.
+//! YAML and TOML use one shared dot + index path syntax and keep comments and
+//! formatting outside the edited region.
 
 pub mod json;
+pub mod path;
+pub mod toml;
 pub mod xml;
+pub mod yaml;
 
 pub mod tools;
 
@@ -48,4 +53,19 @@ pub(crate) fn write_text(
 /// Caps user-requested result limits to a safe range.
 pub(crate) fn bounded_limit(requested: Option<usize>, default: usize, max: usize) -> usize {
     requested.unwrap_or(default).clamp(1, max)
+}
+
+/// Deserializes a present field, preserving an explicit JSON `null` as
+/// `Some(Value::Null)`. A missing field still yields `None`.
+///
+/// Shared by the JSON, YAML and TOML patch operations so `value: null` is
+/// distinguishable from an omitted `value`.
+pub(crate) fn deserialize_present_value<'de, D>(
+    deserializer: D,
+) -> Result<Option<serde_json::Value>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::Deserialize;
+    serde_json::Value::deserialize(deserializer).map(Some)
 }
