@@ -25,13 +25,13 @@ pub struct WorkbookSheet {
     pub print_area: Option<CellRange>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct CellMetadata {
     pub formula: Option<String>,
     pub format: Option<CellFormat>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct CellFormat {
     pub bold: bool,
     pub italic: bool,
@@ -60,7 +60,7 @@ pub struct CellFormatPatch {
     pub wrap_text: Option<bool>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ConditionalFormatRule {
     pub range: CellRange,
     pub operator: String,
@@ -69,13 +69,13 @@ pub struct ConditionalFormatRule {
     pub format: CellFormat,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FreezePanes {
     pub rows: usize,
     pub columns: usize,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PageLayout {
     pub paper_size: u8,
     pub orientation: String,
@@ -97,12 +97,12 @@ pub enum SheetVisibility {
     VeryHidden,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SheetProtection {
     pub(super) password: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum SheetProtectionState {
     /// The source reader doesn't expose protection metadata for imported sheets.
     Unknown,

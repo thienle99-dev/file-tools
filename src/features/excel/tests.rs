@@ -306,3 +306,195 @@ async fn row_and_column_edits_shift_stored_formulas() {
     assert_eq!(formula_at(&formulas, "C3").as_deref(), Some("=A3*2"));
     assert_eq!(formula_at(&formulas, "E1").as_deref(), Some("=SUM(A1:A3)"));
 }
+
+/// A workbook whose package carries a chart part that a full rewrite drops.
+fn write_chart_fixture(path: &Path) {
+    use rust_xlsxwriter::{Chart, ChartType};
+
+    let mut workbook = Workbook::new();
+    let data = workbook.add_worksheet();
+    data.set_name("Data").unwrap();
+    data.write_string(0, 0, "id").unwrap();
+    data.write_string(0, 1, "name").unwrap();
+    data.write_number(1, 0, 1.0).unwrap();
+    data.write_string(1, 1, "item").unwrap();
+    data.write_number(2, 0, 2.0).unwrap();
+    data.write_string(2, 1, "other").unwrap();
+    let mut chart = Chart::new(ChartType::Column);
+    chart.add_series().set_values("Data!$A$2:$A$3");
+    data.insert_chart(0, 3, &chart).unwrap();
+    workbook.save(path).unwrap();
+}
+
+/// Reads one part of a package as text.
+fn part_text(path: &Path, name: &str) -> Option<String> {
+    let parts = super::ooxml::read_parts(path).ok()?;
+    parts
+        .into_iter()
+        .find(|(info, _)| info.name == name)
+        .map(|(_, bytes)| String::from_utf8_lossy(&bytes).into_owned())
+}
+
+#[tokio::test]
+async fn preserving_save_keeps_the_chart_and_patches_one_cell() {
+    let directory = tempfile::tempdir().unwrap();
+    let source = directory.path().join("source.xlsx");
+    let output = directory.path().join("output.xlsx");
+    write_chart_fixture(&source);
+
+    let manager = WorkbookManager::new(10, Arc::new(WriteCoordinator::new()));
+    let snapshot = manager.load(&source, 1_000_000).await.unwrap();
+    let id = snapshot.workbook_id.clone();
+
+    // The inspection sees the chart a full rewrite would drop.
+    let inspection = manager.inspect_features(&id).await.unwrap();
+    assert_eq!(
+        inspection["summary"]["charts"].as_u64(),
+        Some(1),
+        "{inspection}"
+    );
+    assert!(
+        inspection["unsupported"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry.as_str().unwrap().starts_with("chart:")),
+        "{inspection}"
+    );
+
+    // Change one cell value.
+    manager
+        .write_cell(&id, "Data", "A2", serde_json::json!(99), None)
+        .await
+        .unwrap();
+
+    let preview = manager.preview_changes(&id).await.unwrap();
+    assert_eq!(preview["supported"], true, "{preview}");
+    let changes = preview["changes"].as_array().unwrap();
+    assert_eq!(changes.len(), 1, "{preview}");
+    assert_eq!(changes[0]["sheet"], "Data");
+    assert_eq!(changes[0]["cell"], "A2");
+    assert_eq!(changes[0]["new"], serde_json::json!(99.0));
+
+    let fidelity = manager.check_fidelity(&id).await.unwrap();
+    assert_eq!(fidelity["preservable"], true, "{fidelity}");
+
+    // Save preserving: only the cell is rewritten, the chart part survives.
+    let result = manager
+        .save_preserving_format(&id, Some(&output), false)
+        .await
+        .unwrap();
+    assert_eq!(result["patched_cells"], 1, "{result}");
+    assert!(result["preserved_parts"].as_u64().unwrap() > 1);
+
+    let parts = super::ooxml::read_parts(&output).unwrap();
+    assert!(
+        parts
+            .iter()
+            .any(|(info, _)| info.kind == super::ooxml::PartKind::Chart),
+        "the chart part must survive a preserving save"
+    );
+    let sheet = part_text(&output, "xl/worksheets/sheet1.xml").unwrap();
+    assert!(sheet.contains("<c r=\"A2\"><v>99</v></c>"), "{sheet}");
+    // Untouched cells keep their original XML, including shared-string refs.
+    assert!(
+        sheet.contains("<c r=\"B1\" t=\"s\"><v>1</v></c>"),
+        "{sheet}"
+    );
+    assert!(sheet.contains("<c r=\"A3\"><v>2</v></c>"), "{sheet}");
+    // Parts outside the patched sheet are copied byte for byte.
+    let source_strings = super::ooxml::read_parts(&source)
+        .unwrap()
+        .into_iter()
+        .find(|(info, _)| info.kind == super::ooxml::PartKind::SharedStrings)
+        .map(|(_, bytes)| bytes);
+    let output_strings = super::ooxml::read_parts(&output)
+        .unwrap()
+        .into_iter()
+        .find(|(info, _)| info.kind == super::ooxml::PartKind::SharedStrings)
+        .map(|(_, bytes)| bytes);
+    assert_eq!(
+        source_strings, output_strings,
+        "sharedStrings must be unchanged"
+    );
+
+    // Reloading the saved file shows the new value through the normal reader.
+    manager.close(&id).await;
+    let fresh = WorkbookManager::new(10, Arc::new(WriteCoordinator::new()));
+    let reloaded = fresh.load(&output, 1_000_000).await.unwrap();
+    let ids = reloaded.sheets[0].frame.column("id").unwrap();
+    assert_eq!(
+        crate::shared::polars_json::any_to_json(ids.get(0).unwrap()),
+        serde_json::json!(99.0)
+    );
+}
+
+#[tokio::test]
+async fn preserving_save_refuses_structural_changes() {
+    let directory = tempfile::tempdir().unwrap();
+    let source = directory.path().join("source.xlsx");
+    write_chart_fixture(&source);
+
+    let manager = WorkbookManager::new(10, Arc::new(WriteCoordinator::new()));
+    let snapshot = manager.load(&source, 1_000_000).await.unwrap();
+    let id = snapshot.workbook_id.clone();
+
+    // A new sheet is outside the first release's cell-only patching.
+    manager
+        .create_sheet(&id, "Extra".to_string())
+        .await
+        .unwrap();
+    let preview = manager.preview_changes(&id).await.unwrap();
+    assert_eq!(preview["supported"], false, "{preview}");
+
+    let output = directory.path().join("output.xlsx");
+    let error = manager
+        .save_preserving_format(&id, Some(&output), false)
+        .await
+        .unwrap_err();
+    assert!(error.starts_with("unsupported_change:"), "{error}");
+    assert!(!output.exists(), "a refused save must not write a file");
+}
+
+#[tokio::test]
+async fn preserving_save_detects_an_externally_modified_source() {
+    let directory = tempfile::tempdir().unwrap();
+    let source = directory.path().join("source.xlsx");
+    write_chart_fixture(&source);
+
+    let manager = WorkbookManager::new(10, Arc::new(WriteCoordinator::new()));
+    let snapshot = manager.load(&source, 1_000_000).await.unwrap();
+    let id = snapshot.workbook_id.clone();
+    manager
+        .write_cell(&id, "Data", "A2", serde_json::json!(5), None)
+        .await
+        .unwrap();
+
+    // Rewrite the source behind the session's back.
+    write_fixture(&source, 42);
+
+    let output = directory.path().join("output.xlsx");
+    let error = manager
+        .save_preserving_format(&id, Some(&output), false)
+        .await
+        .unwrap_err();
+    assert!(error.starts_with("source_conflict:"), "{error}");
+}
+
+#[tokio::test]
+async fn preserving_save_needs_an_xlsx_source() {
+    let manager = WorkbookManager::new(10, Arc::new(WriteCoordinator::new()));
+    let created = manager.create(vec!["Sheet1".to_string()]).await.unwrap();
+    let id = created.workbook_id;
+
+    let error = manager.inspect_features(&id).await.unwrap_err();
+    assert!(error.starts_with("not_preservable:"), "{error}");
+
+    let directory = tempfile::tempdir().unwrap();
+    let output = directory.path().join("output.xlsx");
+    let error = manager
+        .save_preserving_format(&id, Some(&output), false)
+        .await
+        .unwrap_err();
+    assert!(error.starts_with("not_preservable:"), "{error}");
+}

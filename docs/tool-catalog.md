@@ -22,6 +22,7 @@ Run `file-tools --command catalog` to regenerate this file.
 | `change_column_type` | `csv` | Change the data type of a column. |
 | `change_visual_type` | `report_layout` | Change a visual's visualType while preserving its current query and formatting. Previews unless dry_run=false. |
 | `check_data_quality` | `csv` | Check data quality using the selected validation rules. |
+| `check_excel_fidelity` | `excel` | Report whether the pending changes can be saved while keeping every other part of the source workbook. |
 | `check_markdown_links` | `markdown` | Check relative inline Markdown links in a file or directory; directories are searched recursively. |
 | `clear_filters` | `report_layout` | Clear filters at report, page, visual or all scopes. Page and visual scopes require their identifiers. Previews unless dry_run=false. |
 | `clear_history` | `csv` | Clear undo/redo history while keeping the current data. |
@@ -128,6 +129,7 @@ Run `file-tools --command catalog` to regenerate this file.
 | `insert_excel_columns` | `excel` | Insert one or more columns at a one-based worksheet column index; shifts cells and metadata right. |
 | `insert_excel_rows` | `excel` | Insert one or more rows at a one-based worksheet row index; shifts cells and metadata down. |
 | `inspect_archive` | `archive` | Inspect a bounded ZIP or Office package archive and infer its format. |
+| `inspect_workbook_features` | `excel` | List the parts of the source XLSX (charts, images, pivot tables, VBA, ...) and which features a format-preserving save keeps. |
 | `join_sessions` | `csv` | Join two CSV sessions on key columns into a new session (inner, left, full, semi, anti). |
 | `list_archive_entries` | `archive` | List validated entries in a bounded ZIP or Office package archive. |
 | `list_files` | `filesystem` | List files and directories inside an allowed root, optionally recursively. Results are capped and report truncated. |
@@ -174,6 +176,7 @@ Run `file-tools --command catalog` to regenerate this file.
 | `powerbi_report_documenter` | `powerbi_report` | Generate a Markdown report document covering pages, visuals, field mappings, filters, bookmarks, theme, and summary dependencies. Writes only when output_path is provided. |
 | `powerbi_theme_manager` | `powerbi_report` | Read, validate, create, or edit a Power BI theme JSON. New themes are returned or written only to output_path; editing an embedded theme previews by default and applies to the PBIX only with dry_run=false. |
 | `preview_data` | `csv` | Preview CSV rows with head, tail, pagination, and optional column selection. |
+| `preview_excel_changes` | `excel` | Preview the cell changes a format-preserving save would write, plus any change it cannot preserve. |
 | `profile_data` | `filesystem` | Profile nulls, duplicate rows, distinct counts, and common values on a bounded sample. |
 | `protect_sheet` | `excel` | Protect a worksheet with an optional password. Worksheet protection does not encrypt workbook data. |
 | `query_json` | `json_xml` | Query a JSON file with a JSON Pointer or a JSONPath subset ($, .key, ['key'], [n], [*], ..key, ..*). |
@@ -211,6 +214,7 @@ Run `file-tools --command catalog` to regenerate this file.
 | `restore_to_operation` | `csv` | Restore the session to the state after a specific revision. |
 | `save_csv` | `csv` | Save session data to a CSV file. |
 | `save_excel` | `excel` | Save every sheet in a workbook session to an XLSX file. |
+| `save_excel_preserving_format` | `excel` | Save by patching only the changed cell values in the source XLSX, keeping charts, images, pivot tables, tables, VBA and every other part byte for byte. |
 | `save_pbix` | `pbix` | Save the session as a new PBIX file. The source path cannot be overwritten and existing output files are refused. |
 | `search_files` | `filesystem` | Find files and directories whose name contains a query string (case-insensitive), optionally recursively. |
 | `search_markdown` | `markdown` | Search Markdown literal text in a file or recursively in a directory; defaults to case-insensitive and returns at most 200 matches. |

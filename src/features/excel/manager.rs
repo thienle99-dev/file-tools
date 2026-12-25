@@ -8,19 +8,213 @@ use serde_json::{json, Value};
 use tokio::sync::RwLock;
 
 use crate::shared::file_io::write_coordinator::{OwnerId, WriteCoordinator};
+use crate::shared::polars_json::any_to_json;
 
 use super::io::{range_to_frame, write_xlsx};
+use super::ooxml::{self, CellValue, PartInfo, PartKind};
 use super::types::{
     find_sheet, find_sheet_mut, select_sheets, sheet_protection_json, sheet_protection_state,
     used_range, validate_sheet_names, CellFormat, CellMetadata, CellRange, SheetProtection,
     SheetProtectionState, SheetVisibility, WorkbookSheet, WorkbookSnapshot, MAX_WORKBOOK_SHEETS,
 };
 
+/// Snapshot of the source XLSX package, captured at load time so a
+/// format-preserving save can rewrite only the changed cells.
+#[derive(Debug)]
+pub(super) struct SourceWorkbook {
+    /// BLAKE3 of the source file when it was loaded.
+    pub(super) fingerprint: String,
+    /// Every part of the package, with its kind and size.
+    pub(super) parts: Vec<PartInfo>,
+    /// Worksheet name -> part path (`xl/worksheets/sheetN.xml`).
+    pub(super) sheet_parts: HashMap<String, String>,
+    /// The sheets exactly as loaded, used to find what changed.
+    pub(super) baseline: Vec<WorkbookSheet>,
+}
+
 #[derive(Debug)]
 pub(super) struct WorkbookRecord {
     pub(super) workbook_id: String,
     pub(super) file_path: Option<PathBuf>,
     pub(super) sheets: Vec<WorkbookSheet>,
+    pub(super) source: Option<SourceWorkbook>,
+}
+
+/// Largest number of cell changes listed by `preview_excel_changes`.
+const MAX_PREVIEW_CELLS: usize = 1000;
+
+/// One cell whose value changed since the workbook was loaded.
+#[derive(Debug, Clone)]
+pub(super) struct CellChange {
+    pub(super) sheet: String,
+    pub(super) row: usize,
+    pub(super) column: usize,
+    pub(super) old: Value,
+    pub(super) new: Value,
+    pub(super) value: CellValue,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Changes {
+    pub(super) cells: Vec<CellChange>,
+    pub(super) unsupported: Vec<String>,
+}
+
+/// Features that a format-preserving save keeps but cannot edit.
+fn unsupported_features(source: &SourceWorkbook) -> Vec<String> {
+    let mut unsupported = Vec::new();
+    for part in &source.parts {
+        let label = match part.kind {
+            PartKind::PivotTable | PartKind::PivotCache => Some("pivot_table"),
+            PartKind::Table => Some("table"),
+            PartKind::Chart => Some("chart"),
+            PartKind::Image => Some("image"),
+            PartKind::Vba => Some("vba"),
+            PartKind::Comment => Some("comment"),
+            _ => None,
+        };
+        if let Some(label) = label {
+            let entry = format!("{label}: {}", part.name);
+            if !unsupported.contains(&entry) {
+                unsupported.push(entry);
+            }
+        }
+    }
+    unsupported
+}
+
+/// Converts a frame cell value into the value written back into the sheet.
+fn json_to_cell_value(value: &Value) -> CellValue {
+    match value {
+        Value::Number(number) => CellValue::Number(number.as_f64().unwrap_or_default()),
+        Value::String(text) => CellValue::Text(text.clone()),
+        Value::Bool(flag) => CellValue::Bool(*flag),
+        _ => CellValue::Blank,
+    }
+}
+
+/// Compares the loaded baseline with the current sheets.
+///
+/// Cell value changes are supported; anything the cell patcher cannot rewrite
+/// (structure, formats, new formulas, new sheets) is reported as unsupported.
+pub(super) fn diff_changes(record: &WorkbookRecord) -> Result<Changes, String> {
+    let source = record.source.as_ref().ok_or_else(|| {
+        "not_preservable: this workbook has no XLSX source; use save_excel".to_string()
+    })?;
+    let mut changes = Changes::default();
+    let baseline = &source.baseline;
+    if baseline.len() != record.sheets.len() {
+        changes.unsupported.push(format!(
+            "sheet_count_changed: {} -> {}",
+            baseline.len(),
+            record.sheets.len()
+        ));
+        return Ok(changes);
+    }
+    for (old, new) in baseline.iter().zip(record.sheets.iter()) {
+        let sheet = &new.name;
+        if old.name != new.name {
+            changes
+                .unsupported
+                .push(format!("sheet_renamed: {} -> {}", old.name, new.name));
+            continue;
+        }
+        if old.visibility != new.visibility {
+            changes
+                .unsupported
+                .push(format!("visibility_changed: {sheet}"));
+        }
+        if old.protection != new.protection {
+            changes
+                .unsupported
+                .push(format!("protection_changed: {sheet}"));
+        }
+        if old.merged_ranges != new.merged_ranges {
+            changes
+                .unsupported
+                .push(format!("merged_ranges_changed: {sheet}"));
+        }
+        if old.row_heights != new.row_heights
+            || old.column_widths != new.column_widths
+            || old.hidden_rows != new.hidden_rows
+            || old.hidden_columns != new.hidden_columns
+        {
+            changes.unsupported.push(format!("layout_changed: {sheet}"));
+        }
+        if old.conditional_formats != new.conditional_formats
+            || old.freeze_panes != new.freeze_panes
+            || old.page_layout != new.page_layout
+            || old.print_area != new.print_area
+        {
+            changes
+                .unsupported
+                .push(format!("view_settings_changed: {sheet}"));
+        }
+        // Formats are carried by the style attribute, which the patcher keeps.
+        if old.cell_metadata != new.cell_metadata {
+            for (key, new_meta) in &new.cell_metadata {
+                let old_meta = old.cell_metadata.get(key);
+                let old_format = old_meta.and_then(|meta| meta.format.as_ref());
+                if new_meta.format.as_ref() != old_format {
+                    changes.unsupported.push(format!(
+                        "format_change: {sheet}!{}{}",
+                        ooxml::column_name(key.1),
+                        key.0
+                    ));
+                }
+                let old_formula = old_meta.and_then(|meta| meta.formula.as_ref());
+                if new_meta.formula.is_some() && new_meta.formula.as_ref() != old_formula {
+                    changes.unsupported.push(format!(
+                        "formula_change: {sheet}!{}{}",
+                        ooxml::column_name(key.1),
+                        key.0
+                    ));
+                }
+            }
+        }
+        // Cell values: compare column by column so unchanged columns are skipped.
+        if old.frame.width() != new.frame.width() || old.frame.height() != new.frame.height() {
+            changes
+                .unsupported
+                .push(format!("dimensions_changed: {sheet}"));
+            continue;
+        }
+        if old.frame.get_column_names() != new.frame.get_column_names() {
+            changes
+                .unsupported
+                .push(format!("columns_changed: {sheet}"));
+            continue;
+        }
+        for (index, (old_column, new_column)) in old
+            .frame
+            .columns()
+            .iter()
+            .zip(new.frame.columns().iter())
+            .enumerate()
+        {
+            if old_column.equals(new_column) {
+                continue;
+            }
+            for row in 0..new.frame.height() {
+                let old_value = old_column.get(row).map(any_to_json).ok();
+                let new_value = new_column.get(row).map(any_to_json).ok();
+                if old_value == new_value {
+                    continue;
+                }
+                let old_json = old_value.unwrap_or(Value::Null);
+                let new_json = new_value.unwrap_or(Value::Null);
+                changes.cells.push(CellChange {
+                    sheet: sheet.clone(),
+                    row: row + 2,
+                    column: index + 1,
+                    value: json_to_cell_value(&new_json),
+                    old: old_json,
+                    new: new_json,
+                });
+            }
+        }
+    }
+    Ok(changes)
 }
 
 #[derive(Debug)]
@@ -117,6 +311,15 @@ impl WorkbookManager {
                 );
             }
         }
+        // Capture the package once so a format-preserving save can patch it.
+        let source = if is_xlsx {
+            let parts = ooxml::read_parts_meta(path)?;
+            let sheet_parts = ooxml::sheet_part_map(path)?;
+            let fingerprint = ooxml::fingerprint(path)?;
+            Some((parts, sheet_parts, fingerprint))
+        } else {
+            None
+        };
 
         let mut sheets = Vec::with_capacity(names.len());
         for name in names {
@@ -238,13 +441,29 @@ impl WorkbookManager {
                 print_area: None,
             });
         }
-        self.insert(Some(path.to_path_buf()), sheets).await
+        let source = source.map(|(parts, sheet_parts, fingerprint)| SourceWorkbook {
+            fingerprint,
+            parts,
+            sheet_parts,
+            baseline: sheets.clone(),
+        });
+        self.insert_with_source(Some(path.to_path_buf()), sheets, source)
+            .await
     }
 
     async fn insert(
         &self,
         file_path: Option<PathBuf>,
         sheets: Vec<WorkbookSheet>,
+    ) -> Result<WorkbookSnapshot, String> {
+        self.insert_with_source(file_path, sheets, None).await
+    }
+
+    async fn insert_with_source(
+        &self,
+        file_path: Option<PathBuf>,
+        sheets: Vec<WorkbookSheet>,
+        source: Option<SourceWorkbook>,
     ) -> Result<WorkbookSnapshot, String> {
         let mut sessions = self.sessions.write().await;
         if sessions.len() >= self.max_sessions {
@@ -258,6 +477,7 @@ impl WorkbookManager {
             workbook_id: workbook_id.clone(),
             file_path: file_path.clone(),
             sheets,
+            source,
         };
         if let Some(path) = file_path.as_deref() {
             let owner = OwnerId(format!("excel:{workbook_id}"));
@@ -385,6 +605,217 @@ impl WorkbookManager {
         std::fs::metadata(file_path)
             .map(|metadata| metadata.len())
             .map_err(|error| format!("io_error: {error}"))
+    }
+
+    /// Lists the parts of the source package and the features they carry.
+    pub async fn inspect_features(&self, workbook_id: &str) -> Result<Value, String> {
+        let handle = self.handle(workbook_id).await?;
+        let record = handle.read().await;
+        let source = record.source.as_ref().ok_or_else(|| {
+            "not_preservable: this workbook has no XLSX source file to inspect".to_string()
+        })?;
+        let mut counts: HashMap<&'static str, usize> = HashMap::new();
+        for part in &source.parts {
+            *counts.entry(part.kind.as_str()).or_default() += 1;
+        }
+        let parts = source
+            .parts
+            .iter()
+            .map(|part| {
+                json!({
+                    "name": part.name,
+                    "kind": part.kind.as_str(),
+                    "bytes": part.bytes,
+                })
+            })
+            .collect::<Vec<_>>();
+        let count = |kind: &str| counts.get(kind).copied().unwrap_or(0);
+        Ok(json!({
+            "file_path": record.file_path,
+            "parts": parts,
+            "summary": {
+                "worksheets": count("worksheet"),
+                "charts": count("chart"),
+                "images": count("image"),
+                "pivot_tables": count("pivot_table"),
+                "pivot_caches": count("pivot_cache"),
+                "tables": count("table"),
+                "drawings": count("drawing"),
+                "vba": count("vba"),
+                "comments": count("comment"),
+            },
+            "unsupported": unsupported_features(source),
+        }))
+    }
+
+    /// Lists the cell changes a format-preserving save would write.
+    pub async fn preview_changes(&self, workbook_id: &str) -> Result<Value, String> {
+        let handle = self.handle(workbook_id).await?;
+        let record = handle.read().await;
+        let changes = diff_changes(&record)?;
+        let truncated = changes.cells.len() > MAX_PREVIEW_CELLS;
+        let cells = changes
+            .cells
+            .iter()
+            .take(MAX_PREVIEW_CELLS)
+            .map(|change| {
+                json!({
+                    "sheet": change.sheet,
+                    "cell": format!("{}{}", ooxml::column_name(change.column), change.row),
+                    "old": change.old,
+                    "new": change.new,
+                })
+            })
+            .collect::<Vec<_>>();
+        Ok(json!({
+            "supported": changes.unsupported.is_empty(),
+            "changes": cells,
+            "change_count": changes.cells.len(),
+            "truncated": truncated,
+            "unsupported": changes.unsupported,
+        }))
+    }
+
+    /// Reports which package parts a format-preserving save would keep.
+    pub async fn check_fidelity(&self, workbook_id: &str) -> Result<Value, String> {
+        let handle = self.handle(workbook_id).await?;
+        let record = handle.read().await;
+        let source = record
+            .source
+            .as_ref()
+            .ok_or_else(|| "not_preservable: this workbook has no XLSX source file".to_string())?;
+        let changes = diff_changes(&record)?;
+        let mut counts: HashMap<&'static str, usize> = HashMap::new();
+        for part in &source.parts {
+            *counts.entry(part.kind.as_str()).or_default() += 1;
+        }
+        let mut parts = counts
+            .into_iter()
+            .map(|(kind, count)| json!({"kind": kind, "count": count, "preserved": true}))
+            .collect::<Vec<_>>();
+        parts.sort_by(|left, right| {
+            left["kind"]
+                .as_str()
+                .unwrap_or_default()
+                .cmp(right["kind"].as_str().unwrap_or_default())
+        });
+        Ok(json!({
+            "preservable": changes.unsupported.is_empty(),
+            "parts": parts,
+            "patched_cells": changes.cells.len(),
+            "blockers": changes.unsupported,
+        }))
+    }
+
+    /// Saves by patching only the changed cells, keeping every other part.
+    pub async fn save_preserving_format(
+        &self,
+        workbook_id: &str,
+        file_path: Option<&Path>,
+        overwrite: bool,
+    ) -> Result<Value, String> {
+        let handle = self.handle(workbook_id).await?;
+        let mut record = handle.write().await;
+        let (source_path, fingerprint, sheet_parts) = {
+            let source = record.source.as_ref().ok_or_else(|| {
+                "not_preservable: this workbook has no XLSX source; use save_excel".to_string()
+            })?;
+            let source_path = record.file_path.clone().ok_or_else(|| {
+                "not_preservable: the source workbook path is unknown".to_string()
+            })?;
+            (
+                source_path,
+                source.fingerprint.clone(),
+                source.sheet_parts.clone(),
+            )
+        };
+        let changes = diff_changes(&record)?;
+        if !changes.unsupported.is_empty() {
+            return Err(format!(
+                "unsupported_change: {}",
+                changes.unsupported.join("; ")
+            ));
+        }
+        // Refuse to write over a source that changed on disk since it was loaded.
+        if ooxml::fingerprint(&source_path)? != fingerprint {
+            return Err(
+                "source_conflict: the source workbook changed on disk since it was loaded".into(),
+            );
+        }
+        let target = file_path
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| source_path.clone());
+        if target
+            .extension()
+            .is_none_or(|ext| !ext.eq_ignore_ascii_case("xlsx"))
+        {
+            return Err("unsupported_format: workbooks can be saved as .xlsx".into());
+        }
+        let same_as_source = same_path(&source_path, &target);
+        if target.exists() && !same_as_source && !overwrite {
+            return Err("destination_exists: overwrite must be enabled".into());
+        }
+
+        // Group the cell changes by worksheet part.
+        let mut patches: HashMap<String, HashMap<(usize, usize), CellValue>> = HashMap::new();
+        for change in &changes.cells {
+            let part = sheet_parts.get(&change.sheet).ok_or_else(|| {
+                format!(
+                    "invalid_reference: no worksheet part for sheet {}",
+                    change.sheet
+                )
+            })?;
+            patches
+                .entry(part.clone())
+                .or_default()
+                .insert((change.row, change.column), change.value.clone());
+        }
+
+        let owner = OwnerId(format!("excel:{}", record.workbook_id));
+        let old_path = record.file_path.clone();
+        if !same_as_source {
+            self.coordinator
+                .acquire(&target, &owner)
+                .map_err(|error| format!("file_conflict: {error}"))?;
+            if let Err(error) = self.coordinator.remember(&target) {
+                self.coordinator.release(&target, &owner);
+                return Err(format!("excel_write_error: {error}"));
+            }
+        }
+        let mut patched_cells = 0usize;
+        let mut preserved_parts = 0usize;
+        let result = self.coordinator.write(&target, &owner, false, |file| {
+            let (patched, preserved) = ooxml::write_preserving(&source_path, file, &patches)
+                .map_err(std::io::Error::other)?;
+            patched_cells = patched;
+            preserved_parts = preserved;
+            Ok(())
+        });
+        if let Err(error) = result {
+            if !same_as_source {
+                self.coordinator.release(&target, &owner);
+            }
+            return Err(format!("excel_write_error: {error}"));
+        }
+        if let Some(old) = old_path.filter(|old| !same_path(old, &target)) {
+            self.coordinator.release(&old, &owner);
+        }
+        let bytes = std::fs::metadata(&target)
+            .map_err(|error| format!("io_error: {error}"))?
+            .len();
+        record.file_path = Some(target.clone());
+        // The file on disk now matches the session, so refresh the baseline.
+        let sheets = record.sheets.clone();
+        if let Some(source) = record.source.as_mut() {
+            source.fingerprint = ooxml::fingerprint(&target)?;
+            source.baseline = sheets;
+        }
+        Ok(json!({
+            "file_path": target.to_string_lossy(),
+            "bytes": bytes,
+            "patched_cells": patched_cells,
+            "preserved_parts": preserved_parts,
+        }))
     }
 
     pub async fn info(&self, workbook_id: &str) -> Result<Value, String> {

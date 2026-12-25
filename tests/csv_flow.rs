@@ -1820,6 +1820,76 @@ fn worksheet_management_tools_work_over_mcp() {
 }
 
 #[test]
+fn excel_preserving_save_keeps_the_chart_over_mcp() {
+    use rust_xlsxwriter::{Chart, ChartType, Workbook};
+
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("report.xlsx");
+    {
+        let mut workbook = Workbook::new();
+        let data = workbook.add_worksheet();
+        data.set_name("Data").unwrap();
+        data.write_string(0, 0, "id").unwrap();
+        data.write_number(1, 0, 1.0).unwrap();
+        let mut chart = Chart::new(ChartType::Column);
+        chart.add_series().set_values("Data!$A$2:$A$2");
+        data.insert_chart(0, 2, &chart).unwrap();
+        workbook.save(&source).unwrap();
+    }
+
+    let mut s = Server::start_in(Some(dir.path()));
+    let loaded = s.call("load_excel", json!({"file_path": source.to_string_lossy()}));
+    assert_eq!(loaded["success"], true, "load={loaded}");
+    let id = loaded["workbook"]["workbook_id"].as_str().unwrap();
+
+    let inspection = s.call("inspect_workbook_features", json!({"workbook_id": id}));
+    assert_eq!(inspection["success"], true, "inspect={inspection}");
+    assert!(
+        inspection["inspection"]["summary"]["charts"]
+            .as_u64()
+            .unwrap()
+            >= 1,
+        "inspect={inspection}"
+    );
+
+    let written = s.call(
+        "write_cell",
+        json!({"workbook_id": id, "sheet_name": "Data", "cell": "A2", "value": 77}),
+    );
+    assert_eq!(written["success"], true, "write={written}");
+
+    let preview = s.call("preview_excel_changes", json!({"workbook_id": id}));
+    assert_eq!(preview["success"], true, "preview={preview}");
+    assert_eq!(preview["preview"]["supported"], true, "preview={preview}");
+    assert_eq!(preview["preview"]["changes"][0]["cell"], "A2");
+
+    let fidelity = s.call("check_excel_fidelity", json!({"workbook_id": id}));
+    assert_eq!(
+        fidelity["fidelity"]["preservable"], true,
+        "fidelity={fidelity}"
+    );
+
+    let output = dir.path().join("report-edited.xlsx");
+    let saved = s.call(
+        "save_excel_preserving_format",
+        json!({"workbook_id": id, "file_path": output.to_string_lossy()}),
+    );
+    assert_eq!(saved["success"], true, "save={saved}");
+    assert_eq!(saved["patched_cells"], 1, "save={saved}");
+    assert!(output.exists(), "the preserving save must write the file");
+
+    // A workbook created in memory has no source package to preserve.
+    let created = s.call("create_excel", json!({"sheet_names": ["Sheet1"]}));
+    let fresh_id = created["workbook"]["workbook_id"].as_str().unwrap();
+    let refused = s.call(
+        "inspect_workbook_features",
+        json!({"workbook_id": fresh_id}),
+    );
+    assert_eq!(refused["success"], false, "fresh={refused}");
+    assert_eq!(refused["code"], "not_preservable", "fresh={refused}");
+}
+
+#[test]
 fn validate_excel_reports_openable_workbooks_and_rejects_broken_files() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = Server::start();

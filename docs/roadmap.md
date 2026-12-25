@@ -6,7 +6,7 @@ Mục tiêu là xử lý dữ liệu và tự động hóa báo cáo trên máy 
 
 | Phase | Kế hoạch | Phụ thuộc | Ưu tiên | Trạng thái |
 | --- | --- | --- | --- | --- |
-| 5 | [Bảo toàn dữ liệu, tài nguyên và tìm kiếm tool](phases/phase-5-core-improvements.md) | 4 | P0 | Đang thực hiện (5/7 mục; Excel còn mở) |
+| 5 | [Bảo toàn dữ liệu, tài nguyên và tìm kiếm tool](phases/phase-5-core-improvements.md) | 4 | P0 | Hoàn tất (2026-12-25) |
 | 6 | [Kết nối và xử lý dữ liệu](phases/phase-6-data-engineering.md) | 5 | P0 | Đề xuất |
 | 7 | [Excel nâng cao](phases/phase-7-excel-advanced.md) | 5 | P1 | Đề xuất |
 | 8 | [Power BI nâng cao](phases/phase-8-powerbi-advanced.md) | 5 | P1 | Đề xuất |

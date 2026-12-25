@@ -41,6 +41,16 @@ pub struct ExportExcelParams {
     pub overwrite: Option<bool>,
 }
 
+/// `save_excel_preserving_format`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SavePreservingParams {
+    pub workbook_id: String,
+    #[serde(default)]
+    pub file_path: Option<String>,
+    #[serde(default)]
+    pub overwrite: Option<bool>,
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct CloneWorkbookParams {
     pub workbook_id: String,

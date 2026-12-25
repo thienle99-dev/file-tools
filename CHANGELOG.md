@@ -4,10 +4,13 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 
 ## Unreleased
 
-### 2026-12-25 — Phase 5 (phần không phải Excel): tài nguyên, dự báo, đo lường, discovery, encoding
+### 2026-12-25 — Phase 5 hoàn tất: Excel giữ định dạng (OOXML), tài nguyên, dự báo, đo lường, discovery, encoding
 
 #### Added
 
+- 4 tool Excel giữ định dạng: `inspect_workbook_features` (liệt kê part OOXML: chart, ảnh, pivot, table, VBA, comment), `preview_excel_changes` (ô sẽ đổi + thay đổi không hỗ trợ), `check_excel_fidelity` (part nào được giữ), `save_excel_preserving_format` (chỉ sửa `<c>` của ô đã đổi, chép nguyên mọi phần khác).
+- `src/features/excel/ooxml.rs`: đọc/ghi zip part, ánh xạ sheet → worksheet part, patch `<c>` theo byte offset (`quick-xml`), fingerprint BLAKE3 để phát hiện nguồn bị sửa ngoài.
+- Mã lỗi mới: `not_preservable`, `unsupported_change`, `source_conflict`, `invalid_reference`.
 - Cấu hình tài nguyên: `FILE_MAX_MEMORY_MB`, `CSV_MAX_SESSION_MEMORY_MB`, `FILE_MAX_CONCURRENT_OPERATIONS`. Chỉ nhận số nguyên dương; bỏ trống giữ hành vi cũ.
 - Semaphore chung cho tác vụ nặng (load, save, export, join, pivot) qua `FileToolsServer::heavy_permit`; permit trả khi lỗi hoặc hủy.
 - Ngân sách bộ nhớ session: load vượt `CSV_MAX_SESSION_MEMORY_MB` trả `memory_budget_exceeded` sau parse, trước commit, không để lại session.
@@ -24,7 +27,8 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 
 #### Notes
 
-- 2 mục Excel của Phase 5 (kiểm kê workbook, lưu giữ định dạng) còn mở: cần đổi kiến trúc ghi workbook sang sửa XML trong zip.
+- Excel giữ định dạng bản đầu chỉ thay giá trị ô có sẵn; thêm/xoá dòng-cột, sheet mới, đổi định dạng hay công thức vẫn dùng `save_excel` (ghi lại toàn bộ).
+- Baseline để phát hiện thay đổi là bản chụp `Vec<WorkbookSheet>` lúc load, tốn thêm bộ nhớ xấp xỉ một bản dữ liệu.
 - `concat_sessions` chưa có tool nên chỉ có hàm ước lượng.
 
 ### 2026-12-22 — Thêm tool YAML/TOML vào nhóm `structured`

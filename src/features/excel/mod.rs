@@ -7,6 +7,7 @@ mod compare;
 mod formulas;
 mod io;
 mod manager;
+mod ooxml;
 pub mod tools;
 mod types;
 mod validate;

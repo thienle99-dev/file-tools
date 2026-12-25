@@ -94,6 +94,82 @@ impl FileToolsServer {
         }
     }
 
+    #[tool(
+        description = "List the parts of the source XLSX (charts, images, pivot tables, VBA, ...) and which features a format-preserving save keeps."
+    )]
+    async fn inspect_workbook_features(
+        &self,
+        Parameters(p): Parameters<WorkbookIdParams>,
+    ) -> Json<serde_json::Value> {
+        match self.excel.inspect_features(&p.workbook_id).await {
+            Ok(info) => Json(
+                serde_json::json!({"success": true, "workbook_id": p.workbook_id, "inspection": info}),
+            ),
+            Err(error) => Json(error_response(&error, "not_preservable")),
+        }
+    }
+
+    #[tool(
+        description = "Preview the cell changes a format-preserving save would write, plus any change it cannot preserve."
+    )]
+    async fn preview_excel_changes(
+        &self,
+        Parameters(p): Parameters<WorkbookIdParams>,
+    ) -> Json<serde_json::Value> {
+        match self.excel.preview_changes(&p.workbook_id).await {
+            Ok(info) => Json(
+                serde_json::json!({"success": true, "workbook_id": p.workbook_id, "preview": info}),
+            ),
+            Err(error) => Json(error_response(&error, "not_preservable")),
+        }
+    }
+
+    #[tool(
+        description = "Report whether the pending changes can be saved while keeping every other part of the source workbook."
+    )]
+    async fn check_excel_fidelity(
+        &self,
+        Parameters(p): Parameters<WorkbookIdParams>,
+    ) -> Json<serde_json::Value> {
+        match self.excel.check_fidelity(&p.workbook_id).await {
+            Ok(info) => Json(
+                serde_json::json!({"success": true, "workbook_id": p.workbook_id, "fidelity": info}),
+            ),
+            Err(error) => Json(error_response(&error, "not_preservable")),
+        }
+    }
+
+    #[tool(
+        description = "Save by patching only the changed cell values in the source XLSX, keeping charts, images, pivot tables, tables, VBA and every other part byte for byte."
+    )]
+    async fn save_excel_preserving_format(
+        &self,
+        Parameters(p): Parameters<SavePreservingParams>,
+    ) -> Json<serde_json::Value> {
+        match self
+            .excel
+            .save_preserving_format(
+                &p.workbook_id,
+                p.file_path.as_deref().map(std::path::Path::new),
+                p.overwrite.unwrap_or(false),
+            )
+            .await
+        {
+            Ok(info) => {
+                let mut body = info;
+                if let Some(object) = body.as_object_mut() {
+                    object.insert("success".to_string(), serde_json::Value::Bool(true));
+                    object.insert(
+                        "workbook_id".to_string(),
+                        serde_json::Value::String(p.workbook_id.clone()),
+                    );
+                }
+                Json(body)
+            }
+            Err(error) => Json(error_response(&error, "excel_write_error")),
+        }
+    }
+
     #[tool(description = "Export all sheets or one named sheet to a separate XLSX file.")]
     async fn export_excel(
         &self,

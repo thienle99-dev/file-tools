@@ -9,6 +9,7 @@ A Rust MCP server for working with CSV, Excel, text, archives, JSON/XML, and Pow
 ## Features
 
 - CSV and Excel inspection, editing, validation, history, and export.
+- Format-preserving Excel saves: edit cell values in an XLSX report and keep its charts, images, pivot tables, tables and VBA, with feature inspection, change preview and a fidelity check before writing.
 - CSV comparison by key, import of CSV/TSV/JSON Lines/Parquet, and join/pivot into new sessions.
 - Text, Markdown, and ZIP archive tools.
 - Filesystem tools (list, search, read, write, create, copy, move, delete) guarded by an allowlist of root directories.
