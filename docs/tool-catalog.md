@@ -183,6 +183,7 @@ Run `file-tools --command catalog` to regenerate this file.
 | `profile_data` | `filesystem` | Profile nulls, duplicate rows, distinct counts, and common values on a bounded sample. |
 | `protect_sheet` | `excel` | Protect a worksheet with an optional password. Worksheet protection does not encrypt workbook data. |
 | `query_json` | `json_xml` | Query a JSON file with a JSON Pointer or a JSONPath subset ($, .key, ['key'], [n], [*], ..key, ..*). |
+| `query_sql` | `csv` | Run one read-only SELECT over CSV sessions registered as tables. Supports WHERE, JOIN, GROUP BY, ORDER BY and LIMIT; writes, other tables and unknown functions are rejected. Returns a preview, or a new session when create_session=true. |
 | `read_archive_entry` | `archive` | Read one archive entry; UTF-8 is returned as text and binary data as hex, capped at 4 MiB. |
 | `read_cell` | `excel` | Read a cell value and its formula and format metadata. |
 | `read_file` | `filesystem` | Read a UTF-8 text file inside an allowed root. Rejects files over the byte limit or invalid UTF-8. |

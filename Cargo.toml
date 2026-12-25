@@ -56,8 +56,11 @@ polars = { version = "0.55", default-features = false, features = [
     "parquet",
     "pivot",
     "semi_anti_join",
+    "sql",
 ] }
 polars-io = { version = "0.55", default-features = false, features = ["ipc"] }
+# AST inspection for the SQL guard; the same version polars-sql uses.
+sqlparser = { version = "=0.62.0", features = ["visitor"] }
 calamine = "=0.39.0"
 
 serde = { version = "1", features = ["derive"] }

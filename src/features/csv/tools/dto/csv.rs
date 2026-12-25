@@ -242,6 +242,27 @@ pub struct SortDataParams {
     pub columns: Vec<SortSpec>,
 }
 
+/// `query_sql`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct QuerySqlParams {
+    /// Alias → session id; each alias becomes a table the query can read.
+    pub tables: std::collections::BTreeMap<String, String>,
+    /// One read-only SELECT statement.
+    pub query: String,
+    /// Store the result in a new session. Defaults to false (preview only).
+    #[serde(default)]
+    pub create_session: Option<bool>,
+    /// Write into an existing session instead of creating one.
+    #[serde(default)]
+    pub session_id: Option<String>,
+    /// Row ceiling for the result; defaults to 100000, hard maximum 10000000.
+    #[serde(default)]
+    pub max_rows: Option<usize>,
+    /// Rows in the returned preview; defaults to 20.
+    #[serde(default)]
+    pub preview_rows: Option<usize>,
+}
+
 /// `group_by_aggregate`.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct GroupByParams {

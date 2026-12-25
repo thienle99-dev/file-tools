@@ -964,6 +964,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "sqlparser",
  "tempfile",
  "thiserror",
  "tokio",

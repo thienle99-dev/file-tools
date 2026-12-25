@@ -1,8 +1,9 @@
-//! csv_transform tool group: columns, rows and aggregate.
+//! csv_transform tool group: columns, rows, aggregate and SQL.
 
 mod csv_aggregate;
 mod csv_columns;
 mod csv_rows;
+mod csv_sql;
 
 use super::*;
 
@@ -10,4 +11,5 @@ pub(crate) fn router() -> rmcp::handler::server::router::tool::ToolRouter<FileTo
     FileToolsServer::tool_router_csv_columns()
         + FileToolsServer::tool_router_csv_rows()
         + FileToolsServer::tool_router_csv_aggregate()
+        + FileToolsServer::tool_router_csv_sql()
 }

@@ -4,4 +4,5 @@
 //! frame and returns a new frame, or an error.
 
 pub mod expressions;
+pub mod sql;
 pub mod transformations;

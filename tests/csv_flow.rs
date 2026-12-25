@@ -2057,6 +2057,75 @@ fn combine_and_split_excel_over_mcp() {
 }
 
 #[test]
+fn query_sql_runs_read_only_queries_over_sessions() {
+    let dir = tempfile::tempdir().unwrap();
+    let sales = dir.path().join("sales.csv");
+    std::fs::write(&sales, "region,revenue\nNorth,100\nSouth,250\nNorth,300\n").unwrap();
+    let mut s = Server::start_in(Some(dir.path()));
+
+    let loaded = s.call("load_csv", json!({"file_path": sales.to_string_lossy()}));
+    assert_eq!(loaded["success"], true, "load={loaded}");
+    let session_id = loaded["session_id"].as_str().unwrap();
+
+    // Preview only: the source session is untouched.
+    let preview = s.call(
+        "query_sql",
+        json!({
+            "tables": {"sales": session_id},
+            "query": "SELECT region, SUM(revenue) AS total FROM sales GROUP BY region ORDER BY region",
+        }),
+    );
+    assert_eq!(preview["success"], true, "preview={preview}");
+    assert_eq!(preview["rows"], 2);
+    assert_eq!(preview["column_names"], json!(["region", "total"]));
+    assert_eq!(preview["created_session"], false);
+    assert!(preview["session_id"].is_null());
+
+    // create_session stores the result in a new session.
+    let created = s.call(
+        "query_sql",
+        json!({
+            "tables": {"sales": session_id},
+            "query": "SELECT region, SUM(revenue) AS total FROM sales GROUP BY region ORDER BY region",
+            "create_session": true,
+        }),
+    );
+    assert_eq!(created["success"], true, "created={created}");
+    assert_eq!(created["created_session"], true);
+    let result_id = created["session_id"].as_str().unwrap();
+    assert_ne!(result_id, session_id);
+    let stats = s.call("get_statistics", json!({"session_id": result_id}));
+    assert_eq!(stats["success"], true, "stats={stats}");
+
+    // Writes, unknown tables and unknown functions are rejected.
+    let delete = s.call(
+        "query_sql",
+        json!({"tables": {"sales": session_id}, "query": "DELETE FROM sales"}),
+    );
+    assert_eq!(delete["success"], false, "delete={delete}");
+    assert_eq!(delete["code"], "forbidden_sql");
+
+    let unknown = s.call(
+        "query_sql",
+        json!({"tables": {"sales": session_id}, "query": "SELECT * FROM other"}),
+    );
+    assert_eq!(unknown["code"], "unknown_table", "unknown={unknown}");
+
+    let function = s.call(
+        "query_sql",
+        json!({
+            "tables": {"sales": session_id},
+            "query": "SELECT read_csv('x') FROM sales",
+        }),
+    );
+    assert_eq!(function["code"], "forbidden_sql", "function={function}");
+
+    // The source session still has its original three rows.
+    let source = s.call("get_statistics", json!({"session_id": session_id}));
+    assert_eq!(source["total_rows"], 3, "source={source}");
+}
+
+#[test]
 fn validate_excel_reports_openable_workbooks_and_rejects_broken_files() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = Server::start();

@@ -104,6 +104,12 @@ pub enum ServiceError {
     MemoryBudgetExceeded(String),
     #[error("engine: {0}")]
     Engine(String),
+    #[error("invalid_sql: {0}")]
+    InvalidSql(String),
+    #[error("unknown_table: {0}")]
+    UnknownTable(String),
+    #[error("forbidden_sql: {0}")]
+    ForbiddenSql(String),
 }
 
 impl ServiceError {
@@ -144,6 +150,9 @@ impl ServiceError {
             ServiceError::DecodeError(_) => crate::error::codes::DECODE_ERROR,
             ServiceError::MemoryBudgetExceeded(_) => crate::error::codes::MEMORY_BUDGET_EXCEEDED,
             ServiceError::Engine(_) => "engine_error",
+            ServiceError::InvalidSql(_) => "invalid_sql",
+            ServiceError::UnknownTable(_) => "unknown_table",
+            ServiceError::ForbiddenSql(_) => "forbidden_sql",
         }
     }
 }

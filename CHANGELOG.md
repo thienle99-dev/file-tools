@@ -4,6 +4,15 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 
 ## Unreleased
 
+### 2026-12-25 — Phase 6 (giai đoạn 3): SQL chỉ đọc trên session
+
+#### Added
+
+- `query_sql`: chạy một SELECT chỉ đọc trên các session đăng ký làm bảng; hỗ trợ WHERE, JOIN, GROUP BY, ORDER BY, LIMIT; trả preview có `truncated` hoặc tạo session mới khi `create_session=true`.
+- `src/features/csv/engine/sql.rs`: `validate_query` soi AST bằng `sqlparser` (một statement, chỉ SELECT, chặn `SELECT ... INTO`, mọi bảng phải là alias đã đăng ký, allowlist hàm) và `run_query` chạy qua `polars-sql`.
+- Mã lỗi mới: `invalid_sql`, `unknown_table`, `forbidden_sql`.
+- Cargo: bật feature `sql` của polars, thêm `sqlparser = "=0.62.0"` (cùng version `polars-sql` dùng).
+
 ### 2026-12-25 — Phase 6 (giai đoạn 2): gộp và tách Excel
 
 #### Added
