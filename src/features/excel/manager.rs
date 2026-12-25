@@ -607,6 +607,49 @@ impl WorkbookManager {
             .map_err(|error| format!("io_error: {error}"))
     }
 
+    /// Reads an A1 range of a sheet into a DataFrame for a CSV session.
+    pub async fn range_to_frame(
+        &self,
+        workbook_id: &str,
+        sheet_name: &str,
+        range: &str,
+        header: bool,
+    ) -> Result<(DataFrame, Vec<String>), String> {
+        let handle = self.handle(workbook_id).await?;
+        let record = handle.read().await;
+        let (_, sheet) = find_sheet(&record.sheets, sheet_name)?;
+        super::bridge::range_to_dataframe(sheet, range, header)
+    }
+
+    /// Reads a whole sheet into a DataFrame (header = first sheet row).
+    pub async fn sheet_to_frame(
+        &self,
+        workbook_id: &str,
+        sheet_name: &str,
+    ) -> Result<DataFrame, String> {
+        let handle = self.handle(workbook_id).await?;
+        let record = handle.read().await;
+        let (_, sheet) = find_sheet(&record.sheets, sheet_name)?;
+        let range = used_range(&sheet.frame)
+            .ok_or_else(|| format!("empty_sheet: {sheet_name} has no cells"))?;
+        super::bridge::range_to_dataframe(sheet, &range, true).map(|(frame, _)| frame)
+    }
+
+    /// Writes a DataFrame into a sheet starting at `start_cell`; does not save.
+    pub async fn write_frame(
+        &self,
+        workbook_id: &str,
+        sheet_name: &str,
+        start_cell: &str,
+        frame: &DataFrame,
+        include_header: bool,
+    ) -> Result<(usize, String), String> {
+        let handle = self.handle(workbook_id).await?;
+        let mut record = handle.write().await;
+        let (_, sheet) = find_sheet_mut(&mut record.sheets, sheet_name)?;
+        super::bridge::write_frame_to_sheet(sheet, start_cell, frame, include_header)
+    }
+
     /// Lists the parts of the source package and the features they carry.
     pub async fn inspect_features(&self, workbook_id: &str) -> Result<Value, String> {
         let handle = self.handle(workbook_id).await?;

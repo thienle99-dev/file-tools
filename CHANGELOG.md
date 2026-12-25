@@ -4,6 +4,22 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 
 ## Unreleased
 
+### 2026-12-25 — Phase 6 (giai đoạn 2): gộp và tách Excel
+
+#### Added
+
+- `combine_excel_sheets`, `combine_excel_files`: nối nhiều sheet/file thành một session CSV theo tên cột; cột thiếu → null kèm cảnh báo, kiểu khác → cảnh báo hoặc lỗi khi `strict_types=true`.
+- `split_excel_by_column`: tách session thành một XLSX mỗi giá trị phân biệt của một cột; `dry_run` mặc định true, phát hiện tên đích trùng trước khi ghi.
+- `tf::concat_frames` trong `src/features/csv/engine/transformations.rs` với 6 unit test; `CsvService::export_frame_to_excel` để ghi frame dẫn xuất qua `WriteCoordinator`.
+
+### 2026-12-25 — Phase 6 (giai đoạn 1): cầu nối Excel ↔ CSV session
+
+#### Added
+
+- `excel_range_to_session`: đọc vùng A1 của worksheet thành session CSV, `header` mặc định true, cảnh báo `formula_without_value` khi công thức thiếu giá trị cache.
+- `session_to_excel_range`: ghi session vào worksheet từ ô bắt đầu, `include_header` mặc định true (yêu cầu ô ở dòng 1), chọn cột qua `columns`, kiểm tra biên Excel và chồng merged range trước khi ghi; không tự lưu file.
+- `src/features/excel/bridge.rs`: `range_to_dataframe`, `write_frame_to_sheet` với 8 unit test.
+
 ### 2026-12-25 — Phase 5 hoàn tất: Excel giữ định dạng (OOXML), tài nguyên, dự báo, đo lường, discovery, encoding
 
 #### Added

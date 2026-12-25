@@ -148,4 +148,19 @@ impl CsvService {
             })?;
         Ok(key)
     }
+
+    /// Write an arbitrary frame to an XLSX file through the write coordinator.
+    ///
+    /// Used by tools that produce several derived frames (for example a split
+    /// by column value) without creating a session per output file.
+    pub(crate) fn export_frame_to_excel(
+        &self,
+        frame: &DataFrame,
+        path: &std::path::Path,
+    ) -> Result<PathBuf, ServiceError> {
+        let owner = OwnerId(format!("split-excel:{}", uuid::Uuid::new_v4()));
+        self.coordinator
+            .write(path, &owner, true, |file| write_excel(frame, file))
+            .map_err(|error| ServiceError::Engine(format!("save_failed: {error}")))
+    }
 }

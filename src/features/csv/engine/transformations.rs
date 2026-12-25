@@ -949,13 +949,138 @@ pub fn estimate_pivot_shape(
 }
 
 /// Estimated row count of a concat: the sum of every input height.
-///
-/// Kept for when a concat tool is added; no concat tool exists yet.
 pub fn estimate_concat_rows(frames: &[&DataFrame]) -> u64 {
     frames
         .iter()
         .map(|frame| frame.height() as u64)
         .fold(0u64, |total, rows| total.saturating_add(rows))
+}
+
+/// Concatenates frames by column name.
+///
+/// Columns present in only some frames are filled with nulls. A column whose
+/// dtype differs between frames is either an error (`strict_types`) or cast to
+/// a common supertype with a warning. Column order follows the first frame,
+/// then any extra columns in the order they first appear.
+pub fn concat_frames(
+    frames: &[DataFrame],
+    strict_types: bool,
+) -> Result<(DataFrame, Vec<String>), ServiceError> {
+    if frames.is_empty() {
+        return Err(ServiceError::Engine(
+            "empty_concat: at least one frame is required".to_string(),
+        ));
+    }
+    if frames.len() == 1 {
+        return Ok((frames[0].clone(), Vec::new()));
+    }
+    let mut warnings = Vec::new();
+
+    // Column order: first frame, then new columns in first-seen order.
+    let mut order: Vec<String> = Vec::new();
+    for frame in frames {
+        for name in frame.get_column_names() {
+            if !order.iter().any(|existing| existing == name.as_str()) {
+                order.push(name.to_string());
+            }
+        }
+    }
+
+    // Resolve one dtype per column across every frame that has it.
+    let mut dtypes: Vec<DataType> = Vec::with_capacity(order.len());
+    for name in &order {
+        let mut resolved: Option<DataType> = None;
+        for frame in frames {
+            let Ok(column) = frame.column(name.as_str()) else {
+                continue;
+            };
+            let dtype = column.dtype().clone();
+            resolved = Some(match resolved {
+                None => dtype,
+                Some(current) if current == dtype => current,
+                Some(current) => {
+                    let merged = merge_dtypes(&current, &dtype);
+                    match merged {
+                        Some(merged) => {
+                            warnings.push(format!(
+                                "dtype_mismatch: {name} {current} vs {dtype} cast to {merged}"
+                            ));
+                            merged
+                        }
+                        None => {
+                            if strict_types {
+                                return Err(ServiceError::Engine(format!(
+                                    "incompatible_dtype: {name} {current} vs {dtype}"
+                                )));
+                            }
+                            warnings.push(format!(
+                                "dtype_mismatch: {name} {current} vs {dtype} cast to String"
+                            ));
+                            DataType::String
+                        }
+                    }
+                }
+            });
+        }
+        dtypes.push(resolved.unwrap_or(DataType::String));
+    }
+
+    // Build aligned series per frame, then vstack in order.
+    let mut aligned: Vec<DataFrame> = Vec::with_capacity(frames.len());
+    for frame in frames {
+        let mut columns: Vec<Column> = Vec::with_capacity(order.len());
+        for (name, dtype) in order.iter().zip(dtypes.iter()) {
+            let series = match frame.column(name.as_str()) {
+                Ok(column) => column.as_materialized_series().clone(),
+                Err(_) => {
+                    warnings.push(format!("missing_column: {name} filled with null"));
+                    Series::full_null(name.into(), frame.height(), dtype)
+                }
+            };
+            let series = if series.dtype() != dtype {
+                series.cast(dtype).map_err(|error| {
+                    ServiceError::Engine(format!("incompatible_dtype: {name}: {error}"))
+                })?
+            } else {
+                series
+            };
+            columns.push(series.into());
+        }
+        aligned.push(
+            DataFrame::new(frame.height(), columns)
+                .map_err(|error| ServiceError::Engine(format!("concat_failed: {error}")))?,
+        );
+    }
+
+    let mut iter = aligned.into_iter();
+    let mut result = iter
+        .next()
+        .ok_or_else(|| ServiceError::Engine("empty_concat".to_string()))?;
+    for frame in iter {
+        result = result
+            .vstack(&frame)
+            .map_err(|error| ServiceError::Engine(format!("concat_failed: {error}")))?;
+    }
+    Ok((result, warnings))
+}
+
+/// The narrowest dtype that can hold both inputs, or `None` when unrelated.
+fn merge_dtypes(left: &DataType, right: &DataType) -> Option<DataType> {
+    use DataType::*;
+    let numeric = |dtype: &DataType| {
+        matches!(
+            dtype,
+            Int8 | Int16 | Int32 | Int64 | UInt8 | UInt16 | UInt32 | UInt64 | Float32 | Float64
+        )
+    };
+    if numeric(left) && numeric(right) {
+        let float = matches!(left, Float32 | Float64) || matches!(right, Float32 | Float64);
+        return Some(if float { Float64 } else { Int64 });
+    }
+    if left == &String || right == &String {
+        return Some(String);
+    }
+    None
 }
 
 /// Pivot a frame from long to wide format, returning a new frame.
@@ -1040,6 +1165,62 @@ mod tests {
             "v" => [10i64, 20, 30, 40],
         )
         .unwrap()
+    }
+
+    #[test]
+    fn concat_by_name_fills_missing_columns_with_null() {
+        let left = df!("a" => [1i64, 2], "b" => ["x", "y"]).unwrap();
+        let right = df!("b" => ["z"], "c" => [9i64]).unwrap();
+        let (out, warnings) = concat_frames(&[left, right], true).unwrap();
+        assert_eq!(out.height(), 3);
+        assert_eq!(
+            out.get_column_names()
+                .iter()
+                .map(|n| n.as_str())
+                .collect::<Vec<_>>(),
+            vec!["a", "b", "c"]
+        );
+        // Missing cells become null.
+        let a = out.column("a").unwrap();
+        assert!(a.get(2).unwrap().is_null());
+        let c = out.column("c").unwrap();
+        assert!(c.get(0).unwrap().is_null());
+        assert!(warnings.iter().any(|w| w.contains("missing_column: c")));
+    }
+
+    #[test]
+    fn concat_merges_numeric_dtypes_and_warns() {
+        let left = df!("v" => [1i64]).unwrap();
+        let right = df!("v" => [2.5f64]).unwrap();
+        let (out, warnings) = concat_frames(&[left, right], true).unwrap();
+        assert_eq!(out.column("v").unwrap().dtype(), &DataType::Float64);
+        assert_eq!(out.height(), 2);
+        assert!(warnings.iter().any(|w| w.contains("dtype_mismatch: v")));
+    }
+
+    #[test]
+    fn concat_rejects_incompatible_dtypes_when_strict() {
+        let left = df!("v" => [1i64]).unwrap();
+        let right = df!("v" => [true]).unwrap();
+        let error = concat_frames(&[left.clone(), right.clone()], true).unwrap_err();
+        assert!(error.to_string().contains("incompatible_dtype"), "{error}");
+        // Non-strict casts to String with a warning instead.
+        let (out, warnings) = concat_frames(&[left, right], false).unwrap();
+        assert_eq!(out.column("v").unwrap().dtype(), &DataType::String);
+        assert!(warnings.iter().any(|w| w.contains("cast to String")));
+    }
+
+    #[test]
+    fn concat_of_one_frame_is_a_copy() {
+        let (out, warnings) = concat_frames(&[frame()], true).unwrap();
+        assert_eq!(out.height(), 4);
+        assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn concat_requires_at_least_one_frame() {
+        let error = concat_frames(&[], true).unwrap_err();
+        assert!(error.to_string().contains("empty_concat"), "{error}");
     }
 
     #[test]

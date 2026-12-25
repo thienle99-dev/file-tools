@@ -1,5 +1,6 @@
 use crate::features::prelude::*;
 
+mod bridge;
 mod cells_format;
 mod cells_formula;
 mod cells_range;
@@ -18,6 +19,7 @@ pub(crate) fn cell_tool_response(
 
 pub(crate) fn router() -> rmcp::handler::server::router::tool::ToolRouter<FileToolsServer> {
     FileToolsServer::tool_router_excel_workbook()
+        + FileToolsServer::tool_router_excel_bridge()
         + FileToolsServer::tool_router_excel_cells_range()
         + FileToolsServer::tool_router_excel_cells_format()
         + FileToolsServer::tool_router_excel_cells_formula()

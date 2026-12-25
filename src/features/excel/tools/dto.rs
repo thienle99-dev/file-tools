@@ -51,6 +51,81 @@ pub struct SavePreservingParams {
     pub overwrite: Option<bool>,
 }
 
+/// `combine_excel_sheets`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CombineExcelSheetsParams {
+    pub workbook_id: String,
+    /// Sheets to stack, in order. Each sheet's first row is its header.
+    pub sheet_names: Vec<String>,
+    /// Write into an existing session instead of creating one.
+    #[serde(default)]
+    pub session_id: Option<String>,
+    /// Fail on a column whose dtype differs instead of casting with a warning.
+    #[serde(default)]
+    pub strict_types: Option<bool>,
+}
+
+/// `combine_excel_files`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CombineExcelFilesParams {
+    /// Workbook files to stack, in order.
+    pub file_paths: Vec<String>,
+    /// Sheet to read from every file; defaults to the first sheet.
+    #[serde(default)]
+    pub sheet_name: Option<String>,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub strict_types: Option<bool>,
+}
+
+/// `split_excel_by_column`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SplitExcelByColumnParams {
+    pub session_id: String,
+    /// Column whose distinct values become separate workbooks.
+    pub column: String,
+    /// Directory that receives one `.xlsx` per group.
+    pub output_dir: String,
+    /// File name template; `{value}` is replaced by the group value.
+    #[serde(default)]
+    pub file_name_pattern: Option<String>,
+    /// Preview the groups and destinations without writing. Defaults to true.
+    #[serde(default)]
+    pub dry_run: Option<bool>,
+}
+
+/// `excel_range_to_session`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ExcelRangeToSessionParams {
+    pub workbook_id: String,
+    pub sheet_name: String,
+    /// A1 range to read, e.g. `A1:D50`.
+    pub range: String,
+    /// Use the first row of the range as the header. Defaults to true.
+    #[serde(default)]
+    pub header: Option<bool>,
+    /// Write into an existing session instead of creating one.
+    #[serde(default)]
+    pub session_id: Option<String>,
+}
+
+/// `session_to_excel_range`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SessionToExcelRangeParams {
+    pub session_id: String,
+    pub workbook_id: String,
+    pub sheet_name: String,
+    /// Top-left cell of the destination block, e.g. `A1`.
+    pub start_cell: String,
+    /// Write the session column names above the data. Defaults to true.
+    #[serde(default)]
+    pub include_header: Option<bool>,
+    /// Only write these columns, in this order.
+    #[serde(default)]
+    pub columns: Option<Vec<String>>,
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct CloneWorkbookParams {
     pub workbook_id: String,

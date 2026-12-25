@@ -140,7 +140,7 @@ impl FileToolsServer {
         }
     }
 
-    async fn session_after_parse(
+    pub(crate) async fn session_after_parse(
         &self,
         existing: Option<String>,
     ) -> Result<(String, bool), ServiceError> {

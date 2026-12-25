@@ -31,6 +31,8 @@ Run `file-tools --command catalog` to regenerate this file.
 | `close_excel` | `excel` | Close a workbook session and release its in-memory sheets. |
 | `close_pbix` | `pbix` | Close a PBIX session and release its in-memory package contents. |
 | `close_session` | `csv` | Close and clean up a session. |
+| `combine_excel_files` | `excel` | Stack the same sheet from several workbook files into a CSV session by column name. Missing columns become null; dtype mismatches warn unless strict_types=true. |
+| `combine_excel_sheets` | `excel` | Stack several worksheets of one workbook into a CSV session by column name. Missing columns become null; dtype mismatches warn unless strict_types=true. |
 | `compare_archives` | `archive` | Compare two bounded archives by entry name, size and CRC. |
 | `compare_csv_sessions` | `csv` | Compare two CSV sessions by key columns and report added, removed and changed rows. |
 | `compare_workbooks` | `excel` | Compare worksheet names, dimensions, and cell values between workbook sessions. |
@@ -59,6 +61,7 @@ Run `file-tools --command catalog` to regenerate this file.
 | `duplicate_report_page` | `report_layout` | Duplicate a report page with a new internal name and insert it after the original. Previews unless dry_run=false. |
 | `duplicate_visual` | `report_layout` | Duplicate a visual on its current page with a new name and positional offset. Previews unless dry_run=false. |
 | `equalize_visual_sizes` | `report_layout` | Give selected visuals a common width and height; omitted dimensions come from the first visual. Previews unless dry_run=false. |
+| `excel_range_to_session` | `excel` | Load an A1 range of an Excel worksheet into a CSV session. The first row of the range becomes the header unless header=false. Does not modify the workbook. |
 | `export_csv` | `csv` | Export session data to CSV, TSV, JSON, Excel, HTML, Markdown or Parquet. CSV/TSV support utf-8, utf-16, utf-16-le and utf-16-be encoding. |
 | `export_excel` | `excel` | Export all sheets or one named sheet to a separate XLSX file. |
 | `export_history` | `csv` | Export the session history to a JSON or CSV file. |
@@ -220,6 +223,7 @@ Run `file-tools --command catalog` to regenerate this file.
 | `search_markdown` | `markdown` | Search Markdown literal text in a file or recursively in a directory; defaults to case-insensitive and returns at most 200 matches. |
 | `search_pdf_text` | `pdf` | Search a PDF's text layer for a query and return matching pages with snippets. |
 | `select_columns` | `csv` | Select specific columns from the dataframe. |
+| `session_to_excel_range` | `excel` | Write a CSV session into an Excel worksheet starting at a cell. include_header=true needs a row-1 start cell; the workbook is not saved. Optionally write only the named columns. |
 | `set_column_visibility` | `csv` | Hide or show a one-based worksheet column. |
 | `set_column_width` | `csv` | Set a worksheet column width in Excel character units (0 to 255). |
 | `set_conditional_formatting` | `csv` | Add a numeric conditional formatting rule to an A1 range. |
@@ -254,6 +258,7 @@ Run `file-tools --command catalog` to regenerate this file.
 | `set_visual_z_order` | `report_layout` | Set a visual's z-order in both the container and config layout positions. Previews unless dry_run=false. |
 | `snap_visuals_to_grid` | `report_layout` | Snap every visual, or selected visuals, to the nearest grid point. Previews unless dry_run=false. |
 | `sort_data` | `csv` | Sort data by columns. |
+| `split_excel_by_column` | `excel` | Split a CSV session into one XLSX file per distinct value of a column. dry_run defaults to true and previews the groups and destinations. |
 | `trigger_manual_save` | `csv` | Trigger a manual save for a session. |
 | `undo` | `csv` | Undo the last operation in a session. |
 | `ungroup_visuals` | `report_layout` | Remove groupId from selected visuals when their existing layout schema exposes it. Previews unless dry_run=false. |

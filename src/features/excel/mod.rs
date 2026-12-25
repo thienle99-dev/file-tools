@@ -2,6 +2,7 @@
 
 use crate::server::ToolRegistration;
 
+mod bridge;
 mod cells;
 mod compare;
 mod formulas;

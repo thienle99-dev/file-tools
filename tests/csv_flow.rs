@@ -1890,6 +1890,173 @@ fn excel_preserving_save_keeps_the_chart_over_mcp() {
 }
 
 #[test]
+fn excel_range_and_session_bridge_over_mcp() {
+    use rust_xlsxwriter::Workbook;
+
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("sales.xlsx");
+    {
+        let mut workbook = Workbook::new();
+        let sheet = workbook.add_worksheet();
+        sheet.set_name("Sales").unwrap();
+        sheet.write_string(0, 0, "region").unwrap();
+        sheet.write_string(0, 1, "revenue").unwrap();
+        sheet.write_string(1, 0, "North").unwrap();
+        sheet.write_number(1, 1, 100.0).unwrap();
+        sheet.write_string(2, 0, "South").unwrap();
+        sheet.write_number(2, 1, 250.0).unwrap();
+        workbook.save(&source).unwrap();
+    }
+
+    let mut s = Server::start_in(Some(dir.path()));
+    let loaded = s.call("load_excel", json!({"file_path": source.to_string_lossy()}));
+    assert_eq!(loaded["success"], true, "load={loaded}");
+    let workbook_id = loaded["workbook"]["workbook_id"].as_str().unwrap();
+
+    // Excel range -> CSV session.
+    let bridged = s.call(
+        "excel_range_to_session",
+        json!({"workbook_id": workbook_id, "sheet_name": "Sales", "range": "A1:B3"}),
+    );
+    assert_eq!(bridged["success"], true, "bridge={bridged}");
+    assert_eq!(bridged["rows"], 2);
+    assert_eq!(bridged["column_names"], json!(["region", "revenue"]));
+    let session_id = bridged["session_id"].as_str().unwrap();
+
+    // The session behaves like any CSV session.
+    let filtered = s.call(
+        "filter_rows",
+        json!({"session_id": session_id, "conditions": [{"column": "revenue", "operator": ">", "value": 150}]}),
+    );
+    assert_eq!(filtered["success"], true, "filter={filtered}");
+
+    // CSV session -> Excel range in a second sheet, without saving.
+    // The filter above committed, so the session now holds only the South row.
+    let created = s.call(
+        "create_sheet",
+        json!({"workbook_id": workbook_id, "sheet_name": "Summary"}),
+    );
+    assert_eq!(created["success"], true, "create_sheet={created}");
+    let written = s.call(
+        "session_to_excel_range",
+        json!({
+            "session_id": session_id,
+            "workbook_id": workbook_id,
+            "sheet_name": "Summary",
+            "start_cell": "A1",
+        }),
+    );
+    assert_eq!(written["success"], true, "write={written}");
+    assert_eq!(written["saved"], false);
+    // Header row plus the single filtered data row, two columns each.
+    assert_eq!(written["cells_written"], 4);
+
+    let read_back = s.call(
+        "read_range",
+        json!({"workbook_id": workbook_id, "sheet_name": "Summary", "range": "A1:B2"}),
+    );
+    assert_eq!(read_back["result"]["rows"][0][0]["value"], "region");
+    assert_eq!(read_back["result"]["rows"][1][0]["value"], "South");
+
+    // header=false at A1 is rejected; the sheet is untouched.
+    let rejected = s.call(
+        "session_to_excel_range",
+        json!({
+            "session_id": session_id,
+            "workbook_id": workbook_id,
+            "sheet_name": "Summary",
+            "start_cell": "A1",
+            "include_header": false,
+        }),
+    );
+    assert_eq!(rejected["success"], false, "rejected={rejected}");
+    assert_eq!(rejected["code"], "invalid_reference");
+}
+
+#[test]
+fn combine_and_split_excel_over_mcp() {
+    use rust_xlsxwriter::Workbook;
+
+    let dir = tempfile::tempdir().unwrap();
+    let first = dir.path().join("jan.xlsx");
+    let second = dir.path().join("feb.xlsx");
+    for (path, rows) in [
+        (&first, [("North", 100.0), ("South", 250.0)]),
+        (&second, [("North", 300.0), ("East", 400.0)]),
+    ] {
+        let mut workbook = Workbook::new();
+        let sheet = workbook.add_worksheet();
+        sheet.set_name("Sales").unwrap();
+        sheet.write_string(0, 0, "region").unwrap();
+        sheet.write_string(0, 1, "revenue").unwrap();
+        for (index, (region, revenue)) in rows.iter().enumerate() {
+            sheet.write_string(index as u32 + 1, 0, *region).unwrap();
+            sheet.write_number(index as u32 + 1, 1, *revenue).unwrap();
+        }
+        workbook.save(path).unwrap();
+    }
+
+    let mut s = Server::start_in(Some(dir.path()));
+
+    // combine_excel_files stacks the same sheet of several workbooks.
+    let combined = s.call(
+        "combine_excel_files",
+        json!({
+            "file_paths": [first.to_string_lossy(), second.to_string_lossy()],
+            "sheet_name": "Sales",
+        }),
+    );
+    assert_eq!(combined["success"], true, "combine={combined}");
+    assert_eq!(combined["rows"], 4);
+    assert_eq!(combined["column_names"], json!(["region", "revenue"]));
+    let session_id = combined["session_id"].as_str().unwrap();
+
+    // combine_excel_sheets stacks sheets of one workbook.
+    let loaded = s.call("load_excel", json!({"file_path": first.to_string_lossy()}));
+    let workbook_id = loaded["workbook"]["workbook_id"].as_str().unwrap();
+    s.call(
+        "copy_sheet",
+        json!({"workbook_id": workbook_id, "source_name": "Sales", "new_name": "Sales2"}),
+    );
+    let sheets = s.call(
+        "combine_excel_sheets",
+        json!({"workbook_id": workbook_id, "sheet_names": ["Sales", "Sales2"]}),
+    );
+    assert_eq!(sheets["success"], true, "sheets={sheets}");
+    assert_eq!(sheets["rows"], 4);
+
+    // split_excel_by_column previews first, then writes one file per group.
+    let out_dir = dir.path().join("split");
+    let preview = s.call(
+        "split_excel_by_column",
+        json!({
+            "session_id": session_id,
+            "column": "region",
+            "output_dir": out_dir.to_string_lossy(),
+        }),
+    );
+    assert_eq!(preview["success"], true, "preview={preview}");
+    assert_eq!(preview["dry_run"], true);
+    assert_eq!(preview["group_count"], 3);
+    assert!(!out_dir.exists(), "a dry run must not create files");
+
+    let written = s.call(
+        "split_excel_by_column",
+        json!({
+            "session_id": session_id,
+            "column": "region",
+            "output_dir": out_dir.to_string_lossy(),
+            "dry_run": false,
+        }),
+    );
+    assert_eq!(written["success"], true, "written={written}");
+    assert_eq!(written["file_count"], 3);
+    assert!(out_dir.join("North.xlsx").exists());
+    assert!(out_dir.join("South.xlsx").exists());
+    assert!(out_dir.join("East.xlsx").exists());
+}
+
+#[test]
 fn validate_excel_reports_openable_workbooks_and_rejects_broken_files() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = Server::start();
