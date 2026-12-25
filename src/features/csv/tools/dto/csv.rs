@@ -44,6 +44,10 @@ pub struct LoadUrlParams {
     /// Target session.
     #[serde(default)]
     pub session_id: Option<String>,
+    /// Text encoding: `utf-8` (default), `utf-8-sig`, `utf-16`, `utf-16-le` or
+    /// `utf-16-be`.
+    #[serde(default)]
+    pub encoding: Option<String>,
 }
 
 fn default_true() -> bool {
@@ -427,7 +431,8 @@ pub struct LoadDataFileParams {
     /// Target session. Leave empty to create a new session.
     #[serde(default)]
     pub session_id: Option<String>,
-    /// Text encoding for csv/tsv. Only utf-8 is supported.
+    /// Text encoding for csv/tsv: `utf-8`, `utf-8-sig`, `utf-16`, `utf-16-le` or
+    /// `utf-16-be`. Not accepted for jsonl/parquet.
     #[serde(default)]
     pub encoding: Option<String>,
 }

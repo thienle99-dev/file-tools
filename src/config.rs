@@ -19,6 +19,15 @@ pub struct Config {
     /// Canonical root directories the filesystem tools may touch
     /// (`FILE_ALLOWED_ROOTS`; defaults to the working directory at startup).
     pub allowed_roots: Vec<PathBuf>,
+    /// Process-wide memory budget for heavy operations (`FILE_MAX_MEMORY_MB`).
+    /// `None` keeps the previous behaviour of no budget.
+    pub max_memory_bytes: Option<u64>,
+    /// Per-session memory budget (`CSV_MAX_SESSION_MEMORY_MB`). `None` keeps
+    /// the previous behaviour.
+    pub max_session_memory_bytes: Option<u64>,
+    /// Concurrent heavy operations (`FILE_MAX_CONCURRENT_OPERATIONS`). `None`
+    /// keeps the previous behaviour of no limit.
+    pub max_concurrent_operations: Option<usize>,
 }
 
 /// Configuration error. The process must exit non-zero before opening the transport.
@@ -50,6 +59,39 @@ fn read_positive_u64(
             Err(_) => Err(ConfigError::InvalidValue { name, value: raw }),
         },
     }
+}
+
+/// Reads an optional positive `u64`. Absent or empty keeps `None`; `0`,
+/// non-numeric and negative values are rejected.
+fn read_optional_positive_u64(
+    lookup: &impl Fn(&str) -> Option<String>,
+    name: &'static str,
+) -> Result<Option<u64>, ConfigError> {
+    match lookup(name) {
+        None => Ok(None),
+        Some(raw) if raw.is_empty() => Ok(None),
+        Some(raw) => match raw.parse::<u64>() {
+            Ok(0) => Err(ConfigError::InvalidValue { name, value: raw }),
+            Ok(v) => Ok(Some(v)),
+            Err(_) => Err(ConfigError::InvalidValue { name, value: raw }),
+        },
+    }
+}
+
+/// Reads an optional MiB value and converts it to bytes, rejecting overflow.
+fn read_optional_mib(
+    lookup: &impl Fn(&str) -> Option<String>,
+    name: &'static str,
+) -> Result<Option<u64>, ConfigError> {
+    let Some(mib) = read_optional_positive_u64(lookup, name)? else {
+        return Ok(None);
+    };
+    mib.checked_mul(1024 * 1024)
+        .map(Some)
+        .ok_or_else(|| ConfigError::Overflow {
+            name,
+            value: mib.to_string(),
+        })
 }
 
 /// Parse `FILE_ALLOWED_ROOTS` into canonical root directories.
@@ -136,11 +178,26 @@ impl Config {
 
         let allowed_roots = read_allowed_roots(&lookup)?;
 
+        let max_memory_bytes = read_optional_mib(&lookup, "FILE_MAX_MEMORY_MB")?;
+        let max_session_memory_bytes = read_optional_mib(&lookup, "CSV_MAX_SESSION_MEMORY_MB")?;
+        let max_concurrent_operations =
+            read_optional_positive_u64(&lookup, "FILE_MAX_CONCURRENT_OPERATIONS")?
+                .map(|value| {
+                    usize::try_from(value).map_err(|_| ConfigError::Overflow {
+                        name: "FILE_MAX_CONCURRENT_OPERATIONS",
+                        value: value.to_string(),
+                    })
+                })
+                .transpose()?;
+
         Ok(Self {
             max_file_size_bytes,
             session_timeout_minutes,
             max_sessions,
             allowed_roots,
+            max_memory_bytes,
+            max_session_memory_bytes,
+            max_concurrent_operations,
         })
     }
 
@@ -268,5 +325,64 @@ mod tests {
         let err = Config::from_lookup(lookup(&[("FILE_ALLOWED_ROOTS", file.to_str().unwrap())]))
             .unwrap_err();
         assert!(matches!(err, ConfigError::InvalidRoot { .. }));
+    }
+
+    #[test]
+    fn resource_budgets_default_to_none() {
+        let cfg = Config::from_lookup(lookup(&[])).unwrap();
+        assert_eq!(cfg.max_memory_bytes, None);
+        assert_eq!(cfg.max_session_memory_bytes, None);
+        assert_eq!(cfg.max_concurrent_operations, None);
+    }
+
+    #[test]
+    fn resource_budgets_accept_positive_values() {
+        let cfg = Config::from_lookup(lookup(&[
+            ("FILE_MAX_MEMORY_MB", "2048"),
+            ("CSV_MAX_SESSION_MEMORY_MB", "512"),
+            ("FILE_MAX_CONCURRENT_OPERATIONS", "4"),
+        ]))
+        .unwrap();
+        assert_eq!(cfg.max_memory_bytes, Some(2048 * 1024 * 1024));
+        assert_eq!(cfg.max_session_memory_bytes, Some(512 * 1024 * 1024));
+        assert_eq!(cfg.max_concurrent_operations, Some(4));
+    }
+
+    #[test]
+    fn resource_budgets_treat_empty_as_unset() {
+        let cfg = Config::from_lookup(lookup(&[
+            ("FILE_MAX_MEMORY_MB", ""),
+            ("CSV_MAX_SESSION_MEMORY_MB", ""),
+            ("FILE_MAX_CONCURRENT_OPERATIONS", ""),
+        ]))
+        .unwrap();
+        assert_eq!(cfg.max_memory_bytes, None);
+        assert_eq!(cfg.max_session_memory_bytes, None);
+        assert_eq!(cfg.max_concurrent_operations, None);
+    }
+
+    #[test]
+    fn resource_budgets_reject_zero_and_non_numeric() {
+        for (name, value) in [
+            ("FILE_MAX_MEMORY_MB", "0"),
+            ("CSV_MAX_SESSION_MEMORY_MB", "0"),
+            ("FILE_MAX_CONCURRENT_OPERATIONS", "0"),
+            ("FILE_MAX_MEMORY_MB", "abc"),
+            ("FILE_MAX_CONCURRENT_OPERATIONS", "-2"),
+            ("CSV_MAX_SESSION_MEMORY_MB", "1.5"),
+        ] {
+            let err = Config::from_lookup(lookup(&[(name, value)])).unwrap_err();
+            assert!(
+                matches!(err, ConfigError::InvalidValue { .. }),
+                "{name}={value} phải bị từ chối"
+            );
+        }
+    }
+
+    #[test]
+    fn resource_budgets_reject_overflow() {
+        let err = Config::from_lookup(lookup(&[("FILE_MAX_MEMORY_MB", "18446744073709551615")]))
+            .unwrap_err();
+        assert!(matches!(err, ConfigError::Overflow { .. }));
     }
 }

@@ -7,6 +7,10 @@ impl FileToolsServer {
     /// Writes the frame to CSV.
     #[tool(description = "Save session data to a CSV file.")]
     async fn save_csv(&self, Parameters(p): Parameters<SaveCsvParams>) -> Json<serde_json::Value> {
+        let _permit = match self.heavy_permit().await {
+            Ok(permit) => permit,
+            Err(e) => return Json(err(e)),
+        };
         let path = match p.file_path {
             Some(f) => std::path::PathBuf::from(f),
             None => {
@@ -50,6 +54,10 @@ impl FileToolsServer {
         &self,
         Parameters(p): Parameters<ExportCsvParams>,
     ) -> Json<serde_json::Value> {
+        let _permit = match self.heavy_permit().await {
+            Ok(permit) => permit,
+            Err(e) => return Json(err(e)),
+        };
         let path = std::path::PathBuf::from(&p.file_path);
         match self
             .csv

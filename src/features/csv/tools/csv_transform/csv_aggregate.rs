@@ -11,6 +11,10 @@ impl FileToolsServer {
         &self,
         Parameters(p): Parameters<GroupByParams>,
     ) -> Json<serde_json::Value> {
+        let _permit = match self.heavy_permit().await {
+            Ok(permit) => permit,
+            Err(e) => return Json(err(e)),
+        };
         let group_by = p.group_by.clone();
         let aggs = p.aggregations.clone();
         let log = crate::features::csv::history::operation::record(
@@ -56,6 +60,10 @@ impl FileToolsServer {
         &self,
         Parameters(p): Parameters<JoinSessionsParams>,
     ) -> Json<serde_json::Value> {
+        let _permit = match self.heavy_permit().await {
+            Ok(permit) => permit,
+            Err(e) => return Json(err(e)),
+        };
         let left = match self.csv.service.frame(&p.left_session_id).await {
             Ok(frame) => frame,
             Err(e) => return Json(err(e)),
@@ -67,6 +75,25 @@ impl FileToolsServer {
         let how = p.how.clone().unwrap_or_else(|| "inner".to_string());
         let suffix = p.suffix.clone().unwrap_or_else(|| "_right".to_string());
         let max_rows = p.max_rows.unwrap_or(1_000_000).min(10_000_000);
+        // Forecast the row count from per-key counts before materialising the
+        // join, so a many-to-many join over the limit is rejected up front.
+        let estimated = match tf::estimate_join_rows(&left, &right, &how, &p.left_on, &p.right_on) {
+            Ok(rows) => rows,
+            Err(e) => return Json(err(e)),
+        };
+        if estimated > max_rows as u64 {
+            return Json(err(ServiceError::ResultTooLarge(format!(
+                "estimated {estimated} rows > {max_rows}"
+            ))));
+        }
+        if let Some(budget) = self.info.max_memory_bytes {
+            let projected = estimated.saturating_mul((left.width() + right.width()) as u64 * 8);
+            if projected > budget {
+                return Json(err(ServiceError::MemoryBudgetExceeded(format!(
+                    "join projected {projected} byte > {budget} byte"
+                ))));
+            }
+        }
         let frame = match tf::join_frames(
             &left,
             &right,
@@ -115,11 +142,22 @@ impl FileToolsServer {
         &self,
         Parameters(p): Parameters<PivotTableParams>,
     ) -> Json<serde_json::Value> {
+        let _permit = match self.heavy_permit().await {
+            Ok(permit) => permit,
+            Err(e) => return Json(err(e)),
+        };
         let frame = match self.csv.service.frame(&p.session_id).await {
             Ok(frame) => frame,
             Err(e) => return Json(err(e)),
         };
         let max_columns = p.max_columns.unwrap_or(1_000).min(10_000);
+        // Forecast the pivot shape before running it, so too many columns are
+        // rejected up front instead of after the pivot work.
+        if let Err(e) =
+            tf::estimate_pivot_shape(&frame, &p.index, &p.columns, &p.values, max_columns)
+        {
+            return Json(err(e));
+        }
         let pivoted = match tf::pivot_frame(
             &frame,
             &p.index,

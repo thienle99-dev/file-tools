@@ -48,6 +48,9 @@ pub struct FileToolsServer {
     pub(crate) fs_guard: Arc<crate::features::filesystem::paths::PathGuard>,
     pub(crate) mode: ToolMode,
     pub(crate) registry: Arc<ToolRegistry>,
+    /// Shared limiter for heavy operations (`FILE_MAX_CONCURRENT_OPERATIONS`).
+    /// `None` means no limit.
+    pub(crate) heavy: Option<Arc<tokio::sync::Semaphore>>,
 }
 
 impl FileToolsServer {
@@ -78,6 +81,9 @@ impl FileToolsServer {
                 .expect("config đã kiểm tra thư mục gốc"),
         );
         let registry = Arc::new(ToolRegistry::new(Self::tool_router()));
+        let heavy = config
+            .max_concurrent_operations
+            .map(|permits| Arc::new(tokio::sync::Semaphore::new(permits)));
         Self {
             info: ServerInfo::from_config(config),
             coordinator,
@@ -87,7 +93,33 @@ impl FileToolsServer {
             fs_guard,
             mode,
             registry,
+            heavy,
         }
+    }
+
+    /// Acquires a permit for a heavy operation.
+    ///
+    /// Returns `None` when no limit is configured. The permit is released when
+    /// dropped, so an error or a cancelled request always returns its slot.
+    pub(crate) async fn heavy_permit(
+        &self,
+    ) -> Result<
+        Option<tokio::sync::OwnedSemaphorePermit>,
+        crate::features::csv::service::ServiceError,
+    > {
+        let Some(semaphore) = &self.heavy else {
+            return Ok(None);
+        };
+        semaphore
+            .clone()
+            .acquire_owned()
+            .await
+            .map(Some)
+            .map_err(|_| {
+                crate::features::csv::service::ServiceError::Engine(
+                    "concurrency limiter closed".to_string(),
+                )
+            })
     }
 
     /// Router combining every tool group into one dispatch table.
@@ -131,19 +163,87 @@ impl ServerHandler for FileToolsServer {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, rmcp::ErrorData> {
-        if self.mode == ToolMode::Full {
+        let name = request.name.to_string();
+        let started = std::time::Instant::now();
+        let outcome = if self.mode == ToolMode::Full {
             // Expose the request's cancellation token to the CSV service so a
             // mutation can stop before it commits when the client cancels.
             let ct = context.ct.clone();
-            return crate::features::csv::service::REQUEST_CANCELLATION
+            crate::features::csv::service::REQUEST_CANCELLATION
                 .scope(
                     ct,
                     self.registry
                         .router
                         .call(ToolCallContext::new(self, request, context)),
                 )
-                .await;
-        }
-        self.call_discovery_tool(request, context).await
+                .await
+        } else {
+            self.call_discovery_tool(request, context).await
+        };
+        let failed = match &outcome {
+            Err(_) => true,
+            Ok(response) => response_failed(response),
+        };
+        self.registry.record(&name, started.elapsed(), failed);
+        outcome
+    }
+}
+
+/// True when a tool response reports `success: false` in its structured body.
+fn response_failed(response: &CallToolResponse) -> bool {
+    let CallToolResponse::Complete(result) = response else {
+        return false;
+    };
+    result
+        .structured_content
+        .as_ref()
+        .and_then(|body| body.get("success"))
+        .and_then(|success| success.as_bool())
+        == Some(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn server_with(concurrent: Option<usize>, session_budget: Option<u64>) -> FileToolsServer {
+        let mut config = Config::from_lookup(|_| None).unwrap();
+        config.max_concurrent_operations = concurrent;
+        config.max_session_memory_bytes = session_budget;
+        FileToolsServer::new(&config, Arc::new(WriteCoordinator::new()))
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn heavy_permit_is_none_without_a_limit() {
+        let server = server_with(None, None);
+        assert!(server.heavy_permit().await.unwrap().is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn heavy_permit_limits_concurrency_and_releases_on_drop() {
+        let server = server_with(Some(1), None);
+        let first = server.heavy_permit().await.unwrap();
+        assert!(first.is_some());
+        // The only slot is taken, so a second acquire cannot complete.
+        assert!(server.heavy.clone().unwrap().try_acquire().is_err());
+        drop(first);
+        // Dropping the permit returns the slot.
+        assert!(server.heavy.clone().unwrap().try_acquire().is_ok());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn session_memory_budget_rejects_oversized_frames() {
+        use polars::prelude::*;
+
+        let server = server_with(None, Some(1));
+        let frame = df!["a" => [1i64, 2, 3]].unwrap();
+        let error = server.check_session_memory(&frame).unwrap_err();
+        assert_eq!(error.code(), "memory_budget_exceeded");
+
+        let generous = server_with(None, Some(64 * 1024 * 1024));
+        assert!(generous.check_session_memory(&frame).is_ok());
+
+        let unlimited = server_with(None, None);
+        assert!(unlimited.check_session_memory(&frame).is_ok());
     }
 }

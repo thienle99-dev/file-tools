@@ -97,6 +97,7 @@ Run `file-tools --command catalog` to regenerate this file.
 | `get_markdown_links` | `markdown` | List inline Markdown links, including valid and external links, with source file and line. |
 | `get_markdown_outline` | `markdown` | List Markdown ATX headings, their levels, and 1-based line numbers. |
 | `get_markdown_references` | `markdown` | List Markdown reference definitions and report reference-style links without definitions. |
+| `get_memory_usage` | `server` | Report measured process RSS and estimated DataFrame sizes per session. Estimates do not guarantee an absolute RSS ceiling. |
 | `get_page_dependencies` | `report_layout` | Analyze visuals, unique fields, page filters and bookmarks associated with one page. |
 | `get_pbix_info` | `pbix` | Return PBIX package metadata and supported operations. DataModel remains opaque; supported text patches are Report, Metadata, and DiagramLayout. |
 | `get_report_dependencies` | `report_layout` | Summarize report dependencies: page and visual counts, field usage across visuals and the bookmarks that reference them. |
@@ -105,7 +106,9 @@ Run `file-tools --command catalog` to regenerate this file.
 | `get_report_theme` | `report_layout` | Return the active, base and custom theme plus theme resources available in the PBIX package. |
 | `get_schema` | `csv` | Return column names, Polars dtypes, and observed nullability for a session. |
 | `get_server_info` | `server` | Get information about the CSV Editor capabilities. |
+| `get_server_metrics` | `server` | Report per-tool call counts, error counts and latency, plus process uptime. |
 | `get_session_info` | `csv` | Get information about a specific session. |
+| `get_session_resources` | `csv` | Report one session's data size, history length and on-disk checkpoint footprint. |
 | `get_sheet_info` | `excel` | Get a worksheet's used range, dimensions, columns, visibility, and protection state. |
 | `get_slicer_sync` | `report_layout` | Read a slicer's syncGroup and visibility state. |
 | `get_statistics` | `csv` | Compute descriptive statistics for numeric columns. |

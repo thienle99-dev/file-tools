@@ -59,6 +59,60 @@ impl Server {
         Self::start_configured(Some(directory), None, Some(max_file_size_mib))
     }
 
+    /// Starts a server in discovery mode (the meta-tools only).
+    fn start_discovery(directory: &std::path::Path) -> Self {
+        let mut command = Command::new(bin_path());
+        command
+            .args(["--transport", "stdio", "--log-level", "error"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .current_dir(directory);
+        let mut child = command.spawn().expect("spawn server");
+        let stdin = child.stdin.take().expect("stdin");
+        let stdout = BufReader::new(child.stdout.take().expect("stdout"));
+        let mut s = Self {
+            child,
+            stdin,
+            stdout,
+            next_id: 1,
+        };
+        s.initialize();
+        s
+    }
+
+    /// Starts a server in `directory` with extra environment variables set.
+    fn start_with_env(directory: &std::path::Path, env: &[(&str, &str)]) -> Self {
+        let mut command = Command::new(bin_path());
+        command
+            .args([
+                "--transport",
+                "stdio",
+                "--tool-mode",
+                "full",
+                "--log-level",
+                "error",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .current_dir(directory);
+        for (name, value) in env {
+            command.env(name, value);
+        }
+        let mut child = command.spawn().expect("spawn server");
+        let stdin = child.stdin.take().expect("stdin");
+        let stdout = BufReader::new(child.stdout.take().expect("stdout"));
+        let mut s = Self {
+            child,
+            stdin,
+            stdout,
+            next_id: 1,
+        };
+        s.initialize();
+        s
+    }
+
     fn start_configured(
         directory: Option<&std::path::Path>,
         max_sessions: Option<usize>,
@@ -2312,6 +2366,304 @@ fn structured_json_and_xml_tools_work_over_mcp() {
     assert!(std::fs::read_to_string(&xml_path)
         .unwrap()
         .contains(">Updated<"));
+}
+
+#[test]
+fn resource_and_metrics_tools_work_over_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let csv = dir.path().join("data.csv");
+    std::fs::write(&csv, "name,dept\nAn,Eng\nBinh,Eng\nChi,Sales\n").unwrap();
+    // A concurrency limit of 1 exercises the heavy-operation permit on load.
+    let mut s = Server::start_with_env(dir.path(), &[("FILE_MAX_CONCURRENT_OPERATIONS", "1")]);
+
+    let loaded = s.call("load_csv", json!({"file_path": csv.to_string_lossy()}));
+    assert_eq!(loaded["success"], true, "load={loaded}");
+    let session_id = loaded["session_id"].as_str().unwrap().to_string();
+
+    // A mutation so history and revisions are non-trivial.
+    let filtered = s.call(
+        "filter_rows",
+        json!({
+            "session_id": session_id,
+            "conditions": [{"column": "dept", "operator": "==", "value": "Eng"}]
+        }),
+    );
+    assert_eq!(filtered["success"], true, "filter={filtered}");
+
+    let memory = s.call("get_memory_usage", json!({}));
+    assert_eq!(memory["success"], true, "memory={memory}");
+    assert!(
+        memory["rss_bytes"].as_u64().unwrap() > 0,
+        "rss_bytes must be measured: {memory}"
+    );
+    assert!(
+        memory["rss_peak_bytes"].as_u64().unwrap() > 0,
+        "rss_peak_bytes must be measured: {memory}"
+    );
+    let sessions = memory["sessions"].as_array().unwrap();
+    let row = sessions
+        .iter()
+        .find(|row| row["session_id"] == session_id.as_str())
+        .expect("loaded session must appear in memory usage");
+    assert_eq!(row["rows"], 2, "filtered frame has 2 rows: {row}");
+    assert_eq!(row["columns"], 2);
+
+    let resources = s.call("get_session_resources", json!({"session_id": session_id}));
+    assert_eq!(resources["success"], true, "resources={resources}");
+    assert_eq!(resources["rows"], 2);
+    assert_eq!(resources["columns"], 2);
+    assert!(
+        resources["history_entries"].as_u64().unwrap() >= 2,
+        "load + filter are two revisions: {resources}"
+    );
+    assert!(
+        resources["current_revision"].as_str().is_some(),
+        "the current revision is reported: {resources}"
+    );
+
+    // Metrics are recorded per call, so the two calls above must be counted.
+    let metrics = s.call("get_server_metrics", json!({"limit": 100}));
+    assert_eq!(metrics["success"], true, "metrics={metrics}");
+    let tools = metrics["tools"].as_array().unwrap();
+    let load_row = tools
+        .iter()
+        .find(|row| row["name"] == "load_csv")
+        .expect("load_csv must be counted");
+    assert!(load_row["calls"].as_u64().unwrap() >= 1, "{load_row}");
+    assert_eq!(load_row["errors"], 0, "{load_row}");
+    assert!(metrics["total_calls"].as_u64().unwrap() >= 2, "{metrics}");
+    assert!(metrics["uptime_seconds"].as_u64().is_some(), "{metrics}");
+
+    // A failing call is counted as an error.
+    let failed = s.call("get_session_resources", json!({"session_id": "missing"}));
+    assert_eq!(failed["success"], false, "failed={failed}");
+    let metrics = s.call("get_server_metrics", json!({"limit": 100}));
+    let resources_row = metrics["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == "get_session_resources")
+        .expect("get_session_resources must be counted")
+        .clone();
+    assert!(
+        resources_row["errors"].as_u64().unwrap() >= 1,
+        "{resources_row}"
+    );
+}
+
+#[test]
+fn session_memory_budget_rejects_oversized_load() {
+    let dir = tempfile::tempdir().unwrap();
+    let csv = dir.path().join("big.csv");
+    let mut content = String::from("id,label\n");
+    for row in 0..200_000 {
+        content.push_str(&format!("{row},label-{row}\n"));
+    }
+    std::fs::write(&csv, content).unwrap();
+
+    // 1 MiB budget: the parsed frame is well above it.
+    let mut s = Server::start_with_env(dir.path(), &[("CSV_MAX_SESSION_MEMORY_MB", "1")]);
+    let rejected = s.call("load_csv", json!({"file_path": csv.to_string_lossy()}));
+    assert_eq!(rejected["success"], false, "rejected={rejected}");
+    assert_eq!(rejected["code"], "memory_budget_exceeded", "{rejected}");
+
+    // No session is left behind by the rejected load.
+    let memory = s.call("get_memory_usage", json!({}));
+    assert_eq!(memory["sessions"].as_array().unwrap().len(), 0, "{memory}");
+
+    // A generous budget accepts the same file.
+    let mut generous = Server::start_with_env(dir.path(), &[("CSV_MAX_SESSION_MEMORY_MB", "512")]);
+    let accepted = generous.call("load_csv", json!({"file_path": csv.to_string_lossy()}));
+    assert_eq!(accepted["success"], true, "accepted={accepted}");
+}
+
+#[test]
+fn join_forecast_rejects_oversized_join_before_running() {
+    let dir = tempfile::tempdir().unwrap();
+    let left_csv = dir.path().join("left.csv");
+    let right_csv = dir.path().join("right.csv");
+    // Duplicate keys on both sides: a many-to-many join grows past the limit.
+    std::fs::write(&left_csv, "k,v\n1,a\n1,b\n1,c\n").unwrap();
+    std::fs::write(&right_csv, "k,w\n1,x\n1,y\n1,z\n").unwrap();
+
+    let mut s = Server::start_in(Some(dir.path()));
+    let left = s.call("load_csv", json!({"file_path": left_csv.to_string_lossy()}));
+    let right = s.call(
+        "load_csv",
+        json!({"file_path": right_csv.to_string_lossy()}),
+    );
+    assert_eq!(left["success"], true);
+    assert_eq!(right["success"], true);
+
+    // 3x3 = 9 rows, above the 5-row limit: rejected by the forecast.
+    let joined = s.call(
+        "join_sessions",
+        json!({
+            "left_session_id": left["session_id"],
+            "right_session_id": right["session_id"],
+            "left_on": ["k"],
+            "right_on": ["k"],
+            "max_rows": 5
+        }),
+    );
+    assert_eq!(joined["success"], false, "joined={joined}");
+    assert_eq!(joined["code"], "result_too_large", "{joined}");
+    assert!(
+        joined["error"].as_str().unwrap().contains("estimated"),
+        "the forecast must reject before running: {joined}"
+    );
+
+    // With a limit above the real size the join succeeds with 9 rows.
+    let joined = s.call(
+        "join_sessions",
+        json!({
+            "left_session_id": left["session_id"],
+            "right_session_id": right["session_id"],
+            "left_on": ["k"],
+            "right_on": ["k"],
+            "max_rows": 100
+        }),
+    );
+    assert_eq!(joined["success"], true, "joined={joined}");
+    assert_eq!(joined["rows"], 9);
+}
+
+#[test]
+fn load_data_file_reads_utf16_and_utf8_bom_csv() {
+    let dir = tempfile::tempdir().unwrap();
+
+    // UTF-16 LE with BOM, Vietnamese text.
+    let text = "name,dept\nAn,Eng\nBình,Phòng Đào Tạo\n";
+    let mut utf16 = vec![0xff, 0xfe];
+    for unit in text.encode_utf16() {
+        utf16.extend_from_slice(&unit.to_le_bytes());
+    }
+    let utf16_path = dir.path().join("data-utf16.csv");
+    std::fs::write(&utf16_path, &utf16).unwrap();
+
+    // UTF-8 with BOM.
+    let mut utf8_bom = vec![0xef, 0xbb, 0xbf];
+    utf8_bom.extend_from_slice(text.as_bytes());
+    let utf8_path = dir.path().join("data-utf8.csv");
+    std::fs::write(&utf8_path, &utf8_bom).unwrap();
+
+    let mut s = Server::start_in(Some(dir.path()));
+
+    let le = s.call(
+        "load_data_file",
+        json!({"file_path": utf16_path.to_string_lossy(), "encoding": "utf-16"}),
+    );
+    assert_eq!(le["success"], true, "utf-16={le}");
+    assert_eq!(le["rows"], 2);
+    assert_eq!(le["column_names"], json!(["name", "dept"]));
+
+    let bom = s.call(
+        "load_data_file",
+        json!({"file_path": utf8_path.to_string_lossy(), "encoding": "utf-8-sig"}),
+    );
+    assert_eq!(bom["success"], true, "utf-8-sig={bom}");
+    assert_eq!(bom["rows"], 2);
+
+    // utf-16 without a BOM is rejected with a stable code.
+    let no_bom = dir.path().join("no-bom.csv");
+    let mut body = Vec::new();
+    for unit in text.encode_utf16() {
+        body.extend_from_slice(&unit.to_le_bytes());
+    }
+    std::fs::write(&no_bom, &body).unwrap();
+    let rejected = s.call(
+        "load_data_file",
+        json!({"file_path": no_bom.to_string_lossy(), "encoding": "utf-16"}),
+    );
+    assert_eq!(rejected["success"], false, "no_bom={rejected}");
+    assert_eq!(rejected["code"], "encoding_bom_required");
+
+    // Encoding is rejected for a non-text format instead of being ignored.
+    let jsonl = dir.path().join("data.jsonl");
+    std::fs::write(&jsonl, "{\"a\":1}\n").unwrap();
+    let refused = s.call(
+        "load_data_file",
+        json!({"file_path": jsonl.to_string_lossy(), "format": "jsonl", "encoding": "utf-16"}),
+    );
+    assert_eq!(refused["success"], false, "jsonl={refused}");
+    assert_eq!(refused["code"], "unsupported_encoding");
+}
+
+#[test]
+fn search_tools_paginates_without_gaps_or_duplicates() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Server::start_discovery(dir.path());
+
+    // Page through every CSV tool three at a time.
+    let mut seen: Vec<String> = Vec::new();
+    let mut offset = 0usize;
+    let mut total = None;
+    loop {
+        let page = s.call(
+            "search_tools",
+            json!({"query": "csv", "group": "csv", "limit": 3, "offset": offset}),
+        );
+        let results = page["results"].as_array().unwrap().clone();
+        let page_total = page["total_matches"].as_u64().unwrap() as usize;
+        total.get_or_insert(page_total);
+        for row in &results {
+            let name = row["name"].as_str().unwrap().to_string();
+            assert!(!seen.contains(&name), "duplicate {name} across pages");
+            assert!(
+                row["classification"].as_str().is_some(),
+                "every result carries a classification: {row}"
+            );
+            seen.push(name);
+        }
+        if !page["has_more"].as_bool().unwrap() {
+            assert!(results.len() <= 3);
+            break;
+        }
+        offset += results.len();
+        assert!(offset < page_total, "has_more must imply more rows");
+    }
+    assert_eq!(
+        Some(seen.len()),
+        total,
+        "pages must cover total_matches exactly"
+    );
+
+    // A Vietnamese group word narrows to that group.
+    let vietnamese = s.call("search_tools", json!({"query": "bảng tính", "limit": 5}));
+    let groups: Vec<String> = vietnamese["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["group"].as_str().unwrap().to_string())
+        .collect();
+    assert!(!groups.is_empty(), "bảng tính must match something");
+    assert!(
+        groups.iter().all(|group| group == "excel"),
+        "bảng tính must narrow to excel: {groups:?}"
+    );
+
+    // list_tool_groups counts match the catalog.
+    let groups = s.call("list_tool_groups", json!({}));
+    assert_eq!(groups["success"], true);
+    let total_tools = groups["total_tools"].as_u64().unwrap();
+    let summed: u64 = groups["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|group| group["count"].as_u64().unwrap())
+        .sum();
+    assert_eq!(summed, total_tools, "group counts must cover every tool");
+
+    // get_tool_examples returns a curated example and a schema-derived one.
+    let curated = s.call("get_tool_examples", json!({"name": "load_csv"}));
+    assert_eq!(curated["success"], true);
+    assert_eq!(
+        curated["examples"][0]["arguments"]["file_path"],
+        "/data/report.csv"
+    );
+    let derived = s.call("get_tool_examples", json!({"name": "filter_rows"}));
+    assert_eq!(derived["success"], true);
+    assert!(!derived["examples"].as_array().unwrap().is_empty());
 }
 
 #[test]

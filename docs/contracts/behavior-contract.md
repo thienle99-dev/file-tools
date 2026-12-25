@@ -229,7 +229,7 @@ Envelope thực tế là JSON phẳng, không lồng `data`:
 - Lỗi: `{"success": false, "error": "...", "code": "..."}`, với `code` là tiền tố trước dấu `:` của `error` (helper `error_response`/`result_response` trong `src/features/adapter.rs`).
 
 - `revision_id` chỉ có với thao tác **D**/**U**.
-- Lỗi dùng mã ổn định: `invalid_session`, `column_not_found`, `file_conflict`, `unsupported_expression`, `no_operations_to_undo`, `no_operations_to_redo`, `save_failed`, `durability_unknown`, `cancelled`, `invalid_key`, `duplicate_key`, `key_not_found`, `unsupported_format`, `invalid_jsonl`, `unsupported_jsonl_value`, `invalid_parquet`, `unsupported_parquet_dtype`, `invalid_join_type`, `invalid_pivot`, `result_too_large`, `unsupported_encoding`.
+- Lỗi dùng mã ổn định: `invalid_session`, `column_not_found`, `file_conflict`, `unsupported_expression`, `no_operations_to_undo`, `no_operations_to_redo`, `save_failed`, `durability_unknown`, `cancelled`, `invalid_key`, `duplicate_key`, `key_not_found`, `unsupported_format`, `invalid_jsonl`, `unsupported_jsonl_value`, `invalid_parquet`, `unsupported_parquet_dtype`, `invalid_join_type`, `invalid_pivot`, `result_too_large`, `unsupported_encoding`, `memory_budget_exceeded`, `encoding_bom_required`, `invalid_encoding`, `decode_error`.
 
 ## 7.3 Envelope thành công theo nhóm
 

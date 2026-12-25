@@ -9,6 +9,10 @@ impl FileToolsServer {
     /// Loads a CSV file into a session.
     #[tool(description = "Load a CSV file into a session.")]
     async fn load_csv(&self, Parameters(p): Parameters<LoadCsvParams>) -> Json<serde_json::Value> {
+        let _permit = match self.heavy_permit().await {
+            Ok(permit) => permit,
+            Err(e) => return Json(err(e)),
+        };
         let delimiter = p.delimiter.unwrap_or_else(|| ",".to_string());
 
         // Check the size ceiling before parsing.
@@ -41,6 +45,9 @@ impl FileToolsServer {
             Ok(f) => f,
             Err(e) => return Json(err(e)),
         };
+        if let Err(e) = self.check_session_memory(&frame) {
+            return Json(err(e));
+        }
         let (session_id, newly_created) = match self.session_after_parse(existing_session).await {
             Ok(session) => session,
             Err(e) => return Json(err(e)),
@@ -82,6 +89,10 @@ impl FileToolsServer {
         &self,
         Parameters(p): Parameters<LoadContentParams>,
     ) -> Json<serde_json::Value> {
+        let _permit = match self.heavy_permit().await {
+            Ok(permit) => permit,
+            Err(e) => return Json(err(e)),
+        };
         let delimiter = p.delimiter.unwrap_or_else(|| ",".to_string());
 
         if p.content.len() as u64 > self.info.max_file_size_bytes {
@@ -101,6 +112,9 @@ impl FileToolsServer {
             Ok(f) => f,
             Err(e) => return Json(err(e)),
         };
+        if let Err(e) = self.check_session_memory(&frame) {
+            return Json(err(e));
+        }
         let (session_id, newly_created) = match self.session_after_parse(existing_session).await {
             Ok(session) => session,
             Err(e) => return Json(err(e)),
@@ -137,6 +151,10 @@ impl FileToolsServer {
         &self,
         Parameters(p): Parameters<LoadUrlParams>,
     ) -> Json<serde_json::Value> {
+        let _permit = match self.heavy_permit().await {
+            Ok(permit) => permit,
+            Err(e) => return Json(err(e)),
+        };
         let delimiter = p.delimiter.unwrap_or_else(|| ",".to_string());
 
         // A session ID that is given but does not exist must return an error.
@@ -145,16 +163,32 @@ impl FileToolsServer {
             Err(e) => return Json(err(e)),
         };
 
-        // Fetch first (bounded by the size ceiling), then parse; only write into
-        // the session after both succeed.
-        let text = match fetch_url_text(&p.url, self.info.max_file_size_bytes).await {
-            Ok(t) => t,
+        // Fetch first (bounded by the size ceiling), then decode and parse; only
+        // write into the session after both succeed.
+        let encoding = p
+            .encoding
+            .as_deref()
+            .map(str::trim)
+            .filter(|e| !e.is_empty())
+            .unwrap_or("utf-8");
+        if !is_supported_import_encoding(encoding) {
+            return Json(err(ServiceError::UnsupportedEncoding(encoding.to_string())));
+        }
+        let bytes = match fetch_url_bytes(&p.url, self.info.max_file_size_bytes).await {
+            Ok(bytes) => bytes,
+            Err(e) => return Json(err(e)),
+        };
+        let text = match decode_bytes(&bytes, encoding) {
+            Ok(text) => text,
             Err(e) => return Json(err(e)),
         };
         let frame = match read_csv_content(&text, &delimiter, true) {
             Ok(f) => f,
             Err(e) => return Json(err(e)),
         };
+        if let Err(e) = self.check_session_memory(&frame) {
+            return Json(err(e));
+        }
         let (session_id, newly_created) = match self.session_after_parse(existing_session).await {
             Ok(session) => session,
             Err(e) => return Json(err(e)),
@@ -193,13 +227,32 @@ impl FileToolsServer {
         &self,
         Parameters(p): Parameters<LoadDataFileParams>,
     ) -> Json<serde_json::Value> {
+        let _permit = match self.heavy_permit().await {
+            Ok(permit) => permit,
+            Err(e) => return Json(err(e)),
+        };
         let format = match resolve_data_format(&p.file_path, p.format.as_deref()) {
             Ok(format) => format,
             Err(e) => return Json(err(e)),
         };
-        if let Some(encoding) = p.encoding.as_deref() {
-            if !matches!(encoding.to_ascii_lowercase().as_str(), "utf-8" | "utf8") {
-                return Json(err(ServiceError::UnsupportedEncoding(encoding.to_string())));
+        // The encoding parameter only applies to the text formats CSV and TSV.
+        let encoding = p
+            .encoding
+            .as_deref()
+            .map(str::trim)
+            .filter(|e| !e.is_empty());
+        if let Some(encoding) = encoding {
+            match format {
+                DataFormat::Csv | DataFormat::Tsv => {
+                    if !is_supported_import_encoding(encoding) {
+                        return Json(err(ServiceError::UnsupportedEncoding(encoding.to_string())));
+                    }
+                }
+                DataFormat::Jsonl | DataFormat::Parquet => {
+                    return Json(err(ServiceError::UnsupportedEncoding(format!(
+                        "encoding does not apply to {format:?}"
+                    ))));
+                }
             }
         }
         match std::fs::metadata(&p.file_path) {
@@ -221,10 +274,36 @@ impl FileToolsServer {
             Ok(id) => id,
             Err(e) => return Json(err(e)),
         };
-        let frame = match read_data_file(&p.file_path, format, p.delimiter.as_deref()) {
+        let frame = match match (format, encoding) {
+            // A non-UTF-8 encoding decodes bytes before parsing; UTF-8 keeps the
+            // existing reader path.
+            (DataFormat::Csv | DataFormat::Tsv, Some(encoding))
+                if normalize_encoding(encoding) != "utf-8"
+                    && normalize_encoding(encoding) != "utf8" =>
+            {
+                let delimiter = p.delimiter.clone().unwrap_or_else(|| {
+                    if format == DataFormat::Tsv {
+                        "\t".into()
+                    } else {
+                        ",".into()
+                    }
+                });
+                read_csv_file_with_encoding(
+                    &p.file_path,
+                    &delimiter,
+                    encoding,
+                    self.info.max_file_size_bytes,
+                    true,
+                )
+            }
+            _ => read_data_file(&p.file_path, format, p.delimiter.as_deref()),
+        } {
             Ok(frame) => frame,
             Err(e) => return Json(err(e)),
         };
+        if let Err(e) = self.check_session_memory(&frame) {
+            return Json(err(e));
+        }
         let (session_id, newly_created) = match self.session_after_parse(existing_session).await {
             Ok(session) => session,
             Err(e) => return Json(err(e)),

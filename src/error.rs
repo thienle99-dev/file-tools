@@ -39,6 +39,10 @@ pub mod codes {
     pub const INVALID_PIVOT: &str = "invalid_pivot";
     pub const RESULT_TOO_LARGE: &str = "result_too_large";
     pub const UNSUPPORTED_ENCODING: &str = "unsupported_encoding";
+    pub const MEMORY_BUDGET_EXCEEDED: &str = "memory_budget_exceeded";
+    pub const ENCODING_BOM_REQUIRED: &str = "encoding_bom_required";
+    pub const INVALID_ENCODING: &str = "invalid_encoding";
+    pub const DECODE_ERROR: &str = "decode_error";
 }
 
 /// Shared error.

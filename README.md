@@ -47,7 +47,7 @@ flowchart LR
 
 ## MCP interface
 
-The default discovery mode exposes `search_tools`, `get_tool_schema`, and `execute_tool`. Search by group (`csv`, `excel`, `pbix`, `powerbi_model`, `powerbi_report`, `report_layout`, `json_xml`, `yaml_toml`, `markdown`, `filesystem`, `pdf`, `archive`, or `server`), then fetch a tool schema and call it through `execute_tool`. Use `--tool-mode full` to expose the complete catalog.
+The default discovery mode exposes `search_tools`, `get_tool_schema`, `execute_tool`, `list_tool_groups`, and `get_tool_examples`. Search by group (`csv`, `excel`, `pbix`, `powerbi_model`, `powerbi_report`, `report_layout`, `json_xml`, `yaml_toml`, `markdown`, `filesystem`, `pdf`, `archive`, or `server`) or by a Vietnamese/English group word such as `bảng tính` or `tệp`, page with `offset`/`limit`, then fetch a tool schema or example and call it through `execute_tool`. Use `--tool-mode full` to expose the complete catalog.
 
 Local clients should use stdio. The server also supports Streamable HTTP at `/mcp`, bound to loopback:
 
@@ -179,6 +179,11 @@ Values are read at startup. Invalid values make the server exit before accepting
 | `CSV_SESSION_TIMEOUT` | `60` minutes | Idle session timeout |
 | `CSV_MAX_SESSIONS` | `100` | Maximum concurrent sessions |
 | `FILE_ALLOWED_ROOTS` | working directory | Root directories the filesystem tools may touch |
+| `FILE_MAX_MEMORY_MB` | unset | Process-wide memory budget for heavy operations; unset means no budget |
+| `CSV_MAX_SESSION_MEMORY_MB` | unset | Per-session memory budget; a load above it fails with `memory_budget_exceeded` |
+| `FILE_MAX_CONCURRENT_OPERATIONS` | unset | Maximum concurrent heavy operations (load, save, export, join, pivot); unset means no limit |
+
+The three budget variables accept positive integers only. When unset or empty they keep the previous behaviour of no budget and no concurrency limit.
 
 `FILE_ALLOWED_ROOTS` is a list separated by `:` on Unix and `;` on Windows. Relative entries are resolved from the working directory at startup, and every entry must be an existing directory. When the variable is absent or empty, only the working directory at startup is allowed. Filesystem tools reject any path whose canonical form (after following symlinks) is outside every allowed root.
 

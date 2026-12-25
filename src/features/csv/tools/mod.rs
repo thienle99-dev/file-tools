@@ -18,6 +18,7 @@ mod csv_history;
 mod csv_persistence;
 mod csv_transform;
 mod loaders;
+mod resources;
 
 use std::sync::Arc;
 
@@ -155,6 +156,25 @@ impl FileToolsServer {
         }
     }
 
+    /// Rejects a parsed frame that exceeds the configured per-session memory
+    /// budget (`CSV_MAX_SESSION_MEMORY_MB`). Checked after parse and before the
+    /// frame is committed, so a rejected load leaves the session untouched.
+    pub(crate) fn check_session_memory(
+        &self,
+        frame: &polars::prelude::DataFrame,
+    ) -> Result<(), ServiceError> {
+        let Some(budget) = self.info.max_session_memory_bytes else {
+            return Ok(());
+        };
+        let estimated = frame.estimated_size() as u64;
+        if estimated > budget {
+            return Err(ServiceError::MemoryBudgetExceeded(format!(
+                "{estimated} byte > {budget} byte"
+            )));
+        }
+        Ok(())
+    }
+
     /// Checks the server status.
     #[tool(description = "Check the health status of the CSV Editor.")]
     async fn health_check(
@@ -218,6 +238,7 @@ impl FileToolsServer {
             + Self::tool_router_csv_history()
             + Self::tool_router_csv_persistence()
             + Self::tool_router_autosave()
+            + Self::tool_router_csv_resources()
     }
 }
 #[cfg(test)]

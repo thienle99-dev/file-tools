@@ -4,6 +4,29 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 
 ## Unreleased
 
+### 2026-12-25 — Phase 5 (phần không phải Excel): tài nguyên, dự báo, đo lường, discovery, encoding
+
+#### Added
+
+- Cấu hình tài nguyên: `FILE_MAX_MEMORY_MB`, `CSV_MAX_SESSION_MEMORY_MB`, `FILE_MAX_CONCURRENT_OPERATIONS`. Chỉ nhận số nguyên dương; bỏ trống giữ hành vi cũ.
+- Semaphore chung cho tác vụ nặng (load, save, export, join, pivot) qua `FileToolsServer::heavy_permit`; permit trả khi lỗi hoặc hủy.
+- Ngân sách bộ nhớ session: load vượt `CSV_MAX_SESSION_MEMORY_MB` trả `memory_budget_exceeded` sau parse, trước commit, không để lại session.
+- Dự báo kích thước trước khi chạy: `estimate_join_rows` (đếm khóa theo loại join, khóa null là không khớp), `estimate_pivot_shape` (chặn số cột trước pivot), `estimate_concat_rows`. Vượt trần trả `result_too_large` trước khi collect; tràn `u64` cũng bị chặn.
+- 3 tool đo lường: `get_memory_usage` (RSS đo thật + ước lượng DataFrame), `get_session_resources` (dữ liệu, history, checkpoint trên đĩa), `get_server_metrics` (số lần gọi, lỗi, latency mỗi tool).
+- Discovery: phân loại `read`/`mutation`/`write`/`destructive` cho mọi tool; alias Việt/Anh (`bảng tính`, `dữ liệu`, `tệp`, `thư mục`, `báo cáo`, `biểu đồ`, `văn bản`, `nén`); `search_tools` thêm `offset`, `total_matches`, `has_more`; thêm meta-tool `list_tool_groups` và `get_tool_examples`.
+- Import encoding cho CSV/TSV: `utf-8`, `utf-8-sig`, `utf-16`, `utf-16-le`, `utf-16-be` cho `load_data_file` và `load_csv_from_url`. Decode strict trước khi parse; `utf-16` thiếu BOM → `encoding_bom_required`; byte hỏng → `invalid_encoding`/`decode_error`; JSONL/Parquet từ chối tham số encoding.
+
+#### Changed
+
+- `src/config.rs`, `src/server.rs`: `Config`/`ServerInfo` mang 3 ngân sách mới; `get_server_info`/`health_check` báo đúng giá trị hiệu lực.
+- `src/shared/sys.rs`: tách đo RSS dùng chung giữa bench và `get_memory_usage`.
+- `docs/tool-catalog.md` (266 tool), `README.md`, `docs/contracts/behavior-contract.md` (mã lỗi mới), `docs/phases/phase-5-core-improvements.md`, `docs/roadmap.md`.
+
+#### Notes
+
+- 2 mục Excel của Phase 5 (kiểm kê workbook, lưu giữ định dạng) còn mở: cần đổi kiến trúc ghi workbook sang sửa XML trong zip.
+- `concat_sessions` chưa có tool nên chỉ có hàm ước lượng.
+
 ### 2026-12-22 — Thêm tool YAML/TOML vào nhóm `structured`
 
 #### Added

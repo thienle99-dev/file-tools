@@ -73,6 +73,12 @@ pub struct ServerInfo {
     pub max_file_size_bytes: u64,
     pub session_timeout_minutes: u64,
     pub max_sessions: usize,
+    /// Effective process-wide memory budget in bytes, when configured.
+    pub max_memory_bytes: Option<u64>,
+    /// Effective per-session memory budget in bytes, when configured.
+    pub max_session_memory_bytes: Option<u64>,
+    /// Effective concurrent heavy-operation limit, when configured.
+    pub max_concurrent_operations: Option<usize>,
 }
 
 impl ServerInfo {
@@ -84,6 +90,9 @@ impl ServerInfo {
             max_file_size_bytes: config.max_file_size_bytes,
             session_timeout_minutes: config.session_timeout_minutes,
             max_sessions: config.max_sessions,
+            max_memory_bytes: config.max_memory_bytes,
+            max_session_memory_bytes: config.max_session_memory_bytes,
+            max_concurrent_operations: config.max_concurrent_operations,
         }
     }
 }

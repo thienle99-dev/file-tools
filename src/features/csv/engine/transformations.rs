@@ -793,6 +793,171 @@ pub fn join_frames(
     Ok(out)
 }
 
+/// Row count of a join, computed from per-key occurrence counts instead of
+/// materialising the joined frame.
+///
+/// Keys that are null never match (Polars joins do not match null with null), so
+/// they count as unmatched: they appear in `left` and `full` but never in
+/// `inner` or `semi`. A key present on only one side counts the same way.
+pub fn estimate_join_rows(
+    left: &DataFrame,
+    right: &DataFrame,
+    how: &str,
+    left_on: &[String],
+    right_on: &[String],
+) -> Result<u64, ServiceError> {
+    if left_on.is_empty() || left_on.len() != right_on.len() {
+        return Err(ServiceError::InvalidKey(
+            "left_on and right_on must be non-empty and of equal length".to_string(),
+        ));
+    }
+    for name in left_on {
+        column(left, name)?;
+    }
+    for name in right_on {
+        column(right, name)?;
+    }
+    match how {
+        "inner" | "left" | "full" | "semi" | "anti" => {}
+        other => return Err(ServiceError::InvalidJoinType(other.to_string())),
+    }
+
+    // Left keys with their row counts, right keys with their row counts. The
+    // count frames are small (one row per distinct key), never the join result.
+    let left_counts = key_counts(left, left_on, LEFT_COUNT)?;
+    let right_counts = key_counts(right, right_on, RIGHT_COUNT)?;
+
+    // Join the count frames on the key columns. Rows with a null count on either
+    // side are keys that do not match; `full` keeps both sides. The two count
+    // columns have distinct names, so the join never suffixes them.
+    let paired = left_counts
+        .join(
+            &right_counts,
+            left_on.iter().map(|n| n.as_str()).collect::<Vec<_>>(),
+            right_on.iter().map(|n| n.as_str()).collect::<Vec<_>>(),
+            JoinArgs::new(JoinType::Full),
+            None,
+        )
+        .map_err(engine_err)?;
+
+    let left_column = paired
+        .column(LEFT_COUNT)
+        .map_err(|_| ServiceError::Engine("join estimate lost the left count".into()))?;
+    let right_column = paired
+        .column(RIGHT_COUNT)
+        .map_err(|_| ServiceError::Engine("join estimate lost the right count".into()))?;
+
+    let mut total: u128 = 0;
+    for row in 0..paired.height() {
+        let left_count = left_column
+            .get(row)
+            .ok()
+            .and_then(|v| v.try_extract::<u64>().ok());
+        let right_count = right_column
+            .get(row)
+            .ok()
+            .and_then(|v| v.try_extract::<u64>().ok());
+        total += match (how, left_count, right_count) {
+            ("inner", Some(l), Some(r)) => (l as u128) * (r as u128),
+            ("semi", Some(l), Some(_)) => l as u128,
+            ("anti", Some(l), None) => l as u128,
+            // Unmatched left keys keep one row with null right columns.
+            ("left", Some(l), None) => l as u128,
+            ("left", Some(l), Some(r)) => (l as u128) * (r as u128),
+            ("full", Some(l), None) => l as u128,
+            ("full", None, Some(r)) => r as u128,
+            ("full", Some(l), Some(r)) => (l as u128) * (r as u128),
+            _ => 0,
+        };
+    }
+    u64::try_from(total)
+        .map_err(|_| ServiceError::ResultTooLarge(format!("estimated {total} rows overflow u64")))
+}
+
+/// Count column names for the join estimate; distinct so a join never suffixes
+/// them and they cannot clash with user key columns.
+const LEFT_COUNT: &str = "__estimate_left_count";
+const RIGHT_COUNT: &str = "__estimate_right_count";
+
+/// Counts rows per distinct key tuple. Null keys are kept as a null count so
+/// callers can treat them as unmatched.
+fn key_counts(
+    frame: &DataFrame,
+    keys: &[String],
+    count_name: &str,
+) -> Result<DataFrame, ServiceError> {
+    let grouped = frame
+        .clone()
+        .lazy()
+        .group_by(
+            keys.iter()
+                .map(|name| col(name.as_str()))
+                .collect::<Vec<_>>(),
+        )
+        .agg([len().alias(count_name)])
+        .collect()
+        .map_err(engine_err)?;
+    Ok(grouped)
+}
+
+/// Estimates the pivot result: `(estimated rows, result column count)`.
+///
+/// The row count is the number of distinct index groups; the column count is the
+/// index columns plus the distinct values of the pivot columns. Rejects a column
+/// count above `max_columns` before the pivot runs.
+pub fn estimate_pivot_shape(
+    df: &DataFrame,
+    index: &[String],
+    pivot_columns: &[String],
+    values: &str,
+    max_columns: usize,
+) -> Result<(u64, usize), ServiceError> {
+    if index.is_empty() || pivot_columns.is_empty() {
+        return Err(ServiceError::InvalidPivot(
+            "index and columns must be non-empty".to_string(),
+        ));
+    }
+    for name in index.iter().chain(pivot_columns.iter()) {
+        column(df, name)?;
+    }
+    column(df, values)?;
+
+    let index_groups = df
+        .select(index.iter().map(|name| name.as_str()).collect::<Vec<_>>())
+        .map_err(engine_err)?
+        .unique_stable(None, UniqueKeepStrategy::First, None)
+        .map_err(engine_err)?
+        .height();
+    let distinct_pivot = df
+        .select(
+            pivot_columns
+                .iter()
+                .map(|name| name.as_str())
+                .collect::<Vec<_>>(),
+        )
+        .map_err(engine_err)?
+        .unique_stable(None, UniqueKeepStrategy::First, None)
+        .map_err(engine_err)?
+        .height();
+    let result_columns = index.len() + distinct_pivot;
+    if result_columns > max_columns {
+        return Err(ServiceError::ResultTooLarge(format!(
+            "{result_columns} pivot columns > {max_columns}"
+        )));
+    }
+    Ok((index_groups as u64, result_columns))
+}
+
+/// Estimated row count of a concat: the sum of every input height.
+///
+/// Kept for when a concat tool is added; no concat tool exists yet.
+pub fn estimate_concat_rows(frames: &[&DataFrame]) -> u64 {
+    frames
+        .iter()
+        .map(|frame| frame.height() as u64)
+        .fold(0u64, |total, rows| total.saturating_add(rows))
+}
+
 /// Pivot a frame from long to wide format, returning a new frame.
 pub fn pivot_frame(
     df: &DataFrame,
@@ -968,6 +1133,126 @@ mod tests {
     fn preview_limits_to_five() {
         let big = df!("a" => (0..100i64).collect::<Vec<_>>()).unwrap();
         assert_eq!(preview(&big, 5).len(), 5);
+    }
+
+    #[test]
+    fn join_estimate_matches_real_height_for_every_join_type() {
+        // Left keys: 1,1,2,3  Right keys: 1,2,2,4
+        let left = df!["id" => [1i64, 1, 2, 3], "lv" => [10i64, 11, 12, 13]].unwrap();
+        let right = df!["id" => [1i64, 2, 2, 4], "rv" => [20i64, 21, 22, 23]].unwrap();
+        for how in ["inner", "left", "full", "semi", "anti"] {
+            let estimated =
+                estimate_join_rows(&left, &right, how, &["id".into()], &["id".into()]).unwrap();
+            let real = join_frames(
+                &left,
+                &right,
+                how,
+                &["id".into()],
+                &["id".into()],
+                "_right",
+                10_000,
+            )
+            .unwrap()
+            .height() as u64;
+            assert_eq!(estimated, real, "join type {how}");
+        }
+    }
+
+    #[test]
+    fn join_estimate_handles_null_keys_as_unmatched() {
+        // Null keys never match, so they count as unmatched on their own side.
+        let left = df!["id" => [Some(1i64), None, Some(1)]].unwrap();
+        let right = df!["id" => [Some(1i64), None]].unwrap();
+        for how in ["inner", "left", "full", "semi", "anti"] {
+            let estimated =
+                estimate_join_rows(&left, &right, how, &["id".into()], &["id".into()]).unwrap();
+            let real = join_frames(
+                &left,
+                &right,
+                how,
+                &["id".into()],
+                &["id".into()],
+                "_right",
+                10_000,
+            )
+            .unwrap()
+            .height() as u64;
+            assert_eq!(estimated, real, "join type {how} with null keys");
+        }
+    }
+
+    #[test]
+    fn join_estimate_supports_differently_named_keys() {
+        let left = df!["lid" => [1i64, 2, 2]].unwrap();
+        let right = df!["rid" => [2i64, 3]].unwrap();
+        for how in ["inner", "left", "full", "semi", "anti"] {
+            let estimated =
+                estimate_join_rows(&left, &right, how, &["lid".into()], &["rid".into()]).unwrap();
+            let real = join_frames(
+                &left,
+                &right,
+                how,
+                &["lid".into()],
+                &["rid".into()],
+                "_right",
+                10_000,
+            )
+            .unwrap()
+            .height() as u64;
+            assert_eq!(estimated, real, "join type {how} with renamed keys");
+        }
+    }
+
+    #[test]
+    fn join_estimate_rejects_bad_join_type_and_keys() {
+        let left = df!["id" => [1i64]].unwrap();
+        let right = df!["id" => [1i64]].unwrap();
+        let err = estimate_join_rows(&left, &right, "cross", &["id".into()], &["id".into()]);
+        assert!(matches!(err, Err(ServiceError::InvalidJoinType(_))));
+        let err = estimate_join_rows(&left, &right, "inner", &[], &[]);
+        assert!(matches!(err, Err(ServiceError::InvalidKey(_))));
+    }
+
+    #[test]
+    fn pivot_estimate_matches_real_shape() {
+        let frame = df![
+            "region" => ["n", "n", "s", "s"],
+            "kind" => ["a", "b", "a", "a"],
+            "v" => [1i64, 2, 3, 4],
+        ]
+        .unwrap();
+        let (rows, columns) =
+            estimate_pivot_shape(&frame, &["region".into()], &["kind".into()], "v", 100).unwrap();
+        let real = pivot_frame(
+            &frame,
+            &["region".into()],
+            &["kind".into()],
+            "v",
+            "sum",
+            100,
+        )
+        .unwrap();
+        assert_eq!(rows, real.height() as u64);
+        assert_eq!(columns, real.width());
+    }
+
+    #[test]
+    fn pivot_estimate_rejects_too_many_columns_before_pivoting() {
+        let frame = df![
+            "region" => ["n", "s"],
+            "kind" => ["a", "b"],
+            "v" => [1i64, 2],
+        ]
+        .unwrap();
+        let err = estimate_pivot_shape(&frame, &["region".into()], &["kind".into()], "v", 2);
+        assert!(matches!(err, Err(ServiceError::ResultTooLarge(_))));
+    }
+
+    #[test]
+    fn concat_estimate_sums_heights() {
+        let a = df!["x" => [1i64, 2]].unwrap();
+        let b = df!["x" => [3i64]].unwrap();
+        assert_eq!(estimate_concat_rows(&[&a, &b]), 3);
     }
 
     #[test]

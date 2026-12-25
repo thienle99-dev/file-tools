@@ -333,7 +333,16 @@ fn discovery_mode_exposes_only_meta_tools_and_dispatches_registered_tool() {
         .collect::<Vec<_>>();
     let mut names = names;
     names.sort();
-    assert_eq!(names, ["execute_tool", "get_tool_schema", "search_tools"]);
+    assert_eq!(
+        names,
+        [
+            "execute_tool",
+            "get_tool_examples",
+            "get_tool_schema",
+            "list_tool_groups",
+            "search_tools"
+        ]
+    );
     let found = s.call(3, "search_tools", json!({"query":"load csv"}));
     assert!(found["result"]["structuredContent"]["results"]
         .as_array()
@@ -461,6 +470,9 @@ fn tools_list_contains_registered_tools() {
         "patch_yaml",
         "read_toml",
         "patch_toml",
+        "get_memory_usage",
+        "get_session_resources",
+        "get_server_metrics",
         "list_report_pages",
         "get_report_page",
         "rename_report_page",
@@ -554,6 +566,9 @@ fn tools_list_contains_registered_tools() {
         ("read_json", "structured"),
         ("read_yaml", "structured"),
         ("read_toml", "structured"),
+        ("get_memory_usage", "csv"),
+        ("get_server_metrics", "csv"),
+        ("get_session_resources", "csv"),
         ("read_file", "filesystem"),
         ("append_text_file", "text"),
         ("pdf_info", "pdf"),

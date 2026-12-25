@@ -94,6 +94,14 @@ pub enum ServiceError {
     ResultTooLarge(String),
     #[error("unsupported_encoding: {0}")]
     UnsupportedEncoding(String),
+    #[error("encoding_bom_required: {0}")]
+    EncodingBomRequired(String),
+    #[error("invalid_encoding: {0}")]
+    InvalidEncoding(String),
+    #[error("decode_error: {0}")]
+    DecodeError(String),
+    #[error("memory_budget_exceeded: {0}")]
+    MemoryBudgetExceeded(String),
     #[error("engine: {0}")]
     Engine(String),
 }
@@ -131,6 +139,10 @@ impl ServiceError {
             ServiceError::InvalidPivot(_) => crate::error::codes::INVALID_PIVOT,
             ServiceError::ResultTooLarge(_) => crate::error::codes::RESULT_TOO_LARGE,
             ServiceError::UnsupportedEncoding(_) => crate::error::codes::UNSUPPORTED_ENCODING,
+            ServiceError::EncodingBomRequired(_) => crate::error::codes::ENCODING_BOM_REQUIRED,
+            ServiceError::InvalidEncoding(_) => crate::error::codes::INVALID_ENCODING,
+            ServiceError::DecodeError(_) => crate::error::codes::DECODE_ERROR,
+            ServiceError::MemoryBudgetExceeded(_) => crate::error::codes::MEMORY_BUDGET_EXCEEDED,
             ServiceError::Engine(_) => "engine_error",
         }
     }
