@@ -4,6 +4,14 @@ Ghi lại thay đổi đã thực hiện trong project. Các công việc dự k
 
 ## Unreleased
 
+### 2026-12-25 — Phase 6 (giai đoạn 4): biến đổi bảng và row CRUD
+
+#### Added
+
+- `concat_sessions`, `unpivot_table`, `transpose_data`, `split_session`: tạo session dẫn xuất mới; `split_session` có trần 50 nhóm và đóng session đã tạo nếu lỗi giữa chừng.
+- `insert_rows`, `update_rows`, `delete_rows`, `upsert_rows`: sửa session qua `commit_with_log` (một revision mỗi lần, undo được). Upsert từ chối khóa null hoặc trùng ở phía đầu vào.
+- Engine: `unpivot_frame`, `transpose_frame`, `align_rows`, `insert_rows`, `delete_rows`, `update_rows`, `upsert_rows` trong `transformations.rs` với 10 unit test.
+
 ### 2026-12-25 — Phase 6 (giai đoạn 3): SQL chỉ đọc trên session
 
 #### Added

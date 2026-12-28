@@ -263,6 +263,95 @@ pub struct QuerySqlParams {
     pub preview_rows: Option<usize>,
 }
 
+/// `concat_sessions`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ConcatSessionsParams {
+    /// Sessions to stack, in order.
+    pub session_ids: Vec<String>,
+    /// Write into an existing session instead of creating one.
+    #[serde(default)]
+    pub session_id: Option<String>,
+    /// Fail on a column whose dtype differs instead of casting with a warning.
+    #[serde(default)]
+    pub strict_types: Option<bool>,
+}
+
+/// `unpivot_table`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct UnpivotTableParams {
+    pub session_id: String,
+    /// Columns that identify a row and repeat for every value column.
+    pub id_columns: Vec<String>,
+    /// Columns whose values become rows.
+    pub value_columns: Vec<String>,
+    /// Name of the column holding the source column name. Defaults to `variable`.
+    #[serde(default)]
+    pub variable_name: Option<String>,
+    /// Name of the column holding the value. Defaults to `value`.
+    #[serde(default)]
+    pub value_name: Option<String>,
+}
+
+/// `transpose_data`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct TransposeDataParams {
+    pub session_id: String,
+    /// Column that receives the original column names. Defaults to `field`.
+    #[serde(default)]
+    pub keep_names_as: Option<String>,
+}
+
+/// `split_session`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SplitSessionParams {
+    pub session_id: String,
+    /// Column whose distinct values become separate sessions.
+    pub column: String,
+}
+
+/// `insert_rows`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct InsertRowsParams {
+    pub session_id: String,
+    /// Rows to insert; each maps a column name to a value.
+    pub rows: Vec<std::collections::BTreeMap<String, serde_json::Value>>,
+    /// Zero-based insert position; appends when omitted.
+    #[serde(default)]
+    pub position: Option<usize>,
+}
+
+/// `delete_rows`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct DeleteRowsParams {
+    pub session_id: String,
+    pub conditions: Vec<FilterCondition>,
+    /// `and` or `or`; defaults to `and`.
+    #[serde(default)]
+    pub mode: Option<String>,
+}
+
+/// `update_rows`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct UpdateRowsParams {
+    pub session_id: String,
+    pub conditions: Vec<FilterCondition>,
+    /// `and` or `or`; defaults to `and`.
+    #[serde(default)]
+    pub mode: Option<String>,
+    /// Column → new value applied to every matching row.
+    pub updates: std::collections::BTreeMap<String, serde_json::Value>,
+}
+
+/// `upsert_rows`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct UpsertRowsParams {
+    pub session_id: String,
+    /// Rows to upsert; each maps a column name to a value.
+    pub rows: Vec<std::collections::BTreeMap<String, serde_json::Value>>,
+    /// Key columns that decide whether a row replaces or appends.
+    pub key_columns: Vec<String>,
+}
+
 /// `group_by_aggregate`.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct GroupByParams {

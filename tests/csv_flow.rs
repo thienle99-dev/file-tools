@@ -2126,6 +2126,105 @@ fn query_sql_runs_read_only_queries_over_sessions() {
 }
 
 #[test]
+fn table_transforms_and_row_crud_over_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let sales = dir.path().join("sales.csv");
+    std::fs::write(
+        &sales,
+        "region,month,revenue\nNorth,jan,100\nSouth,jan,250\nNorth,feb,300\n",
+    )
+    .unwrap();
+    let mut s = Server::start_in(Some(dir.path()));
+
+    let loaded = s.call("load_csv", json!({"file_path": sales.to_string_lossy()}));
+    let session_id = loaded["session_id"].as_str().unwrap().to_string();
+
+    // concat_sessions stacks two sessions.
+    let concat = s.call(
+        "concat_sessions",
+        json!({"session_ids": [session_id.clone(), session_id.clone()]}),
+    );
+    assert_eq!(concat["success"], true, "concat={concat}");
+    assert_eq!(concat["rows"], 6);
+
+    // unpivot_table turns wide into long.
+    let unpivot = s.call(
+        "unpivot_table",
+        json!({
+            "session_id": session_id,
+            "id_columns": ["region", "month"],
+            "value_columns": ["revenue"],
+        }),
+    );
+    assert_eq!(unpivot["success"], true, "unpivot={unpivot}");
+    assert_eq!(unpivot["rows"], 3);
+    assert_eq!(
+        unpivot["columns"],
+        json!(["region", "month", "variable", "value"])
+    );
+
+    // split_session makes one session per region value.
+    let split = s.call(
+        "split_session",
+        json!({"session_id": session_id, "column": "region"}),
+    );
+    assert_eq!(split["success"], true, "split={split}");
+    assert_eq!(split["group_count"], 2);
+
+    // transpose_data swaps rows and columns.
+    let transpose = s.call(
+        "transpose_data",
+        json!({"session_id": session_id, "keep_names_as": "field"}),
+    );
+    assert_eq!(transpose["success"], true, "transpose={transpose}");
+    assert_eq!(transpose["rows"], 3);
+
+    // Row CRUD mutates the session through the commit path.
+    let inserted = s.call(
+        "insert_rows",
+        json!({"session_id": session_id, "rows": [{"region": "East", "month": "mar", "revenue": 50}]}),
+    );
+    assert_eq!(inserted["success"], true, "insert={inserted}");
+    assert_eq!(inserted["rows"], 4);
+
+    let updated = s.call(
+        "update_rows",
+        json!({
+            "session_id": session_id,
+            "conditions": [{"column": "region", "operator": "==", "value": "North"}],
+            "updates": {"revenue": 999},
+        }),
+    );
+    assert_eq!(updated["success"], true, "update={updated}");
+
+    let deleted = s.call(
+        "delete_rows",
+        json!({
+            "session_id": session_id,
+            "conditions": [{"column": "region", "operator": "==", "value": "South"}],
+        }),
+    );
+    assert_eq!(deleted["success"], true, "delete={deleted}");
+    assert_eq!(deleted["rows"], 3);
+
+    let upserted = s.call(
+        "upsert_rows",
+        json!({
+            "session_id": session_id,
+            "rows": [{"region": "East", "month": "apr", "revenue": 75}],
+            "key_columns": ["region"],
+        }),
+    );
+    assert_eq!(upserted["success"], true, "upsert={upserted}");
+    // East existed (inserted above) so it was replaced, not duplicated.
+    assert_eq!(upserted["rows"], 3);
+
+    // Undo restores the pre-upsert state: one mutation, one step.
+    let undone = s.call("undo", json!({"session_id": session_id}));
+    assert_eq!(undone["success"], true, "undo={undone}");
+}
+
+#[test]
 fn validate_excel_reports_openable_workbooks_and_rejects_broken_files() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = Server::start();

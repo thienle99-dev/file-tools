@@ -36,6 +36,7 @@ Run `file-tools --command catalog` to regenerate this file.
 | `compare_archives` | `archive` | Compare two bounded archives by entry name, size and CRC. |
 | `compare_csv_sessions` | `csv` | Compare two CSV sessions by key columns and report added, removed and changed rows. |
 | `compare_workbooks` | `excel` | Compare worksheet names, dimensions, and cell values between workbook sessions. |
+| `concat_sessions` | `csv` | Stack several CSV sessions into a new session by column name. Missing columns become null; dtype mismatches warn unless strict_types=true. |
 | `configure_auto_save` | `csv` | Configure auto-save settings for a session. |
 | `copy_file` | `filesystem` | Copy one regular file atomically. Refuses to replace an existing destination unless overwrite is true. |
 | `copy_range` | `excel` | Copy a worksheet range to another A1-style cell. |
@@ -51,6 +52,7 @@ Run `file-tools --command catalog` to regenerate this file.
 | `delete_excel_rows` | `excel` | Delete rows at a one-based worksheet row index; shifts following cells and metadata up. |
 | `delete_file` | `filesystem` | Delete one regular file inside an allowed root. Requires confirm: true; directories and symlinks are refused. |
 | `delete_report_page` | `report_layout` | Delete a report page, renumber the remaining pages and remove pods bound to it. The last page cannot be deleted. Previews unless dry_run=false. |
+| `delete_rows` | `csv` | Delete rows that match every condition. |
 | `delete_sheet` | `excel` | Delete a worksheet; at least one worksheet must remain and one must be visible. |
 | `delete_visual` | `report_layout` | Delete one visual from a report page. Previews unless dry_run=false. |
 | `describe_data` | `csv` | Compute per-column descriptive statistics on the first bounded number of rows. |
@@ -131,6 +133,7 @@ Run `file-tools --command catalog` to regenerate this file.
 | `health_check` | `server` | Check the health status of the CSV Editor. |
 | `insert_excel_columns` | `excel` | Insert one or more columns at a one-based worksheet column index; shifts cells and metadata right. |
 | `insert_excel_rows` | `excel` | Insert one or more rows at a one-based worksheet row index; shifts cells and metadata down. |
+| `insert_rows` | `csv` | Insert rows into a session at the end or at a zero-based position. |
 | `inspect_archive` | `archive` | Inspect a bounded ZIP or Office package archive and infer its format. |
 | `inspect_workbook_features` | `excel` | List the parts of the source XLSX (charts, images, pivot tables, VBA, ...) and which features a format-preserving save keeps. |
 | `join_sessions` | `csv` | Join two CSV sessions on key columns into a new session (inner, left, full, semi, anti). |
@@ -260,15 +263,20 @@ Run `file-tools --command catalog` to regenerate this file.
 | `snap_visuals_to_grid` | `report_layout` | Snap every visual, or selected visuals, to the nearest grid point. Previews unless dry_run=false. |
 | `sort_data` | `csv` | Sort data by columns. |
 | `split_excel_by_column` | `excel` | Split a CSV session into one XLSX file per distinct value of a column. dry_run defaults to true and previews the groups and destinations. |
+| `split_session` | `csv` | Split a session into one new session per distinct value of a column. Returns the new session ids; capped at 50 groups. |
+| `transpose_data` | `csv` | Transpose a session into a new session: rows become columns. keep_names_as names the column that receives the original column names. |
 | `trigger_manual_save` | `csv` | Trigger a manual save for a session. |
 | `undo` | `csv` | Undo the last operation in a session. |
 | `ungroup_visuals` | `report_layout` | Remove groupId from selected visuals when their existing layout schema exposes it. Previews unless dry_run=false. |
 | `unmerge_cells` | `excel` | Unmerge a worksheet range. |
+| `unpivot_table` | `csv` | Unpivot (melt) a session from wide to long into a new session: id columns repeat, a variable column holds the source column name and a value column holds the value. |
 | `unprotect_sheet` | `excel` | Remove worksheet protection when the supplied password matches the session setting. |
 | `update_column` | `csv` | Update values in a specific column. |
 | `update_report_filters` | `report_layout` | Replace the filter array at report, page or visual scope. Filters are stored back as the layout's stringified array. Previews unless dry_run=false. |
+| `update_rows` | `csv` | Set column values on the rows that match every condition. |
 | `update_visual_properties` | `report_layout` | Deep-merge an object into a visual's config, defaulting to /singleVisual and restricted to that subtree. Previews unless dry_run=false. |
 | `update_visual_title` | `report_layout` | Set a visual title literal and visibility. Existing title styling is preserved. Previews unless dry_run=false. |
+| `upsert_rows` | `csv` | Upsert rows by key: replace the rows whose key matches an incoming row, then append the rest. Null or duplicate incoming keys are rejected. |
 | `validate_excel` | `excel` | Check that an Excel workbook opens without creating a session; reports sheets, dimensions, used ranges and merged-range counts. |
 | `validate_formulas` | `excel` | Validate stored formula syntax and identify circular references. |
 | `validate_json` | `json_xml` | Validate JSON syntax and report the error line, column and top-level type without modifying the file. |

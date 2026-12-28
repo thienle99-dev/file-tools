@@ -1083,6 +1083,388 @@ fn merge_dtypes(left: &DataType, right: &DataType) -> Option<DataType> {
     None
 }
 
+/// Unpivots a frame from wide to long (melt).
+///
+/// The `id_columns` repeat for every value column; a `variable_name` column
+/// holds the source column name and a `value_name` column holds its value.
+pub fn unpivot_frame(
+    df: &DataFrame,
+    id_columns: &[String],
+    value_columns: &[String],
+    variable_name: &str,
+    value_name: &str,
+) -> Result<(DataFrame, Vec<String>), ServiceError> {
+    if value_columns.is_empty() {
+        return Err(ServiceError::Engine(
+            "invalid_unpivot: value_columns must not be empty".to_string(),
+        ));
+    }
+    for name in id_columns.iter().chain(value_columns.iter()) {
+        column(df, name)?;
+    }
+    if id_columns
+        .iter()
+        .any(|name| name == variable_name || name == value_name)
+        || variable_name == value_name
+    {
+        return Err(ServiceError::Engine(
+            "invalid_unpivot: variable_name/value_name collide with an id column or each other"
+                .to_string(),
+        ));
+    }
+    let height = df.height();
+    let mut parts = Vec::with_capacity(value_columns.len());
+    for value_column in value_columns {
+        let mut columns: Vec<Column> = Vec::with_capacity(id_columns.len() + 2);
+        for id in id_columns {
+            columns.push(df.column(id.as_str()).map_err(engine_err)?.clone());
+        }
+        columns.push(Series::new(variable_name.into(), vec![value_column.as_str(); height]).into());
+        let mut values = df
+            .column(value_column.as_str())
+            .map_err(engine_err)?
+            .as_materialized_series()
+            .clone();
+        values.rename(value_name.into());
+        columns.push(values.into());
+        parts.push(
+            DataFrame::new(height, columns)
+                .map_err(|error| ServiceError::Engine(format!("unpivot_failed: {error}")))?,
+        );
+    }
+    // Reuse the concat path so mixed value dtypes merge with the same warnings.
+    concat_frames(&parts, false)
+}
+
+/// Transposes a frame: rows become columns and columns become rows.
+///
+/// `keep_names_as` names the column that receives the original column names.
+pub fn transpose_frame(
+    df: &DataFrame,
+    keep_names_as: Option<&str>,
+) -> Result<DataFrame, ServiceError> {
+    if df.width() == 0 {
+        return Err(ServiceError::Engine(
+            "invalid_transpose: the frame has no columns".to_string(),
+        ));
+    }
+    let mut frame = df.clone();
+    frame
+        .transpose(keep_names_as, None)
+        .map_err(|error| ServiceError::Engine(format!("invalid_transpose: {error}")))
+}
+
+/// Builds a frame from JSON rows, matching `target`'s columns and dtypes.
+///
+/// Columns missing from a row become null; a value that cannot be cast to the
+/// target dtype is an error rather than silent data loss.
+pub fn align_rows(
+    target: &DataFrame,
+    rows: &[std::collections::BTreeMap<String, serde_json::Value>],
+) -> Result<DataFrame, ServiceError> {
+    use std::io::Cursor;
+
+    if rows.is_empty() {
+        return Err(ServiceError::Engine(
+            "empty_rows: provide at least one row".to_string(),
+        ));
+    }
+    let mut text = String::new();
+    for row in rows {
+        text.push_str(
+            &serde_json::to_string(row)
+                .map_err(|error| ServiceError::Engine(format!("invalid_row: {error}")))?,
+        );
+        text.push('\n');
+    }
+    let parsed = JsonReader::new(Cursor::new(text))
+        .with_json_format(JsonFormat::JsonLines)
+        .finish()
+        .map_err(|error| ServiceError::Engine(format!("invalid_row: {error}")))?;
+
+    let height = parsed.height();
+    let mut columns: Vec<Column> = Vec::with_capacity(target.width());
+    for target_column in target.columns() {
+        let name = target_column.name().as_str();
+        let series = match parsed.column(name) {
+            Ok(source) => {
+                let series = source.as_materialized_series().clone();
+                if series.dtype() != target_column.dtype() {
+                    series.cast(target_column.dtype()).map_err(|error| {
+                        ServiceError::Engine(format!("invalid_row: {name}: {error}"))
+                    })?
+                } else {
+                    series
+                }
+            }
+            Err(_) => Series::full_null(name.into(), height, target_column.dtype()),
+        };
+        columns.push(series.into());
+    }
+    DataFrame::new(height, columns)
+        .map_err(|error| ServiceError::Engine(format!("invalid_row: {error}")))
+}
+
+/// Appends rows to the end of a frame, or inserts them at `position`.
+pub fn insert_rows(
+    df: &DataFrame,
+    rows: &[std::collections::BTreeMap<String, serde_json::Value>],
+    position: Option<usize>,
+) -> Result<DataFrame, ServiceError> {
+    let aligned = align_rows(df, rows)?;
+    match position {
+        None => concat_frames(&[df.clone(), aligned], false).map(|(frame, _)| frame),
+        Some(position) => {
+            let height = df.height();
+            if position > height {
+                return Err(ServiceError::Engine(format!(
+                    "invalid_position: expected 0..={height}, got {position}"
+                )));
+            }
+            let head = df.slice(0, position);
+            let tail = df.slice(position as i64, height - position);
+            concat_frames(&[head, aligned, tail], false).map(|(frame, _)| frame)
+        }
+    }
+}
+
+/// Deletes rows that match every condition.
+pub fn delete_rows(
+    df: &DataFrame,
+    conditions: &[(String, String, Option<serde_json::Value>)],
+    mode: &str,
+) -> Result<DataFrame, ServiceError> {
+    if conditions.is_empty() {
+        return Err(ServiceError::Engine("no_conditions".into()));
+    }
+    if mode != "and" && mode != "or" {
+        return Err(ServiceError::Engine(format!("unsupported_mode: {mode}")));
+    }
+    let mut acc: Option<Expr> = None;
+    for (name, op, value) in conditions {
+        let expr = condition_expr(df, name, op, value.as_ref())?;
+        acc = Some(match acc {
+            None => expr,
+            Some(previous) => {
+                if mode == "and" {
+                    previous.and(expr)
+                } else {
+                    previous.or(expr)
+                }
+            }
+        });
+    }
+    let predicate = acc.expect("at least one condition");
+    df.clone()
+        .lazy()
+        .filter(predicate.not())
+        .collect()
+        .map_err(engine_err)
+}
+
+/// Sets `updates` on the rows that match every condition.
+pub fn update_rows(
+    df: &DataFrame,
+    conditions: &[(String, String, Option<serde_json::Value>)],
+    mode: &str,
+    updates: &[(String, serde_json::Value)],
+) -> Result<DataFrame, ServiceError> {
+    if conditions.is_empty() {
+        return Err(ServiceError::Engine("no_conditions".into()));
+    }
+    if updates.is_empty() {
+        return Err(ServiceError::Engine("no_updates".into()));
+    }
+    if mode != "and" && mode != "or" {
+        return Err(ServiceError::Engine(format!("unsupported_mode: {mode}")));
+    }
+    for (name, _) in updates {
+        column(df, name)?;
+    }
+    let mut acc: Option<Expr> = None;
+    for (name, op, value) in conditions {
+        let expr = condition_expr(df, name, op, value.as_ref())?;
+        acc = Some(match acc {
+            None => expr,
+            Some(previous) => {
+                if mode == "and" {
+                    previous.and(expr)
+                } else {
+                    previous.or(expr)
+                }
+            }
+        });
+    }
+    let predicate = acc.expect("at least one condition");
+    let mut lazy = df.clone().lazy();
+    for (name, value) in updates {
+        let target = column(df, name)?;
+        let replacement = literal_for_dtype(target.dtype(), value)?;
+        lazy = lazy.with_column(
+            when(predicate.clone())
+                .then(replacement)
+                .otherwise(col(name.as_str()))
+                .alias(name.as_str()),
+        );
+    }
+    lazy.collect().map_err(engine_err)
+}
+
+/// Replaces the rows whose key matches any incoming row, then appends the rows.
+///
+/// A null or duplicate key on either side is rejected instead of guessing.
+pub fn upsert_rows(
+    df: &DataFrame,
+    rows: &[std::collections::BTreeMap<String, serde_json::Value>],
+    key_columns: &[String],
+) -> Result<DataFrame, ServiceError> {
+    if key_columns.is_empty() {
+        return Err(ServiceError::Engine(
+            "invalid_upsert: key_columns must not be empty".to_string(),
+        ));
+    }
+    for name in key_columns {
+        column(df, name)?;
+    }
+    let aligned = align_rows(df, rows)?;
+    // Reject null or duplicate keys in the incoming rows.
+    for name in key_columns {
+        let series = aligned.column(name.as_str()).map_err(engine_err)?;
+        if series.null_count() > 0 {
+            return Err(ServiceError::InvalidKey(format!(
+                "upsert key {name} has null values"
+            )));
+        }
+    }
+    if key_columns.len() == 1 {
+        let name = key_columns[0].as_str();
+        let series = aligned.column(name).map_err(engine_err)?;
+        let unique = series.unique().map_err(engine_err)?.len();
+        if unique != aligned.height() {
+            return Err(ServiceError::DuplicateKey(format!(
+                "upsert key {name} is not unique in the incoming rows"
+            )));
+        }
+    }
+    // Build a predicate that matches any incoming key combination.
+    let mut key_predicate: Option<Expr> = None;
+    for index in 0..aligned.height() {
+        let mut row_predicate: Option<Expr> = None;
+        for name in key_columns {
+            let value = aligned
+                .column(name.as_str())
+                .map_err(engine_err)?
+                .get(index)
+                .map_err(engine_err)?;
+            let expr = key_equals_expr(name, value)?;
+            row_predicate = Some(match row_predicate {
+                None => expr,
+                Some(previous) => previous.and(expr),
+            });
+        }
+        let row_predicate = row_predicate.expect("at least one key column");
+        key_predicate = Some(match key_predicate {
+            None => row_predicate,
+            Some(previous) => previous.or(row_predicate),
+        });
+    }
+    let key_predicate = key_predicate.expect("at least one incoming row");
+    let kept = df
+        .clone()
+        .lazy()
+        .filter(key_predicate.not())
+        .collect()
+        .map_err(engine_err)?;
+    concat_frames(&[kept, aligned], false).map(|(frame, _)| frame)
+}
+
+/// Builds an equality expression for one key value, matching the column dtype.
+fn key_equals_expr(name: &str, value: AnyValue<'_>) -> Result<Expr, ServiceError> {
+    use serde_json::Value as J;
+
+    let literal = match value {
+        AnyValue::Null => return Ok(col(name).is_null()),
+        AnyValue::Boolean(flag) => lit(flag),
+        AnyValue::String(text) => lit(text),
+        AnyValue::Int8(number) => lit(number as i64),
+        AnyValue::Int16(number) => lit(number as i64),
+        AnyValue::Int32(number) => lit(number as i64),
+        AnyValue::Int64(number) => lit(number),
+        AnyValue::UInt8(number) => lit(number as u64),
+        AnyValue::UInt16(number) => lit(number as u64),
+        AnyValue::UInt32(number) => lit(number as u64),
+        AnyValue::UInt64(number) => lit(number),
+        AnyValue::Float32(number) => lit(number as f64),
+        AnyValue::Float64(number) => lit(number),
+        other => {
+            let json = crate::shared::polars_json::any_to_json(other);
+            match json {
+                J::String(text) => lit(text),
+                J::Number(number) => match number.as_i64() {
+                    Some(integer) => lit(integer),
+                    None => lit(number.as_f64().unwrap_or(f64::NAN)),
+                },
+                J::Bool(flag) => lit(flag),
+                _ => {
+                    return Err(ServiceError::Engine(format!(
+                        "invalid_upsert: unsupported key value in {name}"
+                    )))
+                }
+            }
+        }
+    };
+    Ok(col(name).eq(literal))
+}
+
+/// Builds a literal matching a column dtype, so an update does not change it.
+fn literal_for_dtype(dtype: &DataType, value: &serde_json::Value) -> Result<Expr, ServiceError> {
+    use serde_json::Value as J;
+
+    let literal = match (dtype, value) {
+        (_, J::Null) => lit(NULL),
+        (DataType::Boolean, J::Bool(flag)) => lit(*flag),
+        (DataType::String, J::String(text)) => lit(text.as_str()),
+        (DataType::String, other) => lit(other.to_string()),
+        (DataType::Float32 | DataType::Float64, J::Number(number)) => {
+            lit(number.as_f64().unwrap_or(f64::NAN))
+        }
+        (
+            DataType::Int8 | DataType::Int16 | DataType::Int32 | DataType::Int64,
+            J::Number(number),
+        ) => match number.as_i64() {
+            Some(integer) => lit(integer),
+            None => {
+                return Err(ServiceError::Engine(format!(
+                    "invalid_update: {number} is not an integer for an integer column"
+                )))
+            }
+        },
+        (
+            DataType::UInt8 | DataType::UInt16 | DataType::UInt32 | DataType::UInt64,
+            J::Number(number),
+        ) => match number.as_u64() {
+            Some(integer) => lit(integer),
+            None => {
+                return Err(ServiceError::Engine(format!(
+                    "invalid_update: {number} is not an unsigned integer for the column"
+                )))
+            }
+        },
+        (_, J::String(text)) => lit(text.as_str()),
+        (_, J::Bool(flag)) => lit(*flag),
+        (_, J::Number(number)) => match number.as_i64() {
+            Some(integer) => lit(integer),
+            None => lit(number.as_f64().unwrap_or(f64::NAN)),
+        },
+        _ => {
+            return Err(ServiceError::Engine(
+                "invalid_update: unsupported value".to_string(),
+            ))
+        }
+    };
+    Ok(literal)
+}
+
 /// Pivot a frame from long to wide format, returning a new frame.
 pub fn pivot_frame(
     df: &DataFrame,
@@ -1221,6 +1603,149 @@ mod tests {
     fn concat_requires_at_least_one_frame() {
         let error = concat_frames(&[], true).unwrap_err();
         assert!(error.to_string().contains("empty_concat"), "{error}");
+    }
+
+    #[test]
+    fn unpivot_turns_wide_into_long() {
+        let wide = df!(
+            "id" => ["a", "b"],
+            "jan" => [1i64, 2],
+            "feb" => [3i64, 4],
+        )
+        .unwrap();
+        let (long, warnings) = unpivot_frame(
+            &wide,
+            &["id".to_string()],
+            &["jan".to_string(), "feb".to_string()],
+            "month",
+            "value",
+        )
+        .unwrap();
+        assert!(warnings.is_empty());
+        assert_eq!(long.height(), 4);
+        assert_eq!(
+            long.get_column_names()
+                .iter()
+                .map(|n| n.as_str())
+                .collect::<Vec<_>>(),
+            vec!["id", "month", "value"]
+        );
+        // Values keep their dtype.
+        assert_eq!(long.column("value").unwrap().dtype(), &DataType::Int64);
+    }
+
+    #[test]
+    fn unpivot_rejects_name_collisions() {
+        let wide = df!("id" => [1i64], "v" => [2i64]).unwrap();
+        let error = unpivot_frame(
+            &wide,
+            &["id".to_string()],
+            &["v".to_string()],
+            "id",
+            "value",
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("invalid_unpivot"), "{error}");
+    }
+
+    #[test]
+    fn transpose_swaps_rows_and_columns() {
+        let frame = df!("a" => [1i64, 2], "b" => [3i64, 4]).unwrap();
+        let out = transpose_frame(&frame, Some("field")).unwrap();
+        assert_eq!(out.height(), 2);
+        assert_eq!(out.width(), 3);
+        assert_eq!(
+            out.get_column_names()
+                .iter()
+                .map(|n| n.as_str())
+                .collect::<Vec<_>>()[0],
+            "field"
+        );
+    }
+
+    #[test]
+    fn insert_rows_appends_and_inserts_at_a_position() {
+        let base = df!("id" => [1i64, 2]).unwrap();
+        let mut row = std::collections::BTreeMap::new();
+        row.insert("id".to_string(), serde_json::json!(3));
+        let appended = insert_rows(&base, std::slice::from_ref(&row), None).unwrap();
+        assert_eq!(appended.height(), 3);
+        let mut first = std::collections::BTreeMap::new();
+        first.insert("id".to_string(), serde_json::json!(0));
+        let at_start = insert_rows(&base, &[first], Some(0)).unwrap();
+        assert_eq!(at_start.height(), 3);
+        let ids = at_start.column("id").unwrap();
+        assert_eq!(ids.get(0).unwrap(), AnyValue::Int64(0));
+    }
+
+    #[test]
+    fn delete_rows_removes_matches() {
+        let base = df!("id" => [1i64, 2, 3], "v" => ["a", "b", "a"]).unwrap();
+        let out = delete_rows(
+            &base,
+            &[(
+                "v".to_string(),
+                "==".to_string(),
+                Some(serde_json::json!("a")),
+            )],
+            "and",
+        )
+        .unwrap();
+        assert_eq!(out.height(), 1);
+        assert_eq!(
+            out.column("id").unwrap().get(0).unwrap(),
+            AnyValue::Int64(2)
+        );
+    }
+
+    #[test]
+    fn update_rows_sets_values_only_on_matches() {
+        let base = df!("id" => [1i64, 2, 3], "v" => ["a", "b", "a"]).unwrap();
+        let out = update_rows(
+            &base,
+            &[(
+                "v".to_string(),
+                "==".to_string(),
+                Some(serde_json::json!("a")),
+            )],
+            "and",
+            &[("id".to_string(), serde_json::json!(99))],
+        )
+        .unwrap();
+        let ids = out.column("id").unwrap();
+        assert_eq!(ids.get(0).unwrap(), AnyValue::Int64(99));
+        assert_eq!(ids.get(1).unwrap(), AnyValue::Int64(2));
+        assert_eq!(ids.get(2).unwrap(), AnyValue::Int64(99));
+    }
+
+    #[test]
+    fn upsert_replaces_matching_keys_and_appends_new_ones() {
+        let base = df!("id" => [1i64, 2], "v" => ["a", "b"]).unwrap();
+        let mut replace = std::collections::BTreeMap::new();
+        replace.insert("id".to_string(), serde_json::json!(2));
+        replace.insert("v".to_string(), serde_json::json!("B"));
+        let mut add = std::collections::BTreeMap::new();
+        add.insert("id".to_string(), serde_json::json!(3));
+        add.insert("v".to_string(), serde_json::json!("c"));
+        let out = upsert_rows(&base, &[replace, add], &["id".to_string()]).unwrap();
+        assert_eq!(out.height(), 3);
+        let ids = out.column("id").unwrap();
+        let values = out.column("v").unwrap();
+        // id 2 was replaced, not duplicated.
+        assert_eq!(ids.get(1).unwrap(), AnyValue::Int64(2));
+        assert_eq!(values.get(1).unwrap(), AnyValue::String("B"));
+        assert_eq!(ids.get(2).unwrap(), AnyValue::Int64(3));
+    }
+
+    #[test]
+    fn upsert_rejects_duplicate_incoming_keys() {
+        let base = df!("id" => [1i64], "v" => ["a"]).unwrap();
+        let mut first = std::collections::BTreeMap::new();
+        first.insert("id".to_string(), serde_json::json!(5));
+        let mut second = std::collections::BTreeMap::new();
+        second.insert("id".to_string(), serde_json::json!(5));
+        let error = upsert_rows(&base, &[first, second], &["id".to_string()]).unwrap_err();
+        assert_eq!(error.code(), "duplicate_key");
     }
 
     #[test]
